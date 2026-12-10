@@ -3,7 +3,7 @@
 # Monty exposes Iterable through typing.
 from typing import Iterable, Literal, cast  # noqa: UP035
 
-from piko._eval import _compile, _compile_group, _Reader
+from piko._eval import _compile, _compile_group, _evaluate_column, _Reader
 from piko._expr import _REDUCTIONS, Expr, _contains_op, _output_name, col, lit
 from piko._expr import len as row_count
 from piko._join import (
@@ -381,13 +381,13 @@ class DataFrame:
                     schema[name] = dtype
                     continue
 
-            dtype, read = _compile(expr, self._schema, grouped=reduce)
             if reduce:
+                dtype, read = _compile(expr, self._schema, grouped=True)
                 columns[name] = [read(self._columns, range(self._height))]
             else:
-                columns[name] = [
-                    read(self._columns, i) for i in range(self._height)
-                ]
+                dtype, columns[name] = _evaluate_column(
+                    expr, self._columns, self._schema, self._height
+                )
             schema[name] = dtype
         return _frame(columns, schema, 1 if reduce else self._height)
 

@@ -1,13 +1,16 @@
-"""Compile expressions into typed readers for rows or groups."""
+"""Evaluate column expressions and compile typed readers for rows or groups."""
 
+from itertools import repeat
 from math import isnan
 
-# Monty exposes Callable through typing.
-from typing import Callable, cast  # noqa: UP035
+# Monty exposes Callable and Iterable through typing.
+from typing import Callable, Iterable, cast  # noqa: UP035
 
 from piko._expr import _REDUCTIONS, Expr, _contains_op
 from piko._schema import (
     _DTYPES,
+    _INT64_MAX,
+    _INT64_MIN,
     Cell,
     Columns,
     Scalar,
@@ -21,6 +24,7 @@ _NumericReader = Callable[[Columns, int], int | float | None]
 _ListOrderKey = tuple[tuple[int, Scalar], ...]
 
 _COMPARISONS = ("eq", "ne", "lt", "le", "gt", "ge")
+_ARITHMETIC = ("add", "sub", "mul", "div")
 
 # All-null columns can participate in arithmetic and numeric reductions.
 _NUMERIC = ("Int64", "Float64", "Null")
@@ -40,11 +44,7 @@ def _binary_type(op: str, left: str, right: str) -> str:
             or (left in _NUMERIC and right in _NUMERIC)
         ):
             return "Boolean"
-    elif (
-        op in ("add", "sub", "mul", "div")
-        and left in _NUMERIC
-        and right in _NUMERIC
-    ):
+    elif op in _ARITHMETIC and left in _NUMERIC and right in _NUMERIC:
         if op == "div" or "Float64" in (left, right):
             return "Float64"
         if "Int64" in (left, right):
@@ -225,6 +225,77 @@ def _compile(
 def _invert(value: Scalar) -> bool | None:
     """Negate a Boolean scalar while preserving null."""
     return None if value is None else not value
+
+
+def _numeric_operand(
+    expr: Expr, columns: Columns, height: int
+) -> Iterable[int | float | None]:
+    # Compilation has already validated each column reference and literal.
+    if expr._op == "col":
+        name = cast(str, expr._args[0])
+        return cast("list[int | float | None]", columns[name])
+    return repeat(cast("int | float | None", expr._args[0]), height)
+
+
+def _arithmetic_column(
+    op: str,
+    left: Iterable[int | float | None],
+    right: Iterable[int | float | None],
+    dtype: str,
+) -> list[Cell]:
+    pairs = zip(left, right)
+    values: list[Cell]
+    if op == "add":
+        values = [
+            a + b if a is not None and b is not None else None
+            for a, b in pairs
+        ]
+    elif op == "sub":
+        values = [
+            a - b if a is not None and b is not None else None
+            for a, b in pairs
+        ]
+    elif op == "mul":
+        values = [
+            a * b if a is not None and b is not None else None
+            for a, b in pairs
+        ]
+    else:
+        return [
+            a / b if a is not None and b is not None else None
+            for a, b in pairs
+        ]
+
+    if dtype == "Int64":
+        # With no nested operands, check overflow without a function call per row.
+        lower, upper = _INT64_MIN, _INT64_MAX
+        for value in cast("list[int | None]", values):
+            if value is not None and not lower <= value <= upper:
+                _check_int(value)
+    return values
+
+
+def _evaluate_column(
+    expr: Expr, columns: Columns, schema: dict[str, str], height: int
+) -> tuple[str, list[Cell]]:
+    """Materialize one row expression over the original frame."""
+    dtype, read = _compile(expr, schema)
+    op = expr._op
+    if op == "lit":
+        return dtype, [cast(Scalar, expr._args[0])] * height
+    if op in _ARITHMETIC:
+        left, right = cast("tuple[Expr, Expr]", expr._args)
+        if left._op in ("col", "lit") and right._op in ("col", "lit"):
+            values = _arithmetic_column(
+                op,
+                _numeric_operand(left, columns, height),
+                _numeric_operand(right, columns, height),
+                dtype,
+            )
+            return dtype, values
+
+    # Nested expressions still evaluate in row order, including their errors.
+    return dtype, [read(columns, row) for row in range(height)]
 
 
 def _compile_group(expr: Expr, schema: dict[str, str]) -> tuple[str, _Reader]:

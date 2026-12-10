@@ -43,6 +43,55 @@ def test_select_validates_aliased_columns(piko):
     )
 
 
+def test_select_arithmetic_columns_and_literals(pk):
+    frame = pk.DataFrame({"a": [12, None, 5], "b": [4, 2, None]})
+    a, b = pk.col("a"), pk.col("b")
+    expressions = (
+        (a + b).alias("sum"),
+        (a - b).alias("difference"),
+        (pk.lit(20) - b).alias("remaining"),
+        (a * 0.5).alias("half"),
+        (a / b).alias("ratio"),
+        (a + b * 2).alias("nested"),
+        pk.lit("ok").alias("status"),
+    )
+    selected = frame.select(*expressions)
+    empty = frame.head(0).select(*expressions)
+
+    assert selected.rows() == [
+        (16, 8, 16, 6.0, 3.0, 20, "ok"),
+        (None, None, 18, None, None, None, "ok"),
+        (None, None, None, 2.5, None, None, "ok"),
+    ]
+    assert selected.schema == {
+        "sum": pk.Int64,
+        "difference": pk.Int64,
+        "remaining": pk.Int64,
+        "half": pk.Float64,
+        "ratio": pk.Float64,
+        "nested": pk.Int64,
+        "status": pk.String,
+    }
+    assert empty.schema == selected.schema
+    assert empty.shape == (0, 7)
+
+
+def test_select_arithmetic_checks_overflow_and_zero_division(piko):
+    maximum = 2**63 - 1
+    minimum = -(2**63)
+    frame = piko.DataFrame({"a": [None, maximum, minimum]})
+    a = piko.col("a")
+
+    assert frame.select(a + 0).rows() == [(None,), (maximum,), (minimum,)]
+    for expr in (a + 1, a - 1, a * 2, (a + 1) - 1):
+        assert "signed 64 bits" in error_message(
+            OverflowError, lambda expr=expr: frame.select(expr)
+        )
+
+    assert frame.head(1).select(a / 0).rows() == [(None,)]
+    assert error_message(ZeroDivisionError, lambda: frame.select(a / 0))
+
+
 def test_concat_preserves_batch_order_and_typed_empty_frames(pk):
     first = pk.DataFrame({"id": [3, 1], "label": ["c", None]})
     empty = first.head(0)
