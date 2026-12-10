@@ -85,3 +85,18 @@ export function framePreview(value, limit = 30) {
   ) : []
   return { height, width, columns, rows }
 }
+
+export function seriesPreview(value, limit = 30) {
+  if (value?.name !== 'Series') return null
+  const { name, dtype, _values: values } = value.attributes ?? {}
+  if (typeof name !== 'string' || typeof dtype !== 'string' || !Array.isArray(values)) return null
+
+  // The proxy exposes Piko's storage, including tuples used to hold list cells.
+  const listType = dtype.startsWith('List(')
+  return {
+    height: values.length,
+    width: 1,
+    columns: [{ name: name || 'value', dtype }],
+    rows: values.slice(0, limit).map((cell) => [listType && Array.isArray(cell) ? [...cell] : cell]),
+  }
+}

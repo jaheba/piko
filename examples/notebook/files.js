@@ -15,7 +15,20 @@ function fileTree(paths) {
   return tree
 }
 
-export function mountFiles(list, dialog, files, openNotebook) {
+export function bindPathCopy(button, getPath) {
+  button.addEventListener('click', async () => {
+    const path = getPath()
+    let label = 'Copied'
+    try {
+      await navigator.clipboard.writeText(path)
+    } catch {
+      label = 'Copy failed'
+    }
+    if (path === getPath()) button.textContent = label
+  })
+}
+
+export function mountFiles(list, dialog, files, openNotebook, openDataFile) {
   const pathLabel = dialog.querySelector('#file-path')
   const content = dialog.querySelector('#file-content')
   const previewNote = dialog.querySelector('#file-preview-note')
@@ -39,13 +52,14 @@ export function mountFiles(list, dialog, files, openNotebook) {
       const item = document.createElement('li')
       if (typeof entry === 'string') {
         const button = document.createElement('button')
-        const notebook = isNotebook(entry)
+        const open = isNotebook(entry) ? openNotebook :
+          entry.startsWith(`${notebookRoot}/data/`) ? openDataFile : null
         button.type = 'button'
         button.className = 'file-entry'
         button.dataset.path = entry
-        if (notebook) button.dataset.notebook = ''
+        if (open) button.dataset.editor = ''
         button.textContent = name
-        button.addEventListener('click', () => notebook ? openNotebook(entry) : preview(entry))
+        button.addEventListener('click', () => (open ?? preview)(entry))
         item.append(button)
       } else {
         const directory = document.createElement('details')
@@ -65,16 +79,7 @@ export function mountFiles(list, dialog, files, openNotebook) {
     return items
   }
 
-  copy.addEventListener('click', async () => {
-    const path = pathLabel.textContent
-    let label = 'Copied'
-    try {
-      await navigator.clipboard.writeText(path)
-    } catch {
-      label = 'Copy failed'
-    }
-    if (path === pathLabel.textContent) copy.textContent = label
-  })
+  bindPathCopy(copy, () => pathLabel.textContent)
 
   return {
     render() {
@@ -82,7 +87,7 @@ export function mountFiles(list, dialog, files, openNotebook) {
       list.replaceChildren(renderEntries(fileTree(paths), notebookRoot))
     },
     select(path, busy) {
-      for (const button of list.querySelectorAll('[data-notebook]')) {
+      for (const button of list.querySelectorAll('[data-editor]')) {
         if (button.dataset.path === path) button.setAttribute('aria-current', 'page')
         else button.removeAttribute('aria-current')
         button.disabled = busy

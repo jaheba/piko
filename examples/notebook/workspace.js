@@ -59,11 +59,13 @@ export function storedFiles(database) {
   })
 }
 
-export function storeFile(database, path, text) {
+export function storeFile(database, path, text, { replace = false } = {}) {
   return new Promise((resolve, reject) => {
     const transaction = database.transaction('files', 'readwrite')
     transaction.onabort = () => reject(transaction.error)
     transaction.oncomplete = resolve
-    transaction.objectStore('files').add({ path, text })
+    const store = transaction.objectStore('files')
+    if (replace) store.put({ path, text })
+    else store.add({ path, text })
   })
 }

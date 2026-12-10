@@ -6,8 +6,9 @@ import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { minimalSetup } from 'codemirror'
 import { drawPlot } from './charts.js'
+import { mountDataEditor } from './data-editor.js'
 import { mountFiles } from './files.js'
-import { createKernel, framePreview } from './kernel.js'
+import { createKernel, framePreview, seriesPreview } from './kernel.js'
 import plotSource from './notebook_plot.py?raw'
 import { importPath, isNotebook, notebookRoot, openBrowserStorage, parseNotebook, storedFiles, storeFile } from './workspace.js'
 import './style.css'
@@ -122,7 +123,7 @@ function updateControls() {
   ui.restart.disabled = busy
   ui['add-cell'].disabled = busy
   ui['add-files'].disabled = !current || busy || importing
-  fileBrowser.select(current?.path, busy || importing)
+  fileBrowser.select(dataEditor.path ?? current?.path, busy || importing)
   updateRestoreControl()
   for (const cell of cells) {
     if (!cell.editor) continue
@@ -134,11 +135,24 @@ function updateControls() {
 
 function openNotebook(path) {
   const notebook = notebooks.get(path)
-  if (!notebook || notebook === current || busy || importing) return
+  if (!notebook || busy || importing) return
+  dataEditor.close()
+  ui['notebook-pane'].hidden = false
+  if (notebook === current) {
+    updateControls()
+    return
+  }
   saveDrafts()
   showNotebook(notebook)
   saveDrafts()
   resetKernel()
+}
+
+function openDataFile(path) {
+  if (busy || importing) return
+  ui['notebook-pane'].hidden = true
+  dataEditor.open(path)
+  fileBrowser.select(path, false)
 }
 
 function showNotebook(notebook) {
@@ -228,6 +242,33 @@ function addCell({ title = 'Code', code = '' } = {}) {
   return cell
 }
 
+function pad(value, digits = 2) {
+  return String(value).padStart(digits, '0')
+}
+
+function clockText(seconds) {
+  return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
+}
+
+function temporalText(value) {
+  if (value.__monty_type__ === 'TimeDelta') {
+    const days = value.days ? `${value.days} ${Math.abs(value.days) === 1 ? 'day' : 'days'}, ` : ''
+    const fraction = value.microseconds ? `.${pad(value.microseconds, 6)}` : ''
+    return `${days}${clockText(value.seconds)}${fraction}`
+  }
+
+  const date = `${pad(value.year, 4)}-${pad(value.month)}-${pad(value.day)}`
+  if (value.__monty_type__ === 'Date') return date
+  const fraction = value.microsecond ? `.${pad(value.microsecond, 6)}` : ''
+  const time = `${pad(value.hour)}:${pad(value.minute)}:${pad(value.second)}${fraction}`
+  // Compose the timestamp directly to keep Python's microseconds and UTC offset.
+  if (value.offsetSeconds === undefined) return `${date}T${time}`
+  const offset = Math.abs(value.offsetSeconds)
+  const sign = value.offsetSeconds < 0 ? '-' : '+'
+  const offsetText = offset % 60 ? clockText(offset) : clockText(offset).slice(0, 5)
+  return `${date}T${time}${sign}${offsetText}`
+}
+
 function textValue(value, depth = 0, quoteStrings = false) {
   if (value === null || value === undefined) return 'None'
   if (typeof value === 'string') {
@@ -256,21 +297,25 @@ function textValue(value, depth = 0, quoteStrings = false) {
     return value instanceof Set && !items.length ? 'set()' : `{${items.join(', ')}}`
   }
   if (value.name && value.attributes) return `<${value.name} instance>`
+  if (['Date', 'DateTime', 'TimeDelta'].includes(value.__monty_type__)) return temporalText(value)
   if (value.__monty_type__) return String(value.value ?? value.__monty_type__)
   return Object.prototype.toString.call(value)
 }
 
-function renderFrame({ height, width, columns, rows }) {
+function renderTablePreview({ height, width, columns, rows }, kind) {
   const wrapper = element('div', 'frame')
   const caption = element('div', 'frame-caption')
+  const unit = kind === 'Series' ? 'value' : 'row'
+  const count = `${height} ${unit}${height === 1 ? '' : 's'}`
+  const size = kind === 'Series' ? count : `${count} × ${width} ${width === 1 ? 'column' : 'columns'}`
   caption.append(
-    element('strong', '', 'DataFrame'),
-    element('span', '', `${height} ${height === 1 ? 'row' : 'rows'} × ${width} ${width === 1 ? 'column' : 'columns'}`),
+    element('strong', '', kind),
+    element('span', '', size),
   )
   wrapper.append(caption)
   if (!width) return wrapper
-  wrapper.append(renderTable(columns, rows, 'DataFrame values'))
-  if (rows.length < height) wrapper.append(element('p', 'frame-note', `Showing the first ${rows.length} rows`))
+  wrapper.append(renderTable(columns, rows, `${kind} values`))
+  if (rows.length < height) wrapper.append(element('p', 'frame-note', `Showing the first ${rows.length} ${unit}s`))
   return wrapper
 }
 
@@ -339,8 +384,10 @@ function renderResult(cell, { value, printed, error, elapsed }) {
   } else if (value?.name === '_NotebookPlot') {
     renderPlot(cell, value.attributes)
   } else if (value !== null) {
-    const frame = framePreview(value)
-    output.append(frame ? renderFrame(frame) : element('pre', 'value', textValue(value, 0, true)))
+    const series = seriesPreview(value)
+    const preview = series ?? framePreview(value)
+    output.append(preview ? renderTablePreview(preview, series ? 'Series' : 'DataFrame') :
+      element('pre', 'value', textValue(value, 0, true)))
   } else if (!printed) {
     output.append(element('p', 'no-output', 'Cell completed'))
   }
@@ -445,7 +492,12 @@ async function importFiles(event) {
   if (notebookPath) openNotebook(notebookPath)
 }
 
-const fileBrowser = mountFiles(ui['file-list'], ui['file-viewer'], sources, openNotebook)
+const dataEditor = mountDataEditor(ui['data-pane'], sources, async (path, text) => {
+  if (!database) return false
+  await storeFile(database, path, text, { replace: true })
+  return true
+}, darkMode)
+const fileBrowser = mountFiles(ui['file-list'], ui['file-viewer'], sources, openNotebook, openDataFile)
 ui['file-root'].textContent = notebookRoot
 ui['add-files'].addEventListener('click', () => ui['import-files'].click())
 ui['import-files'].addEventListener('change', importFiles)

@@ -34,23 +34,38 @@
           <p>Python runs in this browser with Monty WebAssembly.</p>
         </div>
       </aside>
-      <main class="notebook" aria-labelledby="notebook-title">
-        <div class="notebook-heading">
-          <div>
-            <h1 id="notebook-title"></h1>
-            <p id="notebook-description"></p>
+      <main class="notebook">
+        <section id="notebook-pane" aria-labelledby="notebook-title">
+          <div class="notebook-heading">
+            <div>
+              <h1 id="notebook-title"></h1>
+              <p id="notebook-description"></p>
+            </div>
+            <div class="actions">
+              <button type="button" class="button secondary" id="restore-notebook" aria-haspopup="dialog" disabled>Restore original</button>
+              <button type="button" class="button secondary" id="restart">Restart kernel</button>
+              <button type="button" class="button primary" id="run-all" disabled>Run all</button>
+            </div>
           </div>
-          <div class="actions">
-            <button type="button" class="button secondary" id="restore-notebook" aria-haspopup="dialog" disabled>Restore original</button>
-            <button type="button" class="button secondary" id="restart">Restart kernel</button>
-            <button type="button" class="button primary" id="run-all" disabled>Run all</button>
+          <div class="cells" id="cells"></div>
+          <div class="notebook-footer">
+            <button type="button" class="button secondary" id="add-cell">Add cell</button>
+            <span class="shortcut"><kbd>Shift</kbd> + <kbd>Enter</kbd> to run a cell</span>
           </div>
-        </div>
-        <div class="cells" id="cells"></div>
-        <div class="notebook-footer">
-          <button type="button" class="button secondary" id="add-cell">Add cell</button>
-          <span class="shortcut"><kbd>Shift</kbd> + <kbd>Enter</kbd> to run a cell</span>
-        </div>
+        </section>
+        <section id="data-pane" aria-labelledby="data-title" hidden>
+          <div class="notebook-heading">
+            <div>
+              <h1 id="data-title"></h1>
+              <p><code id="data-path"></code></p>
+            </div>
+            <div class="actions">
+              <button type="button" class="button secondary" id="copy-data-path">Copy path</button>
+            </div>
+          </div>
+          <div class="cell cell-source" id="data-editor"></div>
+          <p class="file-status data-status" id="data-status" role="status"></p>
+        </section>
       </main>
     </div>
     <dialog class="restore-dialog" id="restore-dialog" aria-labelledby="restore-title" aria-describedby="restore-description">

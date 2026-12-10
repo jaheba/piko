@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { test } from 'node:test'
-import { createKernel, framePreview } from './kernel.js'
+import { createKernel, framePreview, seriesPreview } from './kernel.js'
 import { importPath, notebookRoot, parseNotebook } from './workspace.js'
 
 const sourceDirectory = new URL('../../src/piko/', import.meta.url)
@@ -125,6 +125,31 @@ await test('imported notebook files can read added CSVs in the running kernel', 
   assert.ok(listing.value.includes('café.csv'))
   const legacy = await kernel.run('Path("iris.csv").read_text().splitlines()[0]')
   assert.match(legacy.value, /petal_length_cm/)
+})
+
+await test('Series outputs keep dtype, names, nulls, and rows up to the preview limit', async (t) => {
+  const kernel = await createKernel(sources)
+  t.after(() => kernel.close())
+  const run = async (code) => {
+    const result = await kernel.run(code)
+    assert.ifError(result.error)
+    return seriesPreview(result.value)
+  }
+
+  const named = await run('import piko as pk\npk.DataFrame({"units": [2, None, 3]}).get_column("units")')
+  assert.deepEqual(named, {
+    height: 3, width: 1, columns: [{ name: 'units', dtype: 'Int64' }], rows: [[2], [null], [3]],
+  })
+  const empty = await run('pk.Series(dtype=pk.String)')
+  assert.deepEqual(empty.columns, [{ name: 'value', dtype: 'String' }])
+  assert.deepEqual(empty.rows, [])
+  const long = await run('pk.Series(range(100))')
+  assert.equal(long.height, 100)
+  assert.equal(long.rows.length, 30)
+  assert.deepEqual(long.rows.at(-1), [29])
+  const lists = await run('pk.Series("groups", [[1, None], [], None])')
+  assert.deepEqual(lists.columns, [{ name: 'groups', dtype: 'List(Int64)' }])
+  assert.deepEqual(lists.rows, [[[1, null]], [[]], [null]])
 })
 
 await test('scatter plots keep numeric coordinates and align groups after skipping invalid pairs', async (t) => {

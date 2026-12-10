@@ -11,6 +11,7 @@ dataframe operations on historical stock prices or scatter-plot Iris petal
 measurements by species.
 Open a `.ipynb` file under **Files** to edit and run its Python cells. Use
 **Add files** to import Jupyter notebooks or UTF-8 data files from your device.
+Cells that return a DataFrame or Series display a typed table preview.
 Imports stay in the current browser and are available after a reload when
 browser storage is enabled. Imported notebooks run only when you choose to
 run them.
@@ -18,8 +19,9 @@ run them.
 Use **Restore original** to replace the current edits with the notebook’s
 bundled or imported cells and restart its kernel.
 
-Select a file under `data/` to preview it or copy its path. Read CSV files in a
-cell with `pk.read_csv("data/iris.csv")` after `import piko as pk`.
+Open a file under `data/` to edit it or copy its path. Edits are saved in the
+browser and cells read the updated contents the next time they run. Read CSV
+files with `pk.read_csv("data/iris.csv")` after `import piko as pk`.
 
 - [Usage guide](usage.md) for running Piko on CPython and in Monty.
 - [API reference](api.md) for supported types, expressions, and dataframe methods.

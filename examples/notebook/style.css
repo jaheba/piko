@@ -148,6 +148,9 @@ h1 { margin: 0 0 7px; font-size: clamp(1.7rem, 3vw, 2.45rem); line-height: 1.12;
 .cm-line { padding: 0 12px !important; }
 .cm-gutters { background: var(--inset) !important; color: var(--muted) !important; border-right: 1px solid var(--subtle-line) !important; }
 .cm-lineNumbers .cm-gutterElement { padding: 0 8px 0 7px !important; }
+#data-editor .cm-scroller { min-height: min(390px, 52dvh); max-height: 72dvh; }
+#data-path, #data-title { overflow-wrap: anywhere; }
+.data-status { margin-top: 9px; }
 
 .cell-output { padding: 11px 14px 14px; border-top: 1px solid var(--subtle-line); }
 .output-status { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; color: var(--muted); font: .75rem var(--mono); }
