@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Count value frequencies, identify duplicate rows, and split tables with `partition_by()`.
 - Match as-of joins on expressions and use fixed-duration string tolerances for temporal keys.
 - Join on computed or nested keys and control how key columns are coalesced.
 - Evaluate and filter elements inside each list with `list.eval()`, `list.filter()`, and `element()`.

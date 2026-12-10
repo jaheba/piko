@@ -646,3 +646,28 @@ def test_reductions_over_centered_values(pk):
         (2.0,),
         (0.0,),
     ]
+
+
+def test_value_counts_composes_with_struct_unnest_and_grouping(pk):
+    data = pk.DataFrame(
+        {"team": ["b", "b", "a", "a", "a"], "item": ["x", "x", "y", None, "y"]}
+    )
+    x = pk.col("item")
+    counts = (
+        data.select(x.value_counts(normalize=True, name="share"))
+        .unnest("item")
+        .sort("item")
+    )
+    assert counts.rows() == [(None, 0.2), ("x", 0.4), ("y", 0.4)]
+    assert data["item"].value_counts(name="n").sort("item").rows() == [
+        (None, 1),
+        ("x", 2),
+        ("y", 2),
+    ]
+    grouped = data.group_by("team", maintain_order=True).agg(
+        hist=x.value_counts(sort=True)
+    )
+    assert grouped["hist"].to_list() == [
+        [{"item": "x", "count": 2}],
+        [{"item": "y", "count": 2}, {"item": None, "count": 1}],
+    ]

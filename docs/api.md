@@ -230,6 +230,18 @@ The retained rows stay in input order with either value of `maintain_order`.
 The [ticket triage example](https://github.com/jaheba/piko/blob/main/examples/ticket_triage.py) sorts chronologically
 before keeping the last row per ticket.
 
+### Partitioning and distinct rows
+
+`is_duplicated()` and `is_unique()` return Boolean Series for use as row
+masks. A duplicate mask marks every occurrence of a repeated row.
+`n_unique(subset=None)` counts distinct rows, optionally after projecting
+column names or expressions.
+
+`partition_by(by, *more_by, include_key=True, as_dict=False,
+maintain_order=True)` splits the frame into groups in first-seen order.
+Set `include_key=False` to remove grouping columns from each frame.
+With `as_dict=True`, keys are tuples of the original scalar values.
+
 ### `join(other, on=None, how="inner", **options) → DataFrame`
 
 Use `on` for shared keys, or provide both `left_on` and `right_on` for keys
@@ -568,6 +580,16 @@ pk.element().struct.field("quantity").gt(0))` retains positive-quantity
 items while preserving the original row count. A null list stays null.
 Ordinary transformations preserve an empty list, while reductions such as
 `sum()` can produce a single value even from an empty list.
+
+### Value frequencies
+
+`is_duplicated()`, `is_unique()`, `is_first_distinct()`, and
+`is_last_distinct()` give Boolean masks on expressions and Series.
+`value_counts(sort=False, name=None, normalize=False)` returns one Struct
+per distinct value in an expression, or a two-column frame on Series.
+Null is a distinct value. Piko counts with Int64, preserves first-seen
+order by default, and uses that order for ties in descending count order.
+With `normalize=True`, the result shows shares instead of counts.
 
 ### Additional reductions
 

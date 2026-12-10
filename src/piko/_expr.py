@@ -50,6 +50,13 @@ _ROLLING = (
     "rolling_std",
 )
 
+_DISTINCT_MASKS = (
+    "is_duplicated",
+    "is_unique",
+    "is_first_distinct",
+    "is_last_distinct",
+)
+
 _ELEMENT_COLUMN = "$element"
 
 _HORIZONTAL = ("sum_horizontal", "mean_horizontal")
@@ -244,6 +251,34 @@ class Expr:
     def count(self) -> Expr:
         """Count the non-null values in this expression."""
         return Expr("count", self)
+
+    def is_duplicated(self) -> Expr:
+        return Expr("is_duplicated", self)
+
+    def is_unique(self) -> Expr:
+        return Expr("is_unique", self)
+
+    def is_first_distinct(self) -> Expr:
+        return Expr("is_first_distinct", self)
+
+    def is_last_distinct(self) -> Expr:
+        return Expr("is_last_distinct", self)
+
+    def value_counts(
+        self,
+        *,
+        sort: bool = False,
+        name: str | None = None,
+        normalize: bool = False,
+    ) -> Expr:
+        """Return each distinct value and its count as a Struct."""
+        return Expr(
+            "value_counts",
+            self,
+            sort,
+            None if name is None else _name(name),
+            normalize,
+        )
 
     def n_unique(self) -> Expr:
         """Count distinct values, including null as a value."""

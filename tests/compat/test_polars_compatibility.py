@@ -621,3 +621,23 @@ def test_asof_temporal_windows_match_polars(piko, polars, strategy, tolerance):
         ).rows()
 
     assert compute(piko) == compute(polars)
+
+
+def test_nested_value_counts_and_distinct_masks_match_polars(piko, polars):
+    def compute(api):
+        data = api.from_dicts(
+            [
+                {"key": {"parts": [1, None]}, "x": 1},
+                {"key": {"parts": [2]}, "x": 2},
+                {"key": {"parts": [1, None]}, "x": 3},
+                {"key": None, "x": 4},
+            ]
+        )
+        result = data.select(api.col("key").value_counts(sort=True)).unnest(
+            "key"
+        )
+        return {(str(key), count) for key, count in result.rows()}, data[
+            "key"
+        ].is_unique().to_list()
+
+    assert compute(piko) == compute(polars)

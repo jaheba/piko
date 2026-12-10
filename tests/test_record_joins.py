@@ -680,3 +680,44 @@ def test_asof_rejects_unsupported_distances_and_nan(piko):
     assert "NaN" in error_message(
         ValueError, lambda: numeric.join_asof(numeric, on="x")
     )
+
+
+def test_distinct_masks_and_partitions(pk):
+    data = pk.DataFrame(
+        {"team": ["b", "a", "b", None, "b"], "n": [2, 1, 2, 3, 5]}
+    )
+    assert data.is_duplicated().to_list() == [True, False, True, False, False]
+    assert data.filter(data.is_unique()).rows() == [
+        ("a", 1),
+        (None, 3),
+        ("b", 5),
+    ]
+    assert data.n_unique() == 4
+    assert data.n_unique("team") == 3
+    assert data.select(pk.col("team").is_last_distinct()).rows() == [
+        (False,),
+        (True,),
+        (False,),
+        (True,),
+        (True,),
+    ]
+    assert data["team"].is_first_distinct().to_list() == [
+        True,
+        True,
+        False,
+        True,
+        False,
+    ]
+    assert data["team"].is_duplicated().to_list() == [
+        True,
+        False,
+        True,
+        False,
+        True,
+    ]
+    groups = data.partition_by("team", include_key=False, as_dict=True)
+    assert list(groups) == [("b",), ("a",), (None,)]
+    assert groups[("b",)].rows() == [(2,), (2,), (5,)]
+    assert data.select("team").partition_by("team", include_key=False)[
+        0
+    ].shape == (3, 0)

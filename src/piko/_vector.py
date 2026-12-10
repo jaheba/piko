@@ -2,6 +2,7 @@
 
 from piko._eval import _compile, _evaluate_column, _extra_reduce
 from piko._expr import (
+    _DISTINCT_MASKS,
     _ELEMENT_COLUMN,
     _EXTRA_REDUCTIONS,
     _HORIZONTAL,
@@ -10,6 +11,7 @@ from piko._expr import (
     Expr,
     _column,
     _contains_op,
+    _output_name,
     lit,
 )
 from piko._order import _changes, _ordered, _sort_indices
@@ -18,6 +20,7 @@ from piko._schema import (
     _is_list,
     _row_key,
 )
+from piko._stats import _column_distinct_mask, _value_counts
 from piko._values import _elementwise, _replace_values, _replacement_sequence
 
 _ORDERED = (
@@ -56,6 +59,8 @@ def _special(expr):
             and expr._args
             and _contains_op(expr._args[0], _REDUCTIONS)
         )
+        or op in _DISTINCT_MASKS
+        or op == "value_counts"
         or op in _ORDERED
         or op in _CHANGES
         or op in _ELEMENTWISE
@@ -186,6 +191,14 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         evaluate(child, columns, schema, height, schema_only=schema_only)
         for child in children
     ]
+    if op in _DISTINCT_MASKS:
+        return (*_column_distinct_mask(operands[0][1], op), operands[0][2])
+    if op == "value_counts":
+        dtype, values, _ = operands[0]
+        return (
+            *_value_counts(_output_name(args[0]), dtype, values, *args[1:]),
+            False,
+        )
     if op == "list_eval":
         dtype, values, scalar = operands[0]
         return (*_list_eval(args[1][0], dtype, values), scalar)

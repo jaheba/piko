@@ -72,6 +72,7 @@ from piko._series import (
     _position,
     _series,
 )
+from piko._stats import _distinct_mask
 from piko._vector import _broadcast, _groups, _scalar, _special, evaluate
 from piko.selectors import _expand
 from piko.selectors import all as all_columns
@@ -1019,6 +1020,60 @@ class DataFrame:
         """Return a frame with its rows in reverse order."""
         return self._take(range(self._height - 1, -1, -1))
 
+    def _row_mask(self, op: str) -> Series:
+        columns = list(self._columns.values())
+        keys = [_row_key(columns, row) for row in range(self._height)]
+        return _series("", Boolean, _distinct_mask(keys, op))
+
+    def is_duplicated(self) -> Series:
+        """Return true for every row whose values occur more than once."""
+        return self._row_mask("is_duplicated")
+
+    def is_unique(self) -> Series:
+        """Return true for rows whose values occur exactly once."""
+        return self._row_mask("is_unique")
+
+    def n_unique(self, subset: _ExpressionArg | None = None) -> int:
+        """Count distinct rows, optionally after projecting selected expressions."""
+        if subset is not None:
+            projected = self.select(subset)
+            return (
+                projected.n_unique()
+                if projected._columns
+                else int(self._height > 0)
+            )
+        columns = list(self._columns.values())
+        return len({_row_key(columns, row) for row in range(self._height)})
+
+    def partition_by(
+        self,
+        by: _ExpressionArg,
+        *more_by: _ColumnExpr,
+        maintain_order: bool = True,
+        include_key: bool = True,
+        as_dict: bool = False,
+    ):
+        """Split into one frame per key in first-seen group order."""
+        if not all(
+            isinstance(flag, bool)
+            for flag in (maintain_order, include_key, as_dict)
+        ):
+            raise TypeError("partition_by flags must be bools")
+        names = self._names((by, *more_by))
+        if not names:
+            raise ValueError("partition_by requires at least one key")
+        keys = [self._columns[name] for name in names]
+        groups = _groups(keys, self._height)
+        frame = self if include_key else self.drop(*names)
+        if as_dict:
+            return {
+                tuple(
+                    _export_cell(column[rows[0]]) for column in keys
+                ): frame._take(rows)
+                for rows in groups.values()
+            }
+        return [frame._take(rows) for rows in groups.values()]
+
     def unique(
         self,
         subset: str | list[str] | tuple[str, ...] | None = None,
@@ -1488,19 +1543,26 @@ class DataFrame:
             )
         schema[index_name] = dtype
         data = {name: [] for name in schema}
+        grouped_frame = self
         if key_data:
             partitions = _groups(
                 [values for _, values in key_data], self._height
             ).values()
+            # Interleaved groups need one shared ordering. Each overlapping
+            # window then occupies a range instead of copying its row indices.
+            if any(rows[-1] - rows[0] + 1 != len(rows) for rows in partitions):
+                grouped_frame = self._take(
+                    [row for rows in partitions for row in rows]
+                )
         else:
-            # Slicing a range represents overlapping unpartitioned windows without copying indices.
             partitions = (range(self._height),) if self._height else ()
         groups = []
+        offset = 0
         for partition in partitions:
             values = [axis[row] for row in partition]
             _time._check_axis(values, dtype)
             for label, lower, upper, start, stop in windows(values):
-                groups.append(partition[start:stop])
+                groups.append(range(offset + start, offset + stop))
                 for name, (_, column) in zip(names, key_data):
                     data[name].append(column[partition[0]])
                 data[index_name].append(
@@ -1516,7 +1578,8 @@ class DataFrame:
                         lower, upper = _check_int(lower), _check_int(upper)
                     data[boundaries[0]].append(lower)
                     data[boundaries[1]].append(upper)
-        return _WindowGroupBy(self, groups, data, schema)
+            offset += len(partition)
+        return _WindowGroupBy(grouped_frame, groups, data, schema)
 
     def get_column(self, name: str) -> Series:
         """Return a named column as a Series."""

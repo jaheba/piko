@@ -16,6 +16,7 @@ from piko._schema import (
     _scalar_type,
     _valid_dtype,
 )
+from piko._stats import _column_distinct_mask, _value_counts
 from piko._vector import evaluate
 
 
@@ -282,6 +283,40 @@ class Series:
 
     def len(self) -> int:
         return len(self._values)
+
+    def _distinct_mask(self, operation: str) -> Series:
+        return _series(
+            self.name, *_column_distinct_mask(self._values, operation)
+        )
+
+    def is_duplicated(self) -> Series:
+        return self._distinct_mask("is_duplicated")
+
+    def is_unique(self) -> Series:
+        return self._distinct_mask("is_unique")
+
+    def is_first_distinct(self) -> Series:
+        return self._distinct_mask("is_first_distinct")
+
+    def is_last_distinct(self) -> Series:
+        return self._distinct_mask("is_last_distinct")
+
+    def value_counts(
+        self,
+        *,
+        sort: bool = False,
+        name: str | None = None,
+        normalize: bool = False,
+    ):
+        name = None if name is None else _name(name)
+        key = self.name or "column_0"
+        counts = _series(
+            key,
+            *_value_counts(
+                key, self.dtype, self._values, sort, name, normalize
+            ),
+        )
+        return counts.struct.unnest()
 
     def _binary_op(self, op, other, *, reverse=False):
         if isinstance(other, Series):
