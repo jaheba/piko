@@ -1,5 +1,10 @@
 # Piko
 
+[![PyPI version](https://img.shields.io/pypi/v/piko-piko)](https://pypi.org/project/piko-piko/)
+[![Requires Python 3.14 or newer](https://img.shields.io/badge/python-3.14%2B-blue)](https://pypi.org/project/piko-piko/#data)
+[![Tests on main](https://github.com/jaheba/piko/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/jaheba/piko/actions/workflows/tests.yml?query=branch%3Amain)
+[![Documentation](https://img.shields.io/badge/docs-API_reference-blue)](https://jaheba.github.io/piko/api/)
+
 Piko is a zero-dependency pure-Python dataframe library. It mirrors the [Polars](https://docs.pola.rs/) API and targets sandboxed environments like [Monty](https://github.com/pydantic/monty).
 
 ## Example
