@@ -203,6 +203,14 @@ df = pk.DataFrame({'*': [None, 1, 1, 2, 2], '^x$': ['a', 'b', 'c', 'd', 'e'], 's
             ],
         )
 
+    def test_exports_all_rows(self):
+        actual = self.run_code(
+            "df = pk.DataFrame({'a': list(range(150))})",
+            '(df.rows(), df.to_dicts())',
+        )
+        rows = [{'a': i} for i in range(150)]
+        self.assertEqual(actual, (rows, rows))
+
     def test_validation(self):
         for expression, error, message in (
             ("pk.DataFrame({'a': [1], 'b': []})", 'ValueError', 'same length'),
@@ -223,11 +231,6 @@ df = pk.DataFrame({'*': [None, 1, 1, 2, 2], '^x$': ['a', 'b', 'c', 'd', 'e'], 's
             ("df.select(pk.col('a') + 'x')", 'TypeError', 'cannot apply add'),
             ("df.select(pk.col('a') + (2**63 - 1))", 'OverflowError', 'signed 64 bits'),
             ("pk.DataFrame({'a': range(10)})", 'TypeError', 'must be a list or tuple'),
-            (
-                "pk.DataFrame({'a': list(range(101))}).rows()",
-                'ValueError',
-                'Use head()',
-            ),
         ):
             with self.subTest(expression=expression):
                 actual = self.run_code(

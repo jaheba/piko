@@ -30,7 +30,10 @@ Filters keep rows where the expression returns true.
 
 Sorts are stable and put nulls last. Groups are returned in first-seen order.
 Aggregations skip nulls. The sum of an all-null group is zero and its mean is null.
-`rows()` returns up to 100 row dictionaries. Use `head(n)` to preview larger frames.
+`to_dicts()` and `rows()` return every row as a dictionary. Use `head(n).to_dicts()` to preview the first `n` rows.
+
+Read the [usage guide](docs/usage.md) for CPython and Monty examples, or consult
+the [API reference](docs/api.md) for method signatures and behavior.
 
 ## Agent workflows
 
