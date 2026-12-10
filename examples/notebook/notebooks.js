@@ -1,5 +1,62 @@
 export const notebooks = [
   {
+    id: 'stock-market',
+    icon: 'chart',
+    title: 'Stock market movers',
+    topic: 'Read CSV & rank',
+    description: 'Rank weekly gains across 30 historical Dow Jones stocks, then chart the top mover’s closing prices.',
+    cells: [
+      {
+        title: 'Load weekly stock prices',
+        code: `from csv import DictReader
+from pathlib import Path
+
+import piko as pk
+
+# Michael Brown's Dow Jones Index (2013), adapted to ISO dates and cents.
+# https://doi.org/10.24432/C5788V
+# CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+csv_text = Path("dow_jones_2011.csv").read_text()
+weeks = list(DictReader(csv_text.splitlines()))
+quotes = pk.DataFrame({
+    "ticker": [week["ticker"] for week in weeks],
+    "week_ending": [week["week_ending"] for week in weeks],
+    "open_cents": [int(week["open_cents"]) for week in weeks],
+    "close_cents": [int(week["close_cents"]) for week in weeks],
+    "volume": [int(week["volume"]) for week in weeks],
+})
+quotes`,
+      },
+      {
+        title: 'Rank the largest weekly gains',
+        code: `open_price = pk.col("open_cents")
+gain_pct = (pk.col("close_cents") - open_price) * 100 / open_price
+gainers = (
+    quotes.select(
+        "ticker", "week_ending", "open_cents", "close_cents",
+        gain_pct.alias("gain_pct"), "volume",
+    )
+    .sort("gain_pct", "week_ending", "ticker", descending=[True, False, False])
+    .head(5)
+)
+gainers`,
+      },
+      {
+        title: 'Plot the top mover’s closing prices',
+        code: `from notebook_plot import plot
+
+ticker = gainers["ticker"].to_list()[0]
+closing_prices = (
+    quotes.filter(pk.col("ticker").eq(ticker))
+    .sort("week_ending")
+    .select("week_ending", (pk.col("close_cents") / 100).alias("close_usd"))
+)
+plot(closing_prices, x="week_ending", y="close_usd", kind="line",
+     title=f"{ticker} weekly closing price (USD)")`,
+      },
+    ],
+  },
+  {
     id: 'sales',
     icon: 'chart',
     title: 'Sales by region',
@@ -86,63 +143,6 @@ scores`,
     .sort("mean_score", descending=True)
 )
 ranking`,
-      },
-    ],
-  },
-  {
-    id: 'stock-market',
-    icon: 'chart',
-    title: 'Stock market movers',
-    topic: 'Read CSV & rank',
-    description: 'Rank weekly gains across 30 historical Dow Jones stocks, then chart the top mover’s closing prices.',
-    cells: [
-      {
-        title: 'Load weekly stock prices',
-        code: `from csv import DictReader
-from pathlib import Path
-
-import piko as pk
-
-# Michael Brown's Dow Jones Index (2013), adapted to ISO dates and cents.
-# https://doi.org/10.24432/C5788V
-# CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
-csv_text = Path("dow_jones_2011.csv").read_text()
-weeks = list(DictReader(csv_text.splitlines()))
-quotes = pk.DataFrame({
-    "ticker": [week["ticker"] for week in weeks],
-    "week_ending": [week["week_ending"] for week in weeks],
-    "open_cents": [int(week["open_cents"]) for week in weeks],
-    "close_cents": [int(week["close_cents"]) for week in weeks],
-    "volume": [int(week["volume"]) for week in weeks],
-})
-quotes`,
-      },
-      {
-        title: 'Rank the largest weekly gains',
-        code: `open_price = pk.col("open_cents")
-gain_pct = (pk.col("close_cents") - open_price) * 100 / open_price
-gainers = (
-    quotes.select(
-        "ticker", "week_ending", "open_cents", "close_cents",
-        gain_pct.alias("gain_pct"), "volume",
-    )
-    .sort("gain_pct", "week_ending", "ticker", descending=[True, False, False])
-    .head(5)
-)
-gainers`,
-      },
-      {
-        title: 'Plot the top mover’s closing prices',
-        code: `from notebook_plot import plot
-
-ticker = gainers["ticker"].to_list()[0]
-closing_prices = (
-    quotes.filter(pk.col("ticker").eq(ticker))
-    .sort("week_ending")
-    .select("week_ending", (pk.col("close_cents") / 100).alias("close_usd"))
-)
-plot(closing_prices, x="week_ending", y="close_usd", kind="line",
-     title=f"{ticker} weekly closing price (USD)")`,
       },
     ],
   },

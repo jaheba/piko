@@ -1,8 +1,8 @@
-name: Publish docs
+name: Build docs and demo
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
     paths:
       - .github/workflows/pages.yml
       - mkdocs.yml
@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: github-pages
+  group: github-pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/configure-pages@v5
+        if: github.ref == 'refs/heads/main'
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -50,10 +51,12 @@ jobs:
           npm run build -- --emptyOutDir --outDir "$RUNNER_TEMP/piko-pages/notebook"
 
       - uses: actions/upload-pages-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           path: ${{ runner.temp }}/piko-pages
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -30,12 +30,15 @@ const icons = {
   book: '<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4V5Zm16 0h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6V5Z"/>',
 }
 const editable = new Compartment()
+const editorTheme = new Compartment()
+const darkMode = matchMedia('(prefers-color-scheme: dark)')
+const darkEditor = EditorView.theme({}, { dark: true })
 const highlighting = HighlightStyle.define([
-  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword], color: '#6238bc' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#087758' },
-  { tag: [tags.number, tags.bool, tags.null], color: '#9b481b' },
-  { tag: tags.comment, color: '#6f7184', fontStyle: 'italic' },
-  { tag: [tags.function(tags.definition(tags.variableName)), tags.function(tags.propertyName)], color: '#244caa' },
+  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword], color: 'var(--syntax-keyword)' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--syntax-string)' },
+  { tag: [tags.number, tags.bool, tags.null], color: 'var(--syntax-literal)' },
+  { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
+  { tag: [tags.function(tags.definition(tags.variableName)), tags.function(tags.propertyName)], color: 'var(--syntax-function)' },
 ])
 let drafts = loadDrafts()
 let current = notebooks.find(({ id }) => id === drafts.active) ?? notebooks[0]
@@ -176,6 +179,7 @@ function addCell({ title = 'Code', code = '' } = {}) {
       extensions: [
         keymap.of([{ key: 'Shift-Enter', run: () => { runCells([cell]); return true } }, indentWithTab]),
         minimalSetup, lineNumbers(), python(), syntaxHighlighting(highlighting), EditorView.lineWrapping,
+        editorTheme.of(darkMode.matches ? darkEditor : []),
         EditorView.contentAttributes.of({ 'aria-label': `Python code: ${title}` }),
         editable.of(EditorView.editable.of(!busy)),
         EditorView.updateListener.of(({ docChanged }) => {
@@ -383,6 +387,13 @@ ui['add-cell'].addEventListener('click', () => {
   saveDrafts()
   updateControls()
   cell.editor.focus()
+})
+darkMode.addEventListener('change', ({ matches }) => {
+  for (const cell of cells) {
+    cell.editor.dispatch({ effects: editorTheme.reconfigure(matches ? darkEditor : []) })
+    // Canvas colors are resolved when the chart draws.
+    cell.chart?.update('none')
+  }
 })
 showNotebook(current)
 if (drafts.active) {
