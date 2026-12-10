@@ -216,6 +216,30 @@ def test_comparison_evaluates_both_operands_when_one_is_null(piko):
     assert error_message(ZeroDivisionError, lambda: frame.filter(predicate))
 
 
+def test_sort_preserves_ties_across_nullable_and_non_nullable_keys(pk):
+    frame = pk.DataFrame(
+        {
+            "primary": [2, 2, 1, 2, 1, 2, 1, 2],
+            "secondary": [3, 7, 3, None, 7, 3, 1, 1],
+            "row": list(range(8)),
+        }
+    )
+
+    multi = frame.sort(
+        "primary",
+        "secondary",
+        descending=[True, False],
+        nulls_last=[True, False],
+        maintain_order=True,
+    )
+    assert multi["row"].to_list() == [3, 7, 0, 5, 1, 6, 2, 4]
+
+    primary = frame.sort("primary", descending=True, maintain_order=True)
+    secondary = frame.sort("secondary", nulls_last=True, maintain_order=True)
+    assert primary["row"].to_list() == [0, 1, 3, 5, 7, 2, 4, 6]
+    assert secondary["row"].to_list() == [6, 7, 0, 2, 5, 1, 4, 3]
+
+
 def test_concat_preserves_batch_order_and_typed_empty_frames(pk):
     first = pk.DataFrame({"id": [3, 1], "label": ["c", None]})
     empty = first.head(0)

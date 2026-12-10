@@ -539,12 +539,23 @@ class DataFrame:
         # Stable passes from the last key to the first preserve secondary order.
         for key_index in range(len(columns) - 1, -1, -1):
             values = self._columns[columns[key_index]]
-            present = [row for row in rows if values[row] is not None]
-            missing = [row for row in rows if values[row] is None]
-            present.sort(
-                key=lambda row: cast("bool | int | float | str", values[row]),
-                reverse=directions[key_index],
+            reverse = directions[key_index]
+            # Ordinary indexing works on Monty versions without a bound getter.
+            key = getattr(
+                values, "__getitem__", lambda row, values=values: values[row]
             )
+            if None not in values:
+                rows.sort(key=key, reverse=reverse)
+                continue
+
+            present = []
+            missing = []
+            for row in rows:
+                if values[row] is None:
+                    missing.append(row)
+                else:
+                    present.append(row)
+            present.sort(key=key, reverse=reverse)
             rows = (
                 present + missing
                 if null_placements[key_index]
