@@ -41,7 +41,7 @@ assert revenue.to_dicts() == [
 - **Build and inspect tables.** Construct a frame from column lists or row
   dictionaries, or read CSV and JSON. Inspect column names, data types, and the frame’s shape.
   Use bracket indexing to access rows, cells, or typed Series. Columns can
-  contain scalars, lists of scalars, and nulls.
+  contain scalars, lists, typed structs, and nulls.
 - **Transform rows and columns.** Compute columns with `select()` and
   `with_columns()`, filter rows with expressions or Boolean masks, and sort stably by one or
   more computed keys. Use expressions to clean strings, dates, lists, and missing values.

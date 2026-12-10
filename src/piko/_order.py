@@ -6,14 +6,13 @@ from typing import Callable, cast  # noqa: UP035
 
 from piko._expr import _ROLLING
 from piko._schema import (
-    _LIST_DTYPES,
     _NUMERIC_TYPES,
     Cell,
     Float64,
-    Scalar,
     _cell_key,
     _check_int,
-    _list_order_key,
+    _is_list,
+    _is_struct,
     _ListOrderKey,
     _order_key,
     _scalar_order_key,
@@ -26,10 +25,8 @@ def _sort_key(
     # Top-level nulls are partitioned separately so nulls_last works in either direction.
     if dtype == Float64:
         return lambda row: _scalar_order_key(cast(float, values[row]))
-    if dtype in _LIST_DTYPES:
-        return lambda row: _list_order_key(
-            cast("tuple[Scalar, ...]", values[row])
-        )
+    if _is_list(dtype) or _is_struct(dtype):
+        return lambda row: _order_key(values[row])[1]
 
     # Ordinary indexing works on Monty versions without a bound getter.
     return getattr(values, "__getitem__", lambda row: values[row])
@@ -115,7 +112,7 @@ def _fill_strategy(dtype, values, strategy, limit):
                 f"fill_null strategy {strategy!r} does not accept {dtype}"
             )
     else:
-        if dtype in _LIST_DTYPES or (
+        if (_is_list(dtype) or _is_struct(dtype)) or (
             strategy == "mean" and dtype not in ("Int64", "Float64", "Null")
         ):
             raise TypeError(

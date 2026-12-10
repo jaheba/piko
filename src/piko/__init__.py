@@ -8,6 +8,7 @@ from piko._expr import col as col
 from piko._expr import len as len
 from piko._expr import lit as lit
 from piko._expr import mean_horizontal as mean_horizontal
+from piko._expr import struct as struct
 from piko._expr import sum_horizontal as sum_horizontal
 from piko._expr import when as when
 from piko._frame import DataFrame as DataFrame
@@ -22,9 +23,11 @@ from piko._schema import Datetime as Datetime
 from piko._schema import Duration as Duration
 from piko._schema import Float64 as Float64
 from piko._schema import Int64 as Int64
+from piko._schema import List as List
 from piko._schema import Null as Null
 from piko._schema import Scalar as Scalar
 from piko._schema import String as String
+from piko._schema import Struct as Struct
 from piko._series import Series as Series
 from piko.selectors import all as all
 from piko.selectors import exclude as exclude
@@ -39,9 +42,11 @@ __all__ = [
     "Float64",
     "GroupBy",
     "Int64",
+    "List",
     "Null",
     "Series",
     "String",
+    "Struct",
     "all",
     "coalesce",
     "col",
@@ -54,6 +59,7 @@ __all__ = [
     "read_csv",
     "read_json",
     "selectors",
+    "struct",
     "sum_horizontal",
     "when",
 ]

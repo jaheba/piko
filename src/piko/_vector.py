@@ -13,8 +13,8 @@ from piko._expr import (
 )
 from piko._order import _changes, _ordered, _sort_indices
 from piko._schema import (
-    _LIST_DTYPES,
     _cell_key,
+    _is_list,
     _row_key,
 )
 from piko._values import _elementwise, _replace_values, _replacement_sequence
@@ -31,6 +31,8 @@ _CHANGES = ("diff", "pct_change")
 _ELEMENTWISE = (
     *_HORIZONTAL,
     "coalesce",
+    "struct_pack",
+    "struct_field",
     "when",
     "cast",
     "fill_nan",
@@ -181,7 +183,7 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
             ),
             scalar,
         )
-    if op == "is_in_column" and operands[1][0] not in _LIST_DTYPES:
+    if op == "is_in_column" and not _is_list(operands[1][0]):
         # A flat right column is a single membership set for every left row.
         _, values, scalar = operands[0]
         keys = {_cell_key(v) for v in operands[1][1]}

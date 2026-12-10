@@ -139,7 +139,10 @@ class _TextBuffer:
 
 
 def write_csv(frame, file, include_header, separator):
-    if any(dtype.startswith("List(") for dtype in frame._schema.values()):
+    if any(
+        dtype.startswith(("List(", "Struct("))
+        for dtype in frame._schema.values()
+    ):
         raise TypeError("CSV requires scalar columns")
     buffer = _TextBuffer()
     writer = csv.writer(buffer, delimiter=separator)
@@ -175,6 +178,8 @@ def _json_value(value):
         return str(value)
     if isinstance(value, list):
         return [_json_value(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _json_value(item) for name, item in value.items()}
     return value
 
 

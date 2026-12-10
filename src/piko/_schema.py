@@ -1,17 +1,18 @@
 """Validation for column names and values."""
 
+import json
 from datetime import date, datetime, timedelta
 from math import isnan
 from typing import cast
 
 # Monty supports assignment-style aliases.
 Scalar = bool | int | float | str | date | datetime | timedelta | None
-# List values are immutable internally so frames can share columns.
-Cell = Scalar | tuple[Scalar, ...]
-Value = Scalar | list[Scalar]
+# Columns own nested dictionaries and tuples, and export recursive copies.
+Cell = Scalar | tuple["Cell", ...] | dict[str, "Cell"]
+Value = Scalar | list["Value"] | dict[str, "Value"]
 Columns = dict[str, list[Cell]]
 _KeyScalar = Scalar | tuple[()]
-_CellKey = Scalar | tuple[_KeyScalar, ...]
+_CellKey = Scalar | tuple
 _RowKey = tuple[_CellKey, ...]
 
 Boolean = "Boolean"
@@ -24,14 +25,70 @@ Datetime = "Datetime"
 Duration = "Duration"
 
 _DTYPES = (Boolean, Int64, Float64, String, Null, Date, Datetime, Duration)
-_LIST_DTYPES = tuple(f"List({dtype})" for dtype in _DTYPES)
-_ListOrderKey = tuple[tuple[int, Scalar], ...]
+_ListOrderKey = tuple[tuple[int, Scalar | tuple], ...]
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 
 
+def _is_list(dtype: str) -> bool:
+    return dtype.startswith("List(") and dtype.endswith(")")
+
+
+def _is_struct(dtype: str) -> bool:
+    return dtype.startswith("Struct(") and dtype.endswith(")")
+
+
+def _struct_fields(dtype: str) -> dict[str, str]:
+    return json.loads(dtype[7:-1])
+
+
+def _valid_dtype(dtype: object) -> bool:
+    if not isinstance(dtype, str):
+        return False
+    if dtype in _DTYPES:
+        return True
+    if _is_list(dtype):
+        return _valid_dtype(dtype[5:-1])
+    if not _is_struct(dtype):
+        return False
+    try:
+        fields = _struct_fields(dtype)
+    except ValueError:
+        return False
+    return isinstance(fields, dict) and all(
+        isinstance(name, str) and name and _valid_dtype(field)
+        for name, field in fields.items()
+    )
+
+
+def List(inner: str) -> str:
+    """Return a list dtype with the given element type."""
+    if not _valid_dtype(inner):
+        raise ValueError(f"unknown list element type {inner!r}")
+    return f"List({inner})"
+
+
+def Struct(fields: dict[str, str]) -> str:
+    """Return a struct dtype from an ordered mapping of field types."""
+    if not isinstance(fields, dict):
+        raise TypeError("Struct expects a mapping of field names to types")
+    for name, dtype in fields.items():
+        _name(name)
+        if not _valid_dtype(dtype):
+            raise ValueError(f"unknown type {dtype!r} for field {name!r}")
+    return (
+        "Struct("
+        + json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
+        + ")"
+    )
+
+
 def _export_cell(value: Cell) -> Value:
-    return list(value) if isinstance(value, tuple) else value
+    if isinstance(value, tuple):
+        return [_export_cell(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _export_cell(item) for name, item in value.items()}
+    return value
 
 
 def _scalar_order_key(value: Scalar) -> tuple[int, Scalar]:
@@ -43,8 +100,16 @@ def _scalar_order_key(value: Scalar) -> tuple[int, Scalar]:
     return (1, value)
 
 
-def _list_order_key(value: tuple[Scalar, ...]) -> _ListOrderKey:
-    return tuple(_scalar_order_key(item) for item in value)
+def _nested_order_key(value: Cell) -> tuple[int, Scalar | tuple]:
+    if isinstance(value, tuple):
+        return (1, _list_order_key(value))
+    if isinstance(value, dict):
+        return (1, _list_order_key(tuple(value.values())))
+    return _scalar_order_key(value)
+
+
+def _list_order_key(value: tuple[Cell, ...]) -> _ListOrderKey:
+    return tuple(_nested_order_key(item) for item in value)
 
 
 def _key_scalar(value: Scalar) -> _KeyScalar:
@@ -53,9 +118,14 @@ def _key_scalar(value: Scalar) -> _KeyScalar:
 
 
 def _cell_key(value: Cell) -> _CellKey:
-    """Canonicalize NaNs in both scalar and list values for hashing."""
+    """Canonicalize NaNs and nested values for hashing."""
     if isinstance(value, tuple):
-        return tuple(_key_scalar(item) for item in value)
+        return tuple(_cell_key(item) for item in value)
+    if isinstance(value, dict):
+        return (
+            "struct",
+            tuple((name, _cell_key(item)) for name, item in value.items()),
+        )
     return _key_scalar(value)
 
 
@@ -139,34 +209,99 @@ def _column_type(name: str, values: list[Scalar] | tuple[Scalar, ...]) -> str:
 
 
 def _input_column(
-    name: str, values: list[Value] | tuple[Value, ...]
+    name: str,
+    values: list[Value] | tuple[Value, ...],
+    declared: str | None = None,
 ) -> tuple[str, list[Cell]]:
-    """Infer an input column's type and copy its values into frame storage."""
+    """Infer or validate the dtype and copy the column into frame storage."""
     first = None
     for value in values:
         if value is not None:
             first = value
             break
-    if not isinstance(first, list):
-        scalars = cast("list[Scalar] | tuple[Scalar, ...]", values)
-        return _column_type(name, scalars), list(scalars)
+    if isinstance(first, list) or (
+        first is None and declared is not None and _is_list(declared)
+    ):
+        if declared is not None and not _is_list(declared):
+            raise TypeError(
+                f"column {name!r} contains lists, expected {declared}"
+            )
+        flattened = []
+        for value in values:
+            if value is None:
+                continue
+            if not isinstance(value, list):
+                raise TypeError(f"column {name!r} expects lists or None")
+            flattened.extend(value)
+        try:
+            inner, packed = _input_column(
+                name, flattened, None if declared is None else declared[5:-1]
+            )
+        except TypeError as error:
+            if declared is None:
+                raise
+            raise TypeError(
+                f"column {name!r} expected {declared} ({error})"
+            ) from error
+        offset = 0
+        cells = []
+        for value in values:
+            if value is None:
+                cells.append(None)
+            else:
+                end = offset + len(value)
+                cells.append(tuple(packed[offset:end]))
+                offset = end
+        return f"List({inner})", cells
 
-    inner_dtype = Null
-    cells: list[Cell] = []
-    for value in values:
-        if value is None:
-            cells.append(None)
-            continue
-        if not isinstance(value, list):
-            raise TypeError(f"column {name!r} expects lists or None")
-        # Empty and all-null lists let other rows determine the element type.
-        current = _column_type(name, value)
-        if current != Null:
-            if inner_dtype != Null and current != inner_dtype:
-                raise ValueError(f"column {name!r} contains mixed types")
-            inner_dtype = current
-        cells.append(tuple(value))
-    return f"List({inner_dtype})", cells
+    if isinstance(first, dict) or (
+        first is None and declared is not None and _is_struct(declared)
+    ):
+        if declared is not None and not _is_struct(declared):
+            raise TypeError(
+                f"column {name!r} contains structs, expected {declared}"
+            )
+        fields = {} if declared is None else _struct_fields(declared)
+        for value in values:
+            if value is None:
+                continue
+            if not isinstance(value, dict):
+                raise TypeError(
+                    f"column {name!r} expects dictionaries or None"
+                )
+            for field in value:
+                _name(field)
+                if declared is None:
+                    fields.setdefault(field, None)
+                elif field not in fields:
+                    raise ValueError(
+                        f"unknown field {field!r} in column {name!r}"
+                    )
+
+        field_columns = {}
+        for field, dtype in fields.items():
+            fields[field], field_columns[field] = _input_column(
+                f"{name}.{field}",
+                [
+                    None if value is None else value.get(field)
+                    for value in values
+                ],
+                dtype,
+            )
+        return Struct(fields), [
+            None
+            if value is None
+            else {field: column[i] for field, column in field_columns.items()}
+            for i, value in enumerate(values)
+        ]
+
+    scalars = cast("list[Scalar] | tuple[Scalar, ...]", values)
+    dtype = _column_type(name, scalars)
+    if declared is not None and dtype not in (Null, declared):
+        raise TypeError(
+            f"column {name!r} has type {dtype}, expected {declared}"
+        )
+    return declared if declared is not None else dtype, list(scalars)
 
 
 _NUMERIC_TYPES = (Boolean, Int64, Float64)
@@ -181,10 +316,21 @@ def _relaxed_type(left: str, right: str) -> str | None:
         return _NUMERIC_TYPES[
             max(_NUMERIC_TYPES.index(left), _NUMERIC_TYPES.index(right))
         ]
-    if left.startswith("List(") and right.startswith("List("):
+    if _is_list(left) and _is_list(right):
         inner = _relaxed_type(left[5:-1], right[5:-1])
         if inner is not None:
             return f"List({inner})"
+    if _is_struct(left) and _is_struct(right):
+        fields, other = _struct_fields(left), _struct_fields(right)
+        # Polars keeps the field order of the wider struct, favoring the left on ties.
+        if len(other) > len(fields):
+            fields, other = other, fields
+        for name, dtype in other.items():
+            common = _relaxed_type(fields.get(name, Null), dtype)
+            if common is None:
+                return None
+            fields[name] = common
+        return Struct(fields)
     return None
 
 
@@ -192,9 +338,12 @@ def _promote_cell(value: Cell, dtype: str) -> Cell:
     if value is None:
         return None
     if isinstance(value, tuple):
-        return tuple(
-            cast("Scalar", _promote_cell(item, dtype[5:-1])) for item in value
-        )
+        return tuple(_promote_cell(item, dtype[5:-1]) for item in value)
+    if isinstance(value, dict):
+        return {
+            name: _promote_cell(value.get(name), field)
+            for name, field in _struct_fields(dtype).items()
+        }
     if dtype == Float64:
         return float(value)
     if dtype == Int64:
@@ -215,8 +364,4 @@ def _common(types):
 
 
 def _order_key(value):
-    return (
-        _list_order_key(value)
-        if isinstance(value, tuple)
-        else _scalar_order_key(value)
-    )
+    return _nested_order_key(value)

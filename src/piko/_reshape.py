@@ -3,7 +3,13 @@
 import json
 
 from piko._expr import _column
-from piko._schema import _common, _promote_cell, _row_key
+from piko._schema import (
+    _common,
+    _is_struct,
+    _promote_cell,
+    _row_key,
+    _struct_fields,
+)
 from piko._vector import evaluate
 
 
@@ -39,6 +45,36 @@ def explode(frame, names, empty_as_null, keep_nulls):
                 output.extend([frame._columns[name][i]] * length)
         height += length
     return columns, schema, height
+
+
+def unnest(frame, names, separator):
+    for name in names:
+        if not _is_struct(frame._schema[name]):
+            raise TypeError(f"cannot unnest {frame._schema[name]}")
+    columns, schema = {}, {}
+    for name, values in frame._columns.items():
+        dtype = frame._schema[name]
+        if name in names:
+            fields = [
+                (
+                    name + separator + field
+                    if separator is not None
+                    else field,
+                    field_type,
+                    [
+                        None if value is None else value[field]
+                        for value in values
+                    ],
+                )
+                for field, field_type in _struct_fields(dtype).items()
+            ]
+        else:
+            fields = [(name, dtype, values)]
+        for label, field_type, field_values in fields:
+            if label in columns:
+                raise ValueError(f"duplicate unnest output column {label!r}")
+            columns[label], schema[label] = field_values, field_type
+    return columns, schema, frame._height
 
 
 def unpivot(frame, names, index, variable_name, value_name):

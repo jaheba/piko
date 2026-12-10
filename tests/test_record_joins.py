@@ -342,3 +342,148 @@ def test_join_where_applies_all_range_predicates(pk):
         right, pk.col("x").ge(pk.col("lo")), pk.col("x").le(pk.col("hi"))
     )
     assert result.sort("x", "lo").rows() == [(2, 1, 3), (2, 2, 5), (4, 2, 5)]
+
+
+def test_nested_record_ingestion_round_trips(pk):
+    rows = [
+        {
+            "id": 1,
+            "buyer": {"region": "DE"},
+            "items": [{"sku": "A", "units": 2}, {"sku": "B", "units": None}],
+        },
+        {"id": 2, "buyer": {"region": None}, "items": []},
+        {"id": 3, "buyer": None, "items": None},
+    ]
+    frame = pk.from_dicts(rows)
+    assert frame.schema["buyer"] == pk.Struct({"region": pk.String})
+    assert frame.schema["items"] == pk.List(
+        pk.Struct({"sku": pk.String, "units": pk.Int64})
+    )
+    assert frame.to_dicts() == rows
+    assert frame["items"].to_list() == [row["items"] for row in rows]
+    assert pk.read_json(frame.write_json().encode("utf-8")).to_dicts() == rows
+
+
+def test_nested_declared_schema_preserves_missing_fields(piko):
+    item = piko.Struct({"sku": piko.String, "units": piko.Int64})
+    schema = {"items": piko.List(item)}
+    data = piko.from_dicts(
+        [{"items": [{"sku": "A"}, {}]}, {"items": []}, {}], schema=schema
+    )
+    assert data.schema == schema
+    assert data.to_dicts() == [
+        {"items": [{"sku": "A", "units": None}, {"sku": None, "units": None}]},
+        {"items": []},
+        {"items": None},
+    ]
+    assert piko.from_dicts([], schema=schema).schema == schema
+    bad = [{"items": [{"sku": "A", "other": 1}]}]
+    assert "unknown field" in error_message(
+        ValueError, lambda: piko.from_dicts(bad, schema=schema)
+    )
+
+
+def test_nested_values_are_independent_copies_and_can_group(piko):
+    records = [
+        {"key": {"tags": ["a"]}, "amount": 1},
+        {"key": {"tags": ["a"]}, "amount": 2},
+        {"key": None, "amount": 3},
+    ]
+    frame = piko.from_dicts(records)
+    records[0]["key"]["tags"].append("original")
+    exported = frame.to_dicts()
+    exported[1]["key"]["tags"].append("exported")
+    assert frame["key"].to_list() == [{"tags": ["a"]}, {"tags": ["a"]}, None]
+    assert frame.unique("key")["amount"].to_list() == [1, 3]
+    assert frame.group_by("key").agg(piko.col("amount").sum()).rows() == [
+        ({"tags": ["a"]}, 3),
+        (None, 3),
+    ]
+
+
+def test_order_lines_from_nested_json(pk):
+    data = b"""[
+      {"order":1,"customer":{"country":"DE"},"items":[{"sku":"A","quantity":2},{"sku":"B","quantity":1}]},
+      {"order":2,"customer":{"country":"DE"},"items":[{"sku":"A","quantity":3}]},
+      {"order":3,"customer":null,"items":[]},
+      {"order":4,"customer":{"country":"GB"},"items":[{"sku":"A","quantity":4}]},
+      {"order":5,"customer":{"country":"GB"},"items":null}
+    ]"""
+    frame = pk.read_json(data)
+    lines = (
+        frame.with_columns(pk.col("customer").struct.field("country"))
+        .drop("customer")
+        .explode("items")
+        .unnest("items")
+    )
+    totals = (
+        lines.drop_nulls("sku")
+        .group_by("country", "sku")
+        .agg(pk.col("quantity").sum())
+        .sort("country", "sku")
+    )
+    assert totals.rows() == [("DE", "A", 5), ("DE", "B", 1), ("GB", "A", 4)]
+    assert frame["customer"].struct.field("country").to_list() == [
+        "DE",
+        "DE",
+        None,
+        "GB",
+        "GB",
+    ]
+    assert frame["customer"].struct.unnest()["country"].to_list() == [
+        "DE",
+        "DE",
+        None,
+        "GB",
+        "GB",
+    ]
+
+
+def test_struct_expression_packs_selectors_and_unnests_fields(pk):
+    frame = pk.DataFrame({"n": [2, 1], "side": ["a", "b"], "limit": [8, None]})
+    packed = frame.select(
+        pk.struct(pk.col("n", "side"), cap=pk.col("limit")).alias("row")
+    )
+    assert packed.unnest("row", separator="_").columns == [
+        "row_n",
+        "row_side",
+        "row_cap",
+    ]
+    assert packed.select(pk.col("row").struct.field("side")).rows() == [
+        ("a",),
+        ("b",),
+    ]
+    assert packed.unnest().rows() == [(2, "a", 8), (1, "b", None)]
+    assert packed.head(0).unnest("row").schema == {
+        "n": pk.Int64,
+        "side": pk.String,
+        "cap": pk.Int64,
+    }
+
+
+def test_unnest_position_and_collision_validation(piko):
+    frame = piko.DataFrame({"a": [1], "s": [{"a": 2, "b": 3}], "z": [4]})
+    assert "duplicate" in error_message(ValueError, lambda: frame.unnest("s"))
+    assert frame.unnest("s", separator="_").columns == ["a", "s_a", "s_b", "z"]
+    assert "unknown struct field" in error_message(
+        ValueError, lambda: frame.select(piko.col("s").struct.field("c"))
+    )
+
+
+def test_relaxed_concat_merges_struct_fields_and_list_types(pk):
+    left = pk.from_dicts([{"item": {"id": 4, "stock": [2, 3]}}])
+    right = pk.from_dicts(
+        [{"item": {"id": 7.5, "in_sale": True, "stock": []}}]
+    )
+    result = pk.concat([left, right], how="vertical_relaxed")
+    assert result.schema["item"] == pk.Struct(
+        {
+            "id": pk.Float64,
+            "in_sale": pk.Boolean,
+            "stock": pk.List(pk.Int64),
+        }
+    )
+    assert result.to_dicts() == [
+        {"item": {"id": 4.0, "stock": [2, 3], "in_sale": None}},
+        {"item": {"id": 7.5, "stock": [], "in_sale": True}},
+    ]

@@ -498,3 +498,25 @@ def test_dynamic_anchors_match_polars(piko, polars, every, start_by, offset):
         )
 
     assert compute(piko) == compute(polars)
+
+
+def test_nested_list_explode_and_struct_projection_match_polars(piko, polars):
+    def compute(api):
+        data = api.from_dicts(
+            [
+                {
+                    "g": "a",
+                    "rows": [{"x": 1, "y": True}, None, {"x": 2, "y": False}],
+                },
+                {"g": "b", "rows": []},
+                {"g": "c", "rows": None},
+            ]
+        )
+        result = data.explode("rows").unnest("rows")
+        return (
+            list(result.columns),
+            result.rows(),
+            result.select(api.struct("x", "y")).to_dicts(),
+        )
+
+    assert compute(piko) == compute(polars)

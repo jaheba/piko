@@ -37,18 +37,18 @@ def _expand(expr, schema):
             for name, dtype in schema.items()
             if kind == "all" or dtype in values
         ]
-    if expr._op in _HORIZONTAL:
-        # A horizontal reduction consumes all selected columns as one expression.
+    if expr._op in _HORIZONTAL or expr._op == "struct_pack":
+        # These operations combine all the selected columns into one output.
+        sources = expr._args if expr._op == "struct_pack" else expr._args[:-1]
         inputs = [
-            column
-            for source in expr._args[:-1]
-            for column in _expand(source, schema)
+            column for source in sources for column in _expand(source, schema)
         ]
         if not inputs:
             raise ValueError(
                 f"{expr._op} requires at least one column or value"
             )
-        return [Expr(expr._op, *inputs, expr._args[-1])]
+        metadata = () if expr._op == "struct_pack" else expr._args[-1:]
+        return [Expr(expr._op, *inputs, *metadata)]
     if expr._op == "exclude":
         source, *names = expr._args
         return [

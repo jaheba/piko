@@ -13,7 +13,8 @@ The examples use `import piko as pk`. See
 | `String` | `str` |
 | `Null` | `None` |
 | `Date`, `Datetime`, `Duration` | Python `datetime.date`, `datetime.datetime`, and `datetime.timedelta` |
-| `List(T)` | A list of scalar values of type `T`, with optional `None` elements |
+| `List(T)` | A list of values of type `T`, with optional `None` elements |
+| `Struct(fields)` | A dictionary with typed and ordered fields, with optional null field values |
 
 A column has one type for its non-null values and may also contain `None`. The
 type names are string constants exported by Piko, such as `pk.Int64`. Piko
@@ -88,10 +89,17 @@ Convert a list of row dictionaries to a frame. Without a schema, columns follow
 the order in which their names first appear across records. Missing fields are
 filled with null. An explicit schema maps column names to [type names](#column-types)
 and fixes their order and types, even when the input is empty or all-null.
-List-valued fields accept the same values as list columns in `DataFrame(data)`.
-Use `from_dicts(frame.to_dicts(), schema=frame.schema)` to retain list element
-types when a batch contains only empty lists, null lists, or null elements.
-Unknown fields and values that do not match the declared type raise errors.
+List and dictionary fields infer List and Struct types recursively, so a
+list of dictionaries becomes `List(Struct(...))`. Struct fields follow
+their first appearance. Missing fields are null. A null struct remains
+distinct from a struct whose fields are all null.
+
+Use `from_dicts(frame.to_dicts(), schema=frame.schema)` to retain nested types
+when a batch is empty or sparse. Declare fields with
+`pk.Struct({"sku": pk.String, "quantity": pk.Int64})` and lists with
+`pk.List(inner_dtype)`. An explicit schema rejects unknown fields at every
+level and values that do not match their declared type. Row and list exports
+return independent copies of nested data.
 
 ### `concat(items, *, how="vertical") → DataFrame`
 
@@ -323,6 +331,31 @@ in any selected column. `is_empty()` checks for zero rows. `count()` and
 | `unpivot(on=None, *, index=None, variable_name="variable", value_name="value")` | Keep identifier columns and stack the measured columns into name/value pairs in column order. Numeric value types promote as in relaxed concatenation. |
 | `pivot(on, *, index=None, values=None, aggregate_function=None, sort_columns=False, separator="_")` | Build columns from distinct keys in first-seen order. Duplicate cells require an aggregation. Supported names are `min`, `max`, `sum`, `mean`, `median`, `first`, `last`, and `len`. |
 
+### Struct columns
+
+`pk.struct(*exprs, **named_exprs)` packs expressions or selected columns
+into one Struct. Field names follow the output names of those expressions.
+Use `expr.struct.field(name)` or `series.struct.field(name)` to extract a
+typed field. A null parent struct yields a null field value.
+
+`unnest(columns=None, *more_columns, separator=None)` replaces Struct
+columns with their fields in schema order. Omit the selection to unnest
+all Struct columns. Set a separator to prefix each new name with its
+parent column name. Duplicate output names raise an error.
+
+```python
+orders = pk.from_dicts([
+    {"customer": {"country": "DE"}, "items": [{"sku": "A", "quantity": 2}]},
+    {"customer": {"country": "DE"}, "items": [{"sku": "A", "quantity": 3}]},
+])
+totals = (
+    orders.unnest("customer").explode("items").unnest("items")
+    .group_by("country", "sku")
+    .agg(pk.col("quantity").sum())
+)
+assert totals.rows() == [("DE", "A", 5)]
+```
+
 ### Time-based windows
 
 `group_by_dynamic(index_column, *, every, period=None, offset=None,
@@ -513,7 +546,7 @@ return a position within that input, so positions are group-relative in
 `agg()`. `min_by(key)` and `max_by(key)` return the value at the chosen key.
 `nan_min()` and `nan_max()` propagate NaNs. `product()`, `bitwise_and()`,
 `bitwise_or()`, and `bitwise_xor()` reduce compatible values.
-`implode()` collects scalar values into a list. Piko implements
+`implode()` collects values into a list, including Struct and List values. Piko implements
 `approx_n_unique()` with an exact distinct count for small tables. Counts,
 indices, and integer ranks use Int64.
 

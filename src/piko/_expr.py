@@ -96,6 +96,7 @@ class Expr:
         self.str = _Strings(op, args)
         self.dt = _Temporal(op, args)
         self.list = _Lists(op, args)
+        self.struct = _Structs(op, args)
 
     def _binary(self, op: str, other: Expr | Scalar) -> Expr:
         """Build a binary node, wrapping scalar operands as literals."""
@@ -612,6 +613,17 @@ def mean_horizontal(*exprs, ignore_nulls: bool = True) -> Expr:
     return _horizontal("mean_horizontal", exprs, ignore_nulls)
 
 
+def struct(*exprs, **named_exprs) -> Expr:
+    """Combine the selected expressions as fields of a single Struct."""
+    args = [_into_expr(value) for value in _unpack(exprs)]
+    args.extend(
+        _into_expr(value).alias(name) for name, value in named_exprs.items()
+    )
+    if not args:
+        raise ValueError("struct requires at least one field")
+    return Expr("struct_pack", *args)
+
+
 class _When:
     def __init__(self, predicate):
         self.predicate = predicate
@@ -706,6 +718,12 @@ class _Temporal(_Namespace):
 
     def weekday(self) -> Expr:
         return Expr("dt_weekday", self._operand())
+
+
+class _Structs(_Namespace):
+    def field(self, name: str) -> Expr:
+        """Read a named field, preserving the field type and the parent nulls."""
+        return Expr("struct_field", self._operand(), _name(name))
 
 
 class _Lists(_Namespace):
@@ -803,7 +821,7 @@ def _output_name(expr: Expr) -> str:
     """Resolve the leftmost operand's name, unless an alias supplies one."""
     if expr._op == "col":
         return cast(str, expr._args[0])
-    if expr._op == "alias":
+    if expr._op in ("alias", "struct_field"):
         return cast(str, expr._args[1])
     if expr._op == "lit":
         return "literal"

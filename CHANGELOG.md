@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read nested records with Struct and List types, pack and extract fields, and flatten them with `explode()` and `unnest()`.
+
 - Aggregate by calendar buckets and elapsed time with `group_by_dynamic()` and `rolling()`.
 
 - Bucket dates and datetimes by calendar boundaries with `dt.truncate()`.

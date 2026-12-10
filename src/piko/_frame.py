@@ -41,7 +41,6 @@ from piko._join import (
 from piko._order import _sort_indices
 from piko._schema import (
     _DTYPES,
-    _LIST_DTYPES,
     _NUMERIC_TYPES,
     Boolean,
     Cell,
@@ -54,6 +53,7 @@ from piko._schema import (
     _check_int,
     _export_cell,
     _input_column,
+    _is_struct,
     _key_scalar,
     _KeyScalar,
     _name,
@@ -62,6 +62,7 @@ from piko._schema import (
     _row_key,
     _RowKey,
     _scalar_type,
+    _valid_dtype,
 )
 from piko._series import (
     Series,
@@ -145,8 +146,8 @@ def _display_cell(value: Cell) -> str:
         return "null"
     if isinstance(value, bool):
         return str(value).lower()
-    if isinstance(value, tuple):
-        return str(list(value))
+    if isinstance(value, (tuple, dict)):
+        return str(_export_cell(value))
     if isinstance(value, str) and not value.isprintable():
         # Escape control characters so each value occupies one table line.
         return "".join(
@@ -186,7 +187,7 @@ def from_dicts(
             raise TypeError("schema must be a dict of column names to types")
         for name, dtype in schema.items():
             _name(name)
-            if dtype not in _DTYPES and dtype not in _LIST_DTYPES:
+            if not _valid_dtype(dtype):
                 raise ValueError(f"unknown type {dtype!r} for column {name!r}")
         dtypes = schema.copy()
 
@@ -208,16 +209,9 @@ def from_dicts(
 
     columns: Columns = {}
     for name, values in values_by_name.items():
-        dtype, columns[name] = _input_column(name, values)
-        if schema is None:
-            dtypes[name] = dtype
-        elif dtype == "List(Null)" and dtypes[name] in _LIST_DTYPES:
-            # Empty and all-null lists accept the declared element type.
-            continue
-        elif dtype != Null and dtype != dtypes[name]:
-            raise TypeError(
-                f"column {name!r} has type {dtype}, expected {dtypes[name]}"
-            )
+        dtypes[name], columns[name] = _input_column(
+            name, values, dtypes.get(name)
+        )
     return _frame(columns, dtypes, len(records))
 
 
@@ -357,7 +351,7 @@ class DataFrame:
     ) -> None:
         """Build a frame from named columns or an empty sequence.
 
-        Columns hold scalars or lists of scalars, with one non-null type.
+        Columns can hold scalars, lists, or structs with one non-null type.
         """
         if isinstance(data, Series):
             data = [data]
@@ -941,6 +935,25 @@ class DataFrame:
         return _frame(
             *_reshape.explode(self, names, empty_as_null, keep_nulls)
         )
+
+    def unnest(
+        self,
+        columns: _ExpressionArg | None = None,
+        *more_columns: _ColumnExpr,
+        separator: str | None = None,
+    ) -> DataFrame:
+        """Expand Struct fields into columns at the original column positions."""
+        if separator is not None and not isinstance(separator, str):
+            raise TypeError("unnest separator must be a string")
+        if columns is None and not more_columns:
+            names = [
+                name
+                for name, dtype in self._schema.items()
+                if _is_struct(dtype)
+            ]
+        else:
+            names = self._names((columns, *more_columns))
+        return _frame(*_reshape.unnest(self, names, separator))
 
     def unpivot(
         self,
@@ -1592,6 +1605,7 @@ class DataFrame:
             name: (
                 [_export_cell(value) for value in values]
                 if self._schema[name].startswith("List(")
+                or _is_struct(self._schema[name])
                 else cast("list[Value]", values)
             )
             for name, values in self._columns.items()
@@ -1687,10 +1701,6 @@ def _aggregate_groups(frame, groups, data, schema, columns, named_columns):
                     if groups:
                         data[name].append(values[0])
                 else:
-                    if dtype not in _DTYPES:
-                        raise TypeError(
-                            "group collection requires scalar values"
-                        )
                     schema[name] = f"List({dtype})"
                     if groups:
                         data[name].append(tuple(values))

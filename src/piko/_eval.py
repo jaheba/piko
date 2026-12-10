@@ -11,14 +11,14 @@ from piko._schema import (
     _DTYPES,
     _INT64_MAX,
     _INT64_MIN,
-    _LIST_DTYPES,
     _NUMERIC_TYPES,
     Cell,
     Columns,
     Scalar,
     _cell_key,
     _check_int,
-    _list_order_key,
+    _is_list,
+    _is_struct,
     _ListOrderKey,
     _order_key,
     _scalar_order_key,
@@ -100,7 +100,10 @@ def _comparison(
 
         return compare_numbers
 
-    if "List(Float64)" in (left_type, right_type):
+    if any(
+        _is_list(dtype) or _is_struct(dtype)
+        for dtype in (left_type, right_type)
+    ):
         # Match NaNs within lists using the same keys as unique().
         return lambda left, right: compare(_cell_key(left), _cell_key(right))
     return compare
@@ -141,7 +144,7 @@ def _eager_arithmetic_type(op: str, left: str, right: str) -> str:
         dtype = right if left == "Null" else left
         if dtype == "Null":
             return dtype
-        if dtype in _LIST_DTYPES:
+        if _is_list(dtype):
             inner = _eager_arithmetic_type(op, dtype[5:-1], "Null")
             return f"List({inner})"
         if dtype in _NUMERIC_TYPES or op == "add":
@@ -149,7 +152,7 @@ def _eager_arithmetic_type(op: str, left: str, right: str) -> str:
                 return "Float64"
             return "Int64" if dtype == "Boolean" else dtype
 
-    if left in _LIST_DTYPES and right in _LIST_DTYPES:
+    if _is_list(left) and _is_list(right):
         # Lists pair numeric elements within each row.
         numeric = (*_NUMERIC_TYPES, "Null")
         if left[5:-1] in numeric and right[5:-1] in numeric:
@@ -345,7 +348,9 @@ def _extremum(op: str, read: _Reader, columns: Columns, rows: _Rows) -> Cell:
             if best is None:
                 best = value
             continue
-        key = _list_order_key(value) if isinstance(value, tuple) else value
+        key = (
+            _order_key(value)[1] if isinstance(value, (tuple, dict)) else value
+        )
         # The input expression has one type, so the non-null keys are comparable.
         if best_key is None or (
             key < best_key if op == "min" else key > best_key  # ty: ignore[unsupported-operator]
@@ -777,11 +782,9 @@ def _compile_group(expr: Expr, schema: dict[str, str]) -> tuple[str, _Reader]:
         return _compile(expr, schema, grouped=True)
 
     dtype, read = _compile(expr, schema)
-    if dtype not in _DTYPES:
-        raise TypeError("group collection requires scalar values")
 
     def collect(columns: Columns, rows: _Rows) -> Cell:
-        return tuple(cast("Scalar", read(columns, row)) for row in rows)
+        return tuple(read(columns, row) for row in rows)
 
     return f"List({dtype})", cast("_Reader", collect)
 
@@ -794,8 +797,6 @@ def _extra_reduce(op, dtype, values, by=None):
             return "Int64", values.count(None)
         return "Boolean", (not values if op == "is_empty" else None in values)
     if op == "implode":
-        if dtype not in _DTYPES:
-            raise TypeError("implode requires scalar elements")
         return f"List({dtype})", tuple(values)
     if op == "approx_n_unique":
         # Exact counting is economical for the small tables Piko targets.

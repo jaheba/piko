@@ -6,8 +6,6 @@ from typing import Iterator  # noqa: UP035
 from piko._eval import _eager_column
 from piko._expr import _UNSET, Expr, _column
 from piko._schema import (
-    _DTYPES,
-    _LIST_DTYPES,
     Boolean,
     Cell,
     Scalar,
@@ -16,6 +14,7 @@ from piko._schema import (
     _input_column,
     _name,
     _scalar_type,
+    _valid_dtype,
 )
 from piko._vector import evaluate
 
@@ -64,9 +63,9 @@ class Series:
 
         self.name = "" if name is None else name
         if dtype is None:
-            self.dtype, self._values = _input_column(self.name, values)
+            self._set_column(*_input_column(self.name, values))
             return
-        if dtype not in _DTYPES and dtype not in _LIST_DTYPES:
+        if not _valid_dtype(dtype):
             raise ValueError(f"unknown dtype {dtype!r}")
 
         from piko._values import _cast
@@ -74,20 +73,16 @@ class Series:
         cells = []
         for value in values:
             try:
-                if isinstance(value, list):
-                    if dtype not in _LIST_DTYPES:
-                        raise TypeError("list values require a list dtype")
-                    for item in value:
-                        _scalar_type(item)
-                    value = tuple(value)
-                else:
-                    _scalar_type(value)
                 cells.append(_cast(value, dtype))
             except TypeError, ValueError, OverflowError:
                 if strict:
                     raise
                 cells.append(None)
-        self.dtype, self._values = dtype, cells
+        self._set_column(dtype, cells)
+
+    def _set_column(self, dtype: str, values: list[Cell]) -> None:
+        self.dtype, self._values = dtype, values
+        self.struct = _SeriesStruct(self.name, dtype, values)
 
     def __len__(self) -> int:
         return len(self._values)
@@ -451,5 +446,26 @@ def _broadcast_arithmetic(series: Series, height: int) -> list[Cell]:
 def _series(name: str, dtype: str, values: list[Cell]) -> Series:
     # Operations can share validated columns because Series exports copies.
     result = Series(name)
-    result.dtype, result._values = dtype, values
+    result._set_column(dtype, values)
     return result
+
+
+class _SeriesStruct:
+    def __init__(self, name: str, dtype: str, values: list[Cell]) -> None:
+        self._name = name
+        self._dtype = dtype
+        self._values = values
+
+    def field(self, name: str) -> Series:
+        from piko._values import _struct_field
+
+        return _series(
+            name, *_struct_field(self._dtype, self._values, _name(name))
+        )
+
+    def unnest(self):
+        return (
+            _series(self._name, self._dtype, self._values)
+            .to_frame()
+            .unnest(self._name or "column_0")
+        )

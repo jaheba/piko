@@ -4,22 +4,43 @@ import re
 from datetime import date, datetime, timedelta
 from math import isnan
 
-from piko._expr import _HORIZONTAL
+from piko._expr import _HORIZONTAL, _output_name
 from piko._schema import (
     _DTYPES,
-    _LIST_DTYPES,
     _NUMERIC_TYPES,
+    Struct,
     _cell_key,
     _check_int,
     _common,
+    _is_list,
+    _is_struct,
     _promote_cell,
     _scalar_type,
+    _struct_fields,
+    _valid_dtype,
 )
 
 
 def _cast(value, dtype):
     if value is None:
         return None
+    if _is_list(dtype):
+        if not isinstance(value, (tuple, list)):
+            raise TypeError(f"cannot cast scalar to {dtype}")
+        return tuple(_cast(v, dtype[5:-1]) for v in value)
+    if _is_struct(dtype):
+        if not isinstance(value, dict):
+            raise TypeError(f"cannot cast scalar to {dtype}")
+        fields = _struct_fields(dtype)
+        if any(name not in fields for name in value):
+            raise ValueError(f"unknown fields in value for {dtype}")
+        return {
+            name: _cast(value.get(name), field)
+            for name, field in fields.items()
+        }
+    if isinstance(value, (list, tuple, dict)):
+        raise TypeError(f"cannot cast nested value to {dtype}")
+    _scalar_type(value)
     if dtype == "String":
         return str(value).lower() if isinstance(value, bool) else str(value)
     if dtype == "Int64":
@@ -40,8 +61,6 @@ def _cast(value, dtype):
             if isinstance(value, datetime)
             else datetime.fromisoformat(str(value))
         )
-    if dtype in _LIST_DTYPES and isinstance(value, tuple):
-        return tuple(_cast(v, dtype[5:-1]) for v in value)
     if _scalar_type(value) == dtype:
         return value
     raise ValueError(f"cannot cast value to {dtype}")
@@ -70,10 +89,7 @@ def _replace_values(
     output = dtype
     if strict:
         if return_dtype is not None:
-            if (
-                return_dtype not in _DTYPES
-                and return_dtype not in _LIST_DTYPES
-            ):
+            if not _valid_dtype(return_dtype):
                 raise ValueError(f"unknown dtype {return_dtype!r}")
             output = return_dtype
         elif has_default:
@@ -168,6 +184,17 @@ def _horizontal_values(op, types, arrays, ignore_nulls):
     return output, result
 
 
+def _struct_field(dtype, values, field):
+    if not _is_struct(dtype):
+        raise TypeError("struct.field requires a Struct column")
+    fields = _struct_fields(dtype)
+    if field not in fields:
+        raise ValueError(f"unknown struct field {field!r}")
+    return fields[field], [
+        None if value is None else value[field] for value in values
+    ]
+
+
 def _elementwise(expr, operands, arrays):
     op, args = expr._op, expr._args
     types = [dtype for dtype, _, _ in operands]
@@ -175,6 +202,15 @@ def _elementwise(expr, operands, arrays):
         return _horizontal_values(op, types, arrays, args[-1])
     dtype = types[0]
     values = arrays[0]
+    if op == "struct_pack":
+        names = [_output_name(arg) for arg in args]
+        if len(set(names)) != len(names):
+            raise ValueError("struct fields must have distinct names")
+        return Struct(dict(zip(names, types))), [
+            dict(zip(names, row)) for row in zip(*arrays)
+        ]
+    if op == "struct_field":
+        return _struct_field(dtype, values, args[1])
     if op in ("when", "coalesce", "fill_nan"):
         if op == "when" and dtype not in ("Boolean", "Null"):
             raise TypeError("when requires a Boolean predicate")
@@ -201,7 +237,7 @@ def _elementwise(expr, operands, arrays):
         return output, result
     if op == "cast":
         target, strict = args[1:]
-        if target not in _DTYPES and target not in _LIST_DTYPES:
+        if not _valid_dtype(target):
             raise ValueError(f"unknown dtype {target!r}")
         result = []
         for value in values:
@@ -269,7 +305,7 @@ def _namespace(op, args, dtype, values):
             raise TypeError(f"{op} requires Datetime values")
         output = "Date" if op == "dt_date" else "Int64"
     else:
-        if dtype not in _LIST_DTYPES:
+        if not _is_list(dtype):
             raise TypeError(f"{op} requires list values")
         output = (
             "Boolean"
