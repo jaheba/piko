@@ -18,8 +18,15 @@ These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-r
 - [`test_full_outer_join_bool`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_join.py#L950-L960)
 - [`test_join_4_columns_with_validity`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_join.py#L1365-L1383)
 - [`test_join_on_and_left_right_on`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_join.py#L1592-L1605)
+- [`test_concat_vertically_relaxed`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/functions/test_concat.py#L34-L70) (Int64 and Float64 cases)
+- [`test_concat_to_empty`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/functions/test_concat.py#L156-L159)
+- [`test_concat_diagonal`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/functions/test_concat.py#L233-L246)
+- [`test_unique_on_list_df`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/unique/test_unique.py#L65-L71)
+- [`test_unique_with_null`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/unique/test_unique.py#L183-L194)
+- [`test_unique_keep_none_24260`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/unique/test_unique.py#L344-L347) (runs `unique` eagerly)
 
-The unit tests keep the upstream assertions.
+The unit tests keep the upstream assertions. A local `assert_frame_equal`
+helper compares column order, schema, and rows when running under either library.
 
 Run the upstream cases directly with this command.
 

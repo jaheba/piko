@@ -1,8 +1,8 @@
 # Piko API reference
 
-Import `DataFrame`, `Expr`, `GroupBy`, `col`, `from_dicts`, and `lit` from
-`piko`. The examples use `import piko as pk`. See [Using Piko](usage.md) for
-complete CPython and Monty queries.
+Import `DataFrame`, `Expr`, `GroupBy`, `col`, `concat`, `from_dicts`, and
+`lit` from `piko`. The examples use `import piko as pk`. See
+[Using Piko](usage.md) for complete CPython and Monty queries.
 
 ## Column types
 
@@ -13,12 +13,13 @@ complete CPython and Monty queries.
 | `Float64` | `float` |
 | `String` | `str` |
 | `Null` | `None` |
+| `List(T)` | A list of scalar values of type `T`, with optional `None` elements |
 
 A column has one type for its non-null values and may also contain `None`. The
 type names are string constants exported by Piko, such as `pk.Int64`. Piko
-infers `Null` for empty and all-null inputs. Operations that produce an empty
-frame retain their output schema. Grouped collection produces list columns
-with type names such as `List(Int64)`.
+infers `Null` for empty and all-null columns and `List(Null)` for list columns
+with no non-null elements. Operations that produce an empty frame retain
+their output schema. Grouped collection also produces list columns.
 
 ## DataFrame
 
@@ -26,8 +27,9 @@ with type names such as `List(Int64)`.
 
 Create a frame from a dictionary of non-empty string names to equal-length
 lists or tuples. Column order follows the dictionary's insertion order. Piko
-copies the input values and rejects mixed types within a column, including
-mixed integers and floats. Use `DataFrame({})` for a frame with no columns or rows.
+copies the input values, including list cells, and rejects mixed types within
+a column, including mixed integers and floats. Use `DataFrame({})`,
+`DataFrame([])`, or `DataFrame(())` for a frame with no columns or rows.
 
 Frame transformations run immediately and return a new frame.
 
@@ -38,6 +40,20 @@ the order in which their names first appear across records. Missing fields are
 filled with null. An explicit schema maps column names to [type names](#column-types)
 and fixes their order and types, even when the input is empty or all-null.
 Unknown fields and values that do not match the declared type raise errors.
+
+### `concat(items, *, how="vertical") → DataFrame`
+
+Stack a non-empty iterable of frames. The result preserves frame order and row
+order. Typed empty frames contribute their schema and zero rows. `frames=` is
+also accepted as a keyword for the input iterable.
+
+| `how` | Behavior |
+| --- | --- |
+| `"vertical"` (default) | Require identical ordered schemas. Leading schema-less empty frames let the first frame with a schema establish it. |
+| `"vertical_relaxed"` | Require identical ordered column names. A `Null` column takes the other type, and Boolean, integers, and floats promote in that order. The same rules apply to list elements. |
+| `"diagonal"` | Use the union of columns in first-seen order and fill missing values with nulls. Shared columns must have the same type. |
+
+An empty iterable or incompatible schemas raise `ValueError`.
 
 ### `select(*columns) → DataFrame`
 
@@ -65,12 +81,13 @@ argument a distinct output name.
 Keep rows where a Boolean or Null expression evaluates to `True`, in their
 original order. A result of `False` or `None` drops the row.
 
-### `sort(by, *more_by, descending=False, nulls_last=False) → DataFrame`
+### `sort(by, *more_by, descending=False, nulls_last=False, maintain_order=False) → DataFrame`
 
 Sort stably by exact column names, passed individually or as a single list or
 tuple. The first name is the primary key. Both `descending` and `nulls_last`
 accept a Boolean applied to every key or a list or tuple with one Boolean per
-key. Nulls are first by default in either direction.
+key. Nulls are first by default in either direction. Equal sort keys retain
+their input order with either value of `maintain_order`.
 
 ### `head(n=5) → DataFrame`
 
@@ -80,6 +97,19 @@ Return up to the first `n` rows, where `n` is a non-negative integer.
 ### `reverse() → DataFrame`
 
 Reverse the row order while retaining the column order and types.
+
+### `unique(subset=None, *, keep="first", maintain_order=False) → DataFrame`
+
+Compare all columns by default, or pass a column name or a list or tuple of
+names as the key. Use `keep="first"` or `keep="last"` to choose which
+occurrence survives. Piko uses the first occurrence for `keep="any"`.
+`keep="none"` keeps only rows whose key appears once. Nulls compare equal
+to other nulls, float NaNs compare equal to other NaNs, and list cells compare
+element by element.
+
+The retained rows stay in input order with either value of `maintain_order`.
+The [ticket triage example](../examples/ticket_triage.py) sorts chronologically
+before keeping the last row per ticket.
 
 ### `join(other, on=None, how="inner", **options) → DataFrame`
 

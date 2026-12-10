@@ -10,6 +10,13 @@ import polars as pl
 import pytest
 
 
+def assert_frame_equal(actual: pl.DataFrame, expected: pl.DataFrame) -> None:
+    # Compare exact frames when the alias runner has no polars.testing module.
+    assert actual.columns == expected.columns
+    assert actual.schema == expected.schema
+    assert actual.rows() == expected.rows()
+
+
 def test_rows() -> None:
     df = pl.DataFrame({"a": [1, 2], "b": [1, 2]})
 
@@ -288,3 +295,76 @@ def test_join_on_and_left_right_on(on_args: dict[str, str]) -> None:
     msg = "cannot use 'on' in conjunction with 'left_on' or 'right_on'"
     with pytest.raises(ValueError, match=msg):
         df1.join(df2, **on_args)  # type: ignore[arg-type]
+
+
+def test_concat_vertically_relaxed() -> None:
+    c = pl.DataFrame({"a": [1, 2], "b": [2, 1]})
+    d = pl.DataFrame({"a": [1.0, 0.2], "b": [None, 0.1]})
+
+    out = pl.concat([c, d], how="vertical_relaxed")
+    assert out.schema == {"a": pl.Float64, "b": pl.Float64}
+    assert out.to_dict(as_series=False) == {
+        "a": [1.0, 2.0, 1.0, 0.2],
+        "b": [2.0, 1.0, None, 0.1],
+    }
+    out = pl.concat([d, c], how="vertical_relaxed")
+    assert out.schema == {"a": pl.Float64, "b": pl.Float64}
+    assert out.to_dict(as_series=False) == {
+        "a": [1.0, 0.2, 1.0, 2.0],
+        "b": [None, 0.1, 2.0, 1.0],
+    }
+
+
+def test_concat_to_empty() -> None:
+    assert pl.concat([pl.DataFrame([]), pl.DataFrame({"a": [1]})]).to_dict(
+        as_series=False
+    ) == {"a": [1]}
+
+
+def test_concat_diagonal() -> None:
+    df1 = pl.DataFrame({"a": [1, 2], "b": [3, 4]})
+    df2 = pl.DataFrame({"a": [5, 6], "c": [7, 8]})
+    df3 = pl.DataFrame({"b": [9, 10], "c": [11, 12]})
+
+    result = pl.concat([df1, df2, df3], how="diagonal")
+    expected = pl.DataFrame(
+        {
+            "a": [1, 2, 5, 6, None, None],
+            "b": [3, 4, None, None, 9, 10],
+            "c": [None, None, 7, 8, 11, 12],
+        }
+    )
+    assert_frame_equal(result, expected)
+
+
+def test_unique_on_list_df() -> None:
+    assert pl.DataFrame(
+        {"a": [1, 2, 3, 4, 4], "b": [[1, 1], [2], [3], [4, 4], [4, 4]]}
+    ).unique(maintain_order=True).to_dict(as_series=False) == {
+        "a": [1, 2, 3, 4],
+        "b": [[1, 1], [2], [3], [4, 4]],
+    }
+
+
+def test_unique_with_null() -> None:
+    df = pl.DataFrame(
+        {
+            "a": [1, 1, 2, 2, 3, 4],
+            "b": ["a", "a", "b", "b", "c", "c"],
+            "c": [None, None, None, None, None, None],
+        }
+    )
+    expected_df = pl.DataFrame(
+        {
+            "a": [1, 2, 3, 4],
+            "b": ["a", "b", "c", "c"],
+            "c": [None, None, None, None],
+        }
+    )
+    assert_frame_equal(df.unique(maintain_order=True), expected_df)
+
+
+def test_unique_keep_none_24260() -> None:
+    data = pl.DataFrame({"a": [1, 3, 2], "b": [4, 4, 6]})
+    out = data.unique(subset="b", keep="none")
+    assert_frame_equal(out, pl.DataFrame({"a": [2], "b": [6]}))

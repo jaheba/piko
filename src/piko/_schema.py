@@ -1,10 +1,11 @@
-"""Validation for column names and scalar values."""
+"""Validation for column names and values."""
 
 from math import isnan
+from typing import cast
 
 # Monty supports assignment-style aliases.
 Scalar = bool | int | float | str | None
-# Collected group values are immutable internally so frames can share columns.
+# List values are immutable internally so frames can share columns.
 Cell = Scalar | tuple[Scalar, ...]
 Value = Scalar | list[Scalar]
 Columns = dict[str, list[Cell]]
@@ -84,3 +85,34 @@ def _column_type(name: str, values: list[Scalar] | tuple[Scalar, ...]) -> str:
             raise ValueError(f"column {name!r} contains mixed types")
         dtype = current
     return dtype
+
+
+def _input_column(
+    name: str, values: list[Value] | tuple[Value, ...]
+) -> tuple[str, list[Cell]]:
+    """Infer an input column's type and copy its values into frame storage."""
+    first = None
+    for value in values:
+        if value is not None:
+            first = value
+            break
+    if not isinstance(first, list):
+        scalars = cast("list[Scalar] | tuple[Scalar, ...]", values)
+        return _column_type(name, scalars), list(scalars)
+
+    inner_dtype = Null
+    cells: list[Cell] = []
+    for value in values:
+        if value is None:
+            cells.append(None)
+            continue
+        if not isinstance(value, list):
+            raise TypeError(f"column {name!r} expects lists or None")
+        # Empty and all-null lists let other rows determine the element type.
+        current = _column_type(name, value)
+        if current != Null:
+            if inner_dtype != Null and current != inner_dtype:
+                raise ValueError(f"column {name!r} contains mixed types")
+            inner_dtype = current
+        cells.append(tuple(value))
+    return f"List({inner_dtype})", cells

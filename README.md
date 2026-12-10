@@ -106,15 +106,15 @@ Piko should cover small, eager, in-memory workflows that turn tool results into 
 | --- | --- |
 | Load and inspect records | [`pk.from_dicts()`](docs/api.md#dataframe) loads row dictionaries with optional explicit types. Extend `DataFrame(columns, schema=...)` to support typed empty and all-null columns, and expose `.height` and `.width`. |
 | Inspect and reshape results | `slice(offset, length)` supports paging with non-negative offsets and lengths, stopping at the end of the frame. `rename(mapping)` and `drop(*columns)` preserve column order and reject unknown names. Renaming to a duplicate output name raises an error. |
-| Stack batches | `pk.concat(frames)` appends rows from frames with the same ordered names and types. It preserves frame order and row order. |
+| Stack batches | [`pk.concat(items, how="vertical")`](docs/api.md#dataframe) stacks frames in order. Use `"vertical_relaxed"` for numeric type promotion or `"diagonal"` to fill missing columns with nulls. |
 | Match tables | Add a coalescing option for full joins that combines the two key columns. |
-| Keep one row per key | `unique(subset=None, keep="first")` compares all columns by default and supports `keep="last"`. Nulls compare equal for deduplication, and retained rows stay in input order. |
+| Deduplicate rows | `unique(subset=None, keep="first")` compares all columns by default. It can keep the first or last occurrence, or keep only keys that appear once with `keep="none"`. Retained rows stay in input order. |
 | Summarize | Add `Expr.min()` and `Expr.max()` for grouped and whole-frame reductions. Both skip nulls and return null when no values remain. |
 
 The [invoice reconciliation example](examples/invoice_reconciliation.py) joins
 independently fetched invoices and payments and reports invoices that need
-review. The ticket triage example will use batch concatenation and keep the
-latest record per ticket after a stable sort.
+review. The [ticket triage example](examples/ticket_triage.py) stacks batches
+and keeps the latest record per ticket after a stable sort.
 
 ### Second milestone — clean and classify rows
 
@@ -124,7 +124,7 @@ latest record per ticket after a stable sort.
 - Add `Expr.str.strip_chars()`, `to_lowercase()`, `starts_with()`, `ends_with()`, and `contains(..., literal=True)` for normalizing labels and matching literal text. String operations preserve nulls.
 - Add numeric `abs()` and `round(decimals=0)` with ties rounded to even.
 
-Keep the scalar types `Boolean`, `Int64`, `Float64`, `String`, and `Null`, the explicit comparison methods, and the same public behavior on CPython and Monty. The shared test suite should cover output rows, schemas, ordering, and errors for each addition, including empty inputs, nulls, and duplicate keys. Python dictionaries and lists are the data boundary. Lazy execution, index alignment, nested and temporal types, user-defined callbacks, file I/O, and Arrow interoperability are outside this target.
+Keep the scalar types `Boolean`, `Int64`, `Float64`, `String`, and `Null`, lists of scalars, the explicit comparison methods, and the same public behavior on CPython and Monty. The shared test suite should cover output rows, schemas, ordering, and errors for each addition, including empty inputs, nulls, and duplicate keys. Python dictionaries and lists are the data boundary. Lazy execution, index alignment, deeper nested and temporal types, user-defined callbacks, file I/O, and Arrow interoperability are outside this target.
 
 ## Run the tests
 
@@ -136,11 +136,11 @@ uv run pytest
 
 GitHub Actions runs the same tests on pull requests and pushes to `main`.
 
-To also run the record-loading and join cases in Monty, install the optional
-Monty runtime and client in the test environment.
+To also run the record-loading, join, and batch cases in Monty, install the
+optional Monty runtime and client in the test environment.
 
 ```sh
-uv run --with pydantic-monty pytest tests/test_record_joins.py
+uv run --with pydantic-monty pytest tests/test_record_joins.py tests/test_batch_operations.py
 ```
 
 Add a shared query for each new operation that targets Polars compatibility.

@@ -1,6 +1,7 @@
 """Eager dataframes and grouped operations."""
 
-from typing import cast
+# Monty exposes Iterable through typing.
+from typing import Iterable, Literal, cast  # noqa: UP035
 
 from piko._eval import _compile, _compile_group, _Reader
 from piko._expr import _REDUCTIONS, Expr, _contains_op, _output_name, col, lit
@@ -18,11 +19,14 @@ from piko._schema import (
     Boolean,
     Cell,
     Columns,
+    Float64,
+    Int64,
     Null,
     Scalar,
     Value,
     _column_type,
     _export_cell,
+    _input_column,
     _name,
     _row_key,
     _RowKey,
@@ -131,6 +135,117 @@ def from_dicts(
     return _frame(columns, dtypes, len(records))
 
 
+_ConcatHow = Literal["vertical", "vertical_relaxed", "diagonal"]
+_NUMERIC_TYPES = (Boolean, Int64, Float64)
+
+
+def _relaxed_type(left: str, right: str) -> str | None:
+    if left == right or right == Null:
+        return left
+    if left == Null:
+        return right
+    if left in _NUMERIC_TYPES and right in _NUMERIC_TYPES:
+        return _NUMERIC_TYPES[
+            max(_NUMERIC_TYPES.index(left), _NUMERIC_TYPES.index(right))
+        ]
+    if left.startswith("List(") and right.startswith("List("):
+        inner = _relaxed_type(left[5:-1], right[5:-1])
+        if inner is not None:
+            return f"List({inner})"
+    return None
+
+
+def _promote_cell(value: Cell, dtype: str) -> Cell:
+    if value is None:
+        return None
+    if isinstance(value, tuple):
+        return tuple(
+            cast("Scalar", _promote_cell(item, dtype[5:-1])) for item in value
+        )
+    if dtype == Float64:
+        return float(value)
+    if dtype == Int64:
+        return int(value)
+    return value
+
+
+def concat(
+    items: Iterable[DataFrame] | None = None,
+    *,
+    how: _ConcatHow = "vertical",
+    frames: Iterable[DataFrame] | None = None,
+) -> DataFrame:
+    """Stack a non-empty iterable, optionally promoting types or aligning columns."""
+    if items is None:
+        items = frames
+    elif frames is not None:
+        raise TypeError("concat accepts only one of items and frames")
+    if items is None:
+        raise TypeError("concat requires an iterable of DataFrames")
+    if how not in ("vertical", "vertical_relaxed", "diagonal"):
+        raise ValueError(
+            "DataFrame `how` must be one of 'vertical', 'vertical_relaxed', or 'diagonal'"
+        )
+
+    batches: list[DataFrame] = []
+    schema: dict[str, str] = {}
+    height = 0
+    for frame in items:
+        if not isinstance(frame, DataFrame):
+            raise TypeError("concat expects DataFrames")
+        if how == "vertical":
+            # A leading schema-less empty frame lets the next batch set the schema.
+            if not schema and height == 0:
+                schema.update(frame._schema)
+            elif schema != frame._schema or list(schema) != list(
+                frame._schema
+            ):
+                raise ValueError("concat requires identical ordered schemas")
+        else:
+            if (
+                how == "vertical_relaxed"
+                and batches
+                and list(schema) != list(frame._schema)
+            ):
+                raise ValueError(
+                    "vertical_relaxed requires identical column order"
+                )
+            for name, dtype in frame._schema.items():
+                previous = schema.get(name, dtype)
+                if dtype != previous:
+                    common = (
+                        _relaxed_type(previous, dtype)
+                        if how == "vertical_relaxed"
+                        else None
+                    )
+                    if common is None:
+                        raise ValueError(
+                            f"concat column {name!r} has incompatible types "
+                            f"{previous} and {dtype}"
+                        )
+                    dtype = common
+                schema[name] = dtype
+        batches.append(frame)
+        height += frame._height
+    if not batches:
+        raise ValueError("concat expects at least one DataFrame")
+
+    # Resolve the full schema before copying so each value is converted at most once.
+    columns: Columns = {name: [] for name in schema}
+    for frame in batches:
+        for name, dtype in schema.items():
+            values = frame._columns.get(name)
+            if values is None:
+                columns[name].extend([None] * frame._height)
+            elif frame._schema[name] == dtype:
+                columns[name].extend(values)
+            else:
+                columns[name].extend(
+                    _promote_cell(value, dtype) for value in values
+                )
+    return _frame(columns, schema, height)
+
+
 def _sort_flags(
     name: str, flags: bool | list[bool] | tuple[bool, ...], count: int
 ) -> tuple[bool, ...]:
@@ -153,17 +268,22 @@ class DataFrame:
     """
 
     def __init__(
-        self, data: dict[str, list[Scalar] | tuple[Scalar, ...]]
+        self,
+        data: dict[str, list[Value] | tuple[Value, ...]]
+        | list[Value]
+        | tuple[()],
     ) -> None:
-        """Build a frame from a dictionary of names to equal-length lists or tuples.
+        """Build a frame from named columns or an empty sequence.
 
-        Each column accepts one type among bool, signed 64-bit int, float,
-        and str, plus `None` for nulls. Empty and all-null columns have type Null.
+        Columns hold scalars or lists of scalars, with one non-null type.
         """
         if not isinstance(data, dict):
-            raise TypeError(
-                "DataFrame expects a dict of column names to lists or tuples"
-            )
+            if not isinstance(data, (list, tuple)) or data:
+                raise TypeError(
+                    "DataFrame expects a dict of column names to lists or tuples, "
+                    "or an empty sequence"
+                )
+            data = {}
         self._columns: Columns = {}
         self._schema: dict[str, str] = {}
         self._height = 0
@@ -174,8 +294,9 @@ class DataFrame:
             if self._columns and len(values) != self._height:
                 raise ValueError("Piko columns must all have the same length")
             self._height = len(values)
-            self._schema[name] = _column_type(name, values)
-            self._columns[name] = list(values)
+            self._schema[name], self._columns[name] = _input_column(
+                name, values
+            )
         # A plain attribute works in Monty. Keep it separate from expression types.
         self.schema = self._schema.copy()
         self.columns = list(self._columns)
@@ -315,11 +436,14 @@ class DataFrame:
         *more_by: str,
         descending: bool | list[bool] | tuple[bool, ...] = False,
         nulls_last: bool | list[bool] | tuple[bool, ...] = False,
+        maintain_order: bool = False,
     ) -> DataFrame:
         """Sort by the given column names, with the first name as the primary key.
 
         The sort is stable. Direction and null placement can vary by key.
         """
+        if not isinstance(maintain_order, bool):
+            raise TypeError("maintain_order must be a bool")
         if isinstance(by, (list, tuple)):
             if more_by:
                 raise TypeError(
@@ -358,6 +482,58 @@ class DataFrame:
     def reverse(self) -> DataFrame:
         """Return a frame with its rows in reverse order."""
         return self._take(range(self._height - 1, -1, -1))
+
+    def unique(
+        self,
+        subset: str | list[str] | tuple[str, ...] | None = None,
+        *,
+        keep: Literal["first", "last", "any", "none"] = "first",
+        maintain_order: bool = False,
+    ) -> DataFrame:
+        """Deduplicate by key in retained input order."""
+        if keep not in ("first", "last", "any", "none"):
+            raise ValueError(
+                "unique expects keep='first', 'last', 'any', or 'none'"
+            )
+        if not isinstance(maintain_order, bool):
+            raise TypeError("maintain_order must be a bool")
+        if subset is None:
+            keys = tuple(self._columns)
+        else:
+            if not isinstance(subset, (str, list, tuple)):
+                raise TypeError(
+                    "unique subset must be a name or a list or tuple of names"
+                )
+            keys = (subset,) if isinstance(subset, str) else tuple(subset)
+            self._keys(keys)
+
+        columns = [self._columns[name] for name in keys]
+        if keep == "none":
+            # Mark repeated keys while preserving the insertion order of singletons.
+            singletons: dict[_RowKey, int | None] = {}
+            for row in range(self._height):
+                key = _row_key(columns, row)
+                singletons[key] = None if key in singletons else row
+            return self._take(
+                [row for row in singletons.values() if row is not None]
+            )
+
+        rows = (
+            range(self._height - 1, -1, -1)
+            if keep == "last"
+            else range(self._height)
+        )
+        seen: set[_RowKey] = set()
+        retained: list[int] = []
+        for row in rows:
+            key = _row_key(columns, row)
+            if key not in seen:
+                seen.add(key)
+                retained.append(row)
+        if keep == "last":
+            # Reverse the backward scan so selected rows retain input order.
+            retained.reverse()
+        return self._take(retained)
 
     def join(
         self,

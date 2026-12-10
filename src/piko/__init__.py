@@ -7,6 +7,7 @@ from piko._expr import len as len
 from piko._expr import lit as lit
 from piko._frame import DataFrame as DataFrame
 from piko._frame import GroupBy as GroupBy
+from piko._frame import concat as concat
 from piko._frame import from_dicts as from_dicts
 from piko._schema import Boolean as Boolean
 from piko._schema import Float64 as Float64
@@ -25,6 +26,7 @@ __all__ = [
     "Null",
     "String",
     "col",
+    "concat",
     "from_dicts",
     "len",
     "lit",

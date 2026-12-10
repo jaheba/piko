@@ -6,42 +6,6 @@ ROOT = Path(__file__).resolve().parents[1]
 INVOICE_EXAMPLE = (ROOT / "examples" / "invoice_reconciliation.py").read_text()
 
 
-@pytest.fixture(scope="module")
-def monty_runner():
-    monty = pytest.importorskip("pydantic_monty")
-    with (
-        monty.MountDir(
-            host_path=ROOT / "src", virtual_path="/data", mode="read-only"
-        ) as mount,
-        monty.Monty() as pool,
-    ):
-
-        def run(source):
-            with pool.checkout() as session:
-                return session.feed_run(
-                    source + "\nresult",
-                    mount=mount,
-                    print_callback=lambda *_: None,
-                )
-
-        yield run
-
-
-@pytest.fixture(params=["cpython", "monty"])
-def run_piko(request):
-    def run_cpython(source):
-        namespace = {"__name__": "__test__"}
-        exec(source, namespace)  # noqa: S102 (shared test fixtures)
-        return namespace["result"]
-
-    run = (
-        run_cpython
-        if request.param == "cpython"
-        else request.getfixturevalue("monty_runner")
-    )
-    return lambda source: run("import piko as pk\n" + source)
-
-
 def test_from_dicts_infers_and_fills_missing_fields(run_piko):
     result = run_piko(
         """
