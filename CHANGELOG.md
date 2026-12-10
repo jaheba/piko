@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.0.2
+
+- Combine whole-frame reductions with row expressions in `select()`, `with_columns()`, and `filter()`. Use `over()` to calculate group totals, ranks, shifts, and rolling means while keeping the original row order.
+- Use computed grouping and sort keys, select columns by dtype, and clean values with `when()`, `coalesce()`, casts, and string, date, and list expressions.
+- Use 16 additional reductions in projections and grouped aggregations, including `arg_min()`, `max_by()`, `null_count()`, `product()`, and `implode()`.
+- Reshape frames with `pivot()`, `unpivot()`, and `explode()`. Combine tables using right, cross, as-of, and predicate joins.
+- Read and write CSV and JSON with the Python standard library. `iter_rows()` now exports one row at a time.
+- Fixed NaN comparisons, list equality, and the output height of literal-only projections. Common integer operations now use faster evaluation paths.
