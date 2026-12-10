@@ -185,19 +185,24 @@ tbody tr:nth-child(even) { background: var(--sidebar); }
 .shortcut { color: var(--muted); font-size: .79rem; }
 kbd { display: inline-block; padding: 2px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font: .71rem var(--mono); }
 
-.file-viewer {
-  width: min(940px, calc(100% - 32px));
-  height: min(650px, calc(100dvh - 32px));
-  padding: 0;
-  overflow: hidden;
+.file-viewer, .restore-dialog {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 16px 70px #17112640;
 }
+.file-viewer {
+  width: min(940px, calc(100% - 32px));
+  height: min(650px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+}
 .file-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.file-viewer::backdrop { background: #17112680; }
+.file-viewer::backdrop, .restore-dialog::backdrop { background: #17112680; }
+.restore-dialog { width: min(430px, calc(100% - 32px)); padding: 20px; }
+.restore-dialog h2 { margin: 0; font-size: 1.15rem; }
+.restore-dialog p { margin: 8px 0 18px; color: var(--muted); line-height: 1.5; }
 .file-viewer-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
 .file-viewer-header h2 { margin: 0; font-size: 1.15rem; }
 .file-viewer-header p { margin: 4px 0 0; color: var(--muted); font-size: .88rem; }

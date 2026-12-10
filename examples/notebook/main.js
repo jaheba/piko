@@ -89,11 +89,26 @@ function saveDrafts() {
   drafts.cells[current.id] = cells.map((cell) => cell.editor ? {
     type: 'code', title: cell.title, code: cell.editor.state.doc.toString(),
   } : cell)
+  persistDrafts()
+  updateRestoreControl()
+}
+
+function persistDrafts() {
   try {
     localStorage.setItem(storageKey, JSON.stringify(drafts))
   } catch {
     // Keep edits in this tab when storage is disabled or full.
   }
+}
+
+function updateRestoreControl() {
+  const saved = current && drafts.cells[current.id]
+  const original = current?.cells
+  const edited = Array.isArray(saved) && (saved.length !== original.length || saved.some((cell, index) => {
+    const source = original[index]
+    return cell?.code !== source.code || cell?.title !== source.title || (cell?.type ?? 'code') !== source.type
+  }))
+  ui['restore-notebook'].disabled = busy || importing || !edited
 }
 
 function setStatus(state, label) {
@@ -108,6 +123,7 @@ function updateControls() {
   ui['add-cell'].disabled = busy
   ui['add-files'].disabled = !current || busy || importing
   fileBrowser.select(current?.path, busy || importing)
+  updateRestoreControl()
   for (const cell of cells) {
     if (!cell.editor) continue
     cell.run.disabled = busy || !kernel
@@ -433,6 +449,21 @@ const fileBrowser = mountFiles(ui['file-list'], ui['file-viewer'], sources, open
 ui['file-root'].textContent = notebookRoot
 ui['add-files'].addEventListener('click', () => ui['import-files'].click())
 ui['import-files'].addEventListener('change', importFiles)
+const restoreDialog = ui['restore-dialog']
+ui['restore-notebook'].addEventListener('click', () => {
+  // Escape can close a dialog without updating its previous return value.
+  restoreDialog.returnValue = ''
+  restoreDialog.showModal()
+})
+restoreDialog.addEventListener('close', async () => {
+  if (restoreDialog.returnValue !== 'restore') return
+  delete drafts.cells[current.id]
+  persistDrafts()
+  showNotebook(current)
+  await resetKernel()
+  ui['file-status'].textContent = `Restored ${current.title}.`
+  ui['run-all'].focus()
+})
 
 async function startWorkspace() {
   try {

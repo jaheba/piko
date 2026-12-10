@@ -15,6 +15,9 @@ Imports stay in the current browser and are available after a reload when
 browser storage is enabled. Imported notebooks run only when you choose to
 run them.
 
+Use **Restore original** to replace the current edits with the notebook’s
+bundled or imported cells and restart its kernel.
+
 Select a file under `data/` to preview it or copy its path. Read CSV files in a
 cell with `pk.read_csv("data/iris.csv")` after `import piko as pk`.
 
