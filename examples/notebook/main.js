@@ -5,34 +5,34 @@ import { python } from '@codemirror/lang-python'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { minimalSetup } from 'codemirror'
-import stockPrices from '../data/dow_jones_2011.csv?raw'
-import irisData from '../data/iris.csv?raw'
 import { drawPlot } from './charts.js'
-import { mountFileViewer } from './files.js'
-import { createKernel, framePreview, notebookRoot } from './kernel.js'
+import { mountFiles } from './files.js'
+import { createKernel, framePreview } from './kernel.js'
 import plotSource from './notebook_plot.py?raw'
-import { notebooks } from './notebooks.js'
+import { importPath, isNotebook, notebookRoot, openBrowserStorage, parseNotebook, storedFiles, storeFile } from './workspace.js'
 import './style.css'
 
 const sourceFiles = import.meta.glob('../../src/piko/*.py', { eager: true, import: 'default', query: '?raw' })
+const dataFiles = import.meta.glob('../data/*.csv', { eager: true, import: 'default', query: '?raw' })
+const notebookFiles = import.meta.glob('./notebooks/*.ipynb', { eager: true, import: 'default', query: '?raw' })
 const sources = new Map(Object.entries(sourceFiles).map(([path, code]) => [path.replace('../../src', notebookRoot), code]))
 sources.set(`${notebookRoot}/notebook_plot.py`, plotSource)
-sources.set(`${notebookRoot}/dow_jones_2011.csv`, stockPrices)
-sources.set(`${notebookRoot}/iris.csv`, irisData)
+for (const [path, text] of Object.entries(dataFiles)) sources.set(`${notebookRoot}${path.slice(2)}`, text)
+const notebooks = new Map()
+for (const [name, text] of Object.entries(notebookFiles)) {
+  const path = `${notebookRoot}${name.slice(1)}`
+  sources.set(path, text)
+  notebooks.set(path, parseNotebook(path, text))
+}
 const storageKey = 'piko-notebook-v1'
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map((node) => [node.id, node]))
 const icons = {
   brand: '<path d="M4 13V6l8-3 8 3v7l-8 7-8-7Z"/><path d="m4 6 8 4 8-4m-8 4v10"/>',
-  chart: '<path d="M4 4v16h16M8 16v-4m4 4V8m4 8v-6"/>',
-  scatter: '<path d="M4 4v16h16"/><circle cx="9" cy="15" r="1"/><circle cx="12" cy="9" r="1"/><circle cx="17" cy="12" r="1"/><circle cx="18" cy="6" r="1"/>',
-  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z M9 8h6m-6 4h6"/>',
-  spark: '<path d="M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Z"/>',
   play: '<path d="m9 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/>',
   restart: '<path d="M4 12a8 8 0 1 1 2.4 5.7M4 5v7h7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   book: '<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4V5Zm16 0h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6V5Z"/>',
-  folder: '<path d="M3 19V5h6l2 3h10v11H3Z"/>',
 }
 const editable = new Compartment()
 const editorTheme = new Compartment()
@@ -45,11 +45,13 @@ const highlighting = HighlightStyle.define([
   { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
   { tag: [tags.function(tags.definition(tags.variableName)), tags.function(tags.propertyName)], color: 'var(--syntax-function)' },
 ])
-let drafts = loadDrafts()
-let current = notebooks.find(({ id }) => id === drafts.active) ?? notebooks[0]
+const drafts = loadDrafts()
+let current
 let cells = []
 let kernel
+let database
 let busy = false
+let importing = false
 let execution = 0
 
 function element(tag, className, content) {
@@ -84,7 +86,9 @@ function loadDrafts() {
 
 function saveDrafts() {
   drafts.active = current.id
-  drafts.cells[current.id] = cells.map(({ title, editor }) => ({ title, code: editor.state.doc.toString() }))
+  drafts.cells[current.id] = cells.map((cell) => cell.editor ? {
+    type: 'code', title: cell.title, code: cell.editor.state.doc.toString(),
+  } : cell)
   try {
     localStorage.setItem(storageKey, JSON.stringify(drafts))
   } catch {
@@ -99,40 +103,32 @@ function setStatus(state, label) {
 }
 
 function updateControls() {
-  ui['run-all'].disabled = busy || !kernel || !cells.length
+  ui['run-all'].disabled = busy || !kernel || !cells.some((cell) => cell.editor)
   ui.restart.disabled = busy
   ui['add-cell'].disabled = busy
-  for (const button of ui.examples.querySelectorAll('button')) button.disabled = busy
+  ui['add-files'].disabled = !current || busy || importing
+  fileBrowser.select(current?.path, busy || importing)
   for (const cell of cells) {
+    if (!cell.editor) continue
     cell.run.disabled = busy || !kernel
     cell.remove.disabled = busy
     cell.editor.dispatch({ effects: editable.reconfigure(EditorView.editable.of(!busy)) })
   }
 }
 
-function renderNavigation() {
-  ui.examples.replaceChildren(...notebooks.map((notebook) => {
-    const button = element('button', 'example')
-    button.type = 'button'
-    if (notebook === current) button.setAttribute('aria-current', 'true')
-    const label = element('span', 'example-label')
-    label.append(element('strong', '', notebook.title), element('span', 'example-topic', notebook.topic))
-    button.append(icon(notebook.icon), label)
-    button.addEventListener('click', () => {
-      if (notebook === current) return
-      saveDrafts()
-      showNotebook(notebook)
-      saveDrafts()
-      resetKernel()
-    })
-    return button
-  }))
+function openNotebook(path) {
+  const notebook = notebooks.get(path)
+  if (!notebook || notebook === current || busy || importing) return
+  saveDrafts()
+  showNotebook(notebook)
+  saveDrafts()
+  resetKernel()
 }
 
 function showNotebook(notebook) {
   for (const cell of cells) {
     cell.chart?.destroy()
-    cell.editor.destroy()
+    cell.editor?.destroy()
   }
   ui.cells.replaceChildren()
   cells = []
@@ -143,8 +139,14 @@ function showNotebook(notebook) {
   const entries = Array.isArray(saved) && saved.every((cell) =>
     typeof cell?.title === 'string' && typeof cell.code === 'string',
   ) ? saved : notebook.cells
-  for (const entry of entries) addCell(entry)
-  renderNavigation()
+  for (const entry of entries) {
+    if (entry.type === 'text') {
+      cells.push(entry)
+      ui.cells.append(element('pre', 'text-cell', entry.code))
+    } else {
+      addCell(entry)
+    }
+  }
   updateControls()
 }
 
@@ -331,6 +333,7 @@ function renderResult(cell, { value, printed, error, elapsed }) {
 function clearOutputs() {
   execution = 0
   for (const cell of cells) {
+    if (!cell.editor) continue
     cell.chart?.destroy()
     cell.chart = undefined
     cell.marker.textContent = '[ ]'
@@ -375,6 +378,7 @@ function runCells(selection, fresh = false) {
       clearOutputs()
     }
     for (const cell of selection) {
+      if (!cell.editor) continue
       cell.marker.textContent = '[*]'
       cell.executedCode = cell.editor.state.doc.toString()
       const result = await kernel.run(cell.executedCode)
@@ -385,13 +389,78 @@ function runCells(selection, fresh = false) {
   })
 }
 
+function registerImportedFile(path, text, notebook) {
+  sources.set(path, text)
+  if (notebook) notebooks.set(path, { ...notebook, id: path })
+}
+
+async function importFiles(event) {
+  const picked = [...event.target.files]
+  event.target.value = ''
+  if (!picked.length) return
+  importing = true
+  updateControls()
+  ui['file-status'].textContent = 'Adding files…'
+
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const added = []
+  const errors = []
+  for (const file of picked) {
+    try {
+      const path = importPath(file.name, sources)
+      const text = decoder.decode(await file.arrayBuffer())
+      if (text.includes('\0')) throw new Error('Expected a UTF-8 text file')
+      const notebook = isNotebook(path) ? parseNotebook(path, text) : null
+      if (database) await storeFile(database, path, text)
+      registerImportedFile(path, text, notebook)
+      added.push(path)
+    } catch (error) {
+      errors.push(`${file.name}: ${error.message}`)
+    }
+  }
+
+  const status = added.length ? `Added ${added.length} ${added.length === 1 ? 'file' : 'files'}` +
+    (database ? '.' : ' for this tab.') : ''
+  ui['file-status'].textContent = [status, ...errors].filter(Boolean).join(' ')
+  importing = false
+  fileBrowser.render()
+  updateControls()
+  const notebookPath = added.find(isNotebook)
+  if (notebookPath) openNotebook(notebookPath)
+}
+
+const fileBrowser = mountFiles(ui['file-list'], ui['file-viewer'], sources, openNotebook)
+ui['file-root'].textContent = notebookRoot
+ui['add-files'].addEventListener('click', () => ui['import-files'].click())
+ui['import-files'].addEventListener('change', importFiles)
+
+async function startWorkspace() {
+  try {
+    database = await openBrowserStorage()
+    for (const { path, text } of await storedFiles(database)) {
+      const notebook = isNotebook(path) ? parseNotebook(path, text) : null
+      registerImportedFile(path, text, notebook)
+    }
+  } catch {
+    database?.close()
+    database = undefined
+    ui['file-status'].textContent = 'Browser storage unavailable. Added files will last for this tab.'
+  }
+
+  fileBrowser.render()
+  const notebook = [...notebooks.values()].find(({ id }) => id === drafts.active) ??
+    notebooks.get(`${notebookRoot}/notebooks/stock-market.ipynb`)
+  showNotebook(notebook)
+  if (drafts.active) withKernel(async () => {}, 'Starting Monty')
+  else runCells(cells)
+}
+
 for (const [selector, name] of [
   ['.brand-icon', 'brand'], ['#run-all', 'play'], ['#restart', 'restart'], ['#add-cell', 'plus'], ['#docs-link', 'book'],
-  ['#open-files', 'folder'],
+  ['#add-files', 'plus'],
 ]) {
   document.querySelector(selector).prepend(icon(name))
 }
-mountFileViewer(ui['open-files'], ui['file-viewer'], sources, notebookRoot)
 ui['run-all'].addEventListener('click', () => runCells(cells, true))
 ui.restart.addEventListener('click', resetKernel)
 ui['add-cell'].addEventListener('click', () => {
@@ -402,14 +471,9 @@ ui['add-cell'].addEventListener('click', () => {
 })
 darkMode.addEventListener('change', ({ matches }) => {
   for (const cell of cells) {
-    cell.editor.dispatch({ effects: editorTheme.reconfigure(matches ? darkEditor : []) })
+    cell.editor?.dispatch({ effects: editorTheme.reconfigure(matches ? darkEditor : []) })
     // Canvas colors are resolved when the chart draws.
     cell.chart?.update('none')
   }
 })
-showNotebook(current)
-if (drafts.active) {
-  withKernel(async () => {}, 'Starting Monty')
-} else {
-  runCells(cells)
-}
+startWorkspace()

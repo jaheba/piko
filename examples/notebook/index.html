@@ -15,16 +15,19 @@
         <span class="brand-divider" aria-hidden="true"></span>
         <span class="brand-product">Notebook</span>
       </div>
-      <div class="topbar-actions">
-        <button type="button" class="button secondary" id="open-files" aria-haspopup="dialog">Files</button>
-        <div class="runtime" id="runtime" role="status" data-state="loading">Starting Monty</div>
-      </div>
+      <div class="runtime" id="runtime" role="status" data-state="loading">Starting Monty</div>
     </header>
     <div class="workspace">
       <aside class="sidebar">
-        <nav aria-labelledby="examples-label">
-          <h2 id="examples-label">Example notebooks</h2>
-          <div id="examples" class="examples"></div>
+        <nav class="file-browser" aria-labelledby="files-label">
+          <div class="files-heading">
+            <h2 id="files-label">Files</h2>
+            <button type="button" class="button secondary" id="add-files" disabled>Add files</button>
+            <input id="import-files" type="file" accept=".ipynb,.csv,.tsv,.json,.jsonl,.txt,text/*" multiple hidden>
+          </div>
+          <p class="file-status" id="file-status" role="status"></p>
+          <code class="file-root" id="file-root"></code>
+          <div id="file-list"></div>
         </nav>
         <div class="sidebar-foot">
           <a href="https://jaheba.github.io/piko/api/" id="docs-link" target="_blank" rel="noreferrer">Piko API reference</a>
@@ -52,26 +55,20 @@
     <dialog class="file-viewer" id="file-viewer" aria-labelledby="file-viewer-title">
       <header class="file-viewer-header">
         <div>
-          <h2 id="file-viewer-title">Notebook files</h2>
-          <p>Read-only files available to Python cells</p>
+          <h2 id="file-viewer-title">File preview</h2>
+          <p id="file-preview-note"></p>
         </div>
         <form method="dialog">
           <button type="submit" class="button secondary">Close</button>
         </form>
       </header>
-      <div class="file-viewer-body">
-        <nav class="file-browser" aria-label="Notebook file browser">
-          <code class="file-root"></code>
-          <div id="file-list"></div>
-        </nav>
-        <section class="file-preview" aria-labelledby="file-path">
-          <div class="file-preview-header">
-            <code id="file-path" aria-live="polite"></code>
-            <button type="button" class="button secondary" id="copy-file-path">Copy path</button>
-          </div>
-          <pre class="file-content" tabindex="0" aria-label="File contents"><code id="file-content"></code></pre>
-        </section>
-      </div>
+      <section class="file-preview" aria-labelledby="file-path">
+        <div class="file-preview-header">
+          <code id="file-path" aria-live="polite"></code>
+          <button type="button" class="button secondary" id="copy-file-path">Copy path</button>
+        </div>
+        <pre class="file-content" tabindex="0" aria-label="File contents"><code id="file-content"></code></pre>
+      </section>
     </dialog>
     <script type="module" src="/main.js"></script>
   </body>

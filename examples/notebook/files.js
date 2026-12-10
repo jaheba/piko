@@ -1,7 +1,9 @@
-function fileTree(paths, root) {
-  const tree = new Map()
+import { isNotebook, notebookRoot } from './workspace.js'
+
+function fileTree(paths) {
+  const tree = new Map([['notebooks', new Map()], ['data', new Map()]])
   for (const path of paths) {
-    const parts = path.slice(root.length + 1).split('/')
+    const parts = path.slice(notebookRoot.length + 1).split('/')
     const name = parts.pop()
     let folder = tree
     for (const part of parts) {
@@ -13,42 +15,49 @@ function fileTree(paths, root) {
   return tree
 }
 
-export function mountFileViewer(trigger, dialog, files, root) {
-  const list = dialog.querySelector('#file-list')
+export function mountFiles(list, dialog, files, openNotebook) {
   const pathLabel = dialog.querySelector('#file-path')
   const content = dialog.querySelector('#file-content')
+  const previewNote = dialog.querySelector('#file-preview-note')
   const copy = dialog.querySelector('#copy-file-path')
-  const paths = [...files.keys()].sort()
-  dialog.querySelector('.file-root').textContent = root
-  let selectedButton
+  const expanded = new Set([`${notebookRoot}/notebooks`, `${notebookRoot}/data`])
 
-  function select(button, path) {
-    selectedButton?.removeAttribute('aria-current')
-    selectedButton = button
-    button.setAttribute('aria-current', 'true')
+  function preview(path) {
+    const text = files.get(path)
+    const limit = 100_000
     pathLabel.textContent = path
-    content.textContent = files.get(path)
-    content.parentElement.scrollTo(0, 0)
+    content.textContent = text.slice(0, limit)
+    previewNote.textContent = text.length > limit ? 'Previewing the first 100,000 characters' : 'Read-only preview'
     copy.textContent = 'Copy path'
+    dialog.showModal()
+    content.parentElement.scrollTo(0, 0)
   }
 
-  function renderEntries(entries) {
+  function renderEntries(entries, parent) {
     const items = document.createElement('ul')
     for (const [name, entry] of entries) {
       const item = document.createElement('li')
       if (typeof entry === 'string') {
         const button = document.createElement('button')
+        const notebook = isNotebook(entry)
         button.type = 'button'
         button.className = 'file-entry'
+        button.dataset.path = entry
+        if (notebook) button.dataset.notebook = ''
         button.textContent = name
-        button.addEventListener('click', () => select(button, entry))
+        button.addEventListener('click', () => notebook ? openNotebook(entry) : preview(entry))
         item.append(button)
-        if (entry === paths[0]) select(button, entry)
       } else {
         const directory = document.createElement('details')
         const summary = document.createElement('summary')
-        summary.textContent = name
-        directory.append(summary, renderEntries(entry))
+        const path = `${parent}/${name}`
+        summary.textContent = name + '/'
+        directory.open = expanded.has(path)
+        directory.addEventListener('toggle', () => {
+          if (directory.open) expanded.add(path)
+          else expanded.delete(path)
+        })
+        directory.append(summary, renderEntries(entry, path))
         item.append(directory)
       }
       items.append(item)
@@ -56,8 +65,6 @@ export function mountFileViewer(trigger, dialog, files, root) {
     return items
   }
 
-  list.append(renderEntries(fileTree(paths, root)))
-  trigger.addEventListener('click', () => dialog.showModal())
   copy.addEventListener('click', async () => {
     const path = pathLabel.textContent
     let label = 'Copied'
@@ -68,4 +75,18 @@ export function mountFileViewer(trigger, dialog, files, root) {
     }
     if (path === pathLabel.textContent) copy.textContent = label
   })
+
+  return {
+    render() {
+      const paths = [...files.keys()].sort()
+      list.replaceChildren(renderEntries(fileTree(paths), notebookRoot))
+    },
+    select(path, busy) {
+      for (const button of list.querySelectorAll('[data-notebook]')) {
+        if (button.dataset.path === path) button.setAttribute('aria-current', 'page')
+        else button.removeAttribute('aria-current')
+        button.disabled = busy
+      }
+    },
+  }
 }

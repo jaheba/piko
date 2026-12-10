@@ -2,18 +2,25 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { createKernel, framePreview } from './kernel.js'
-import { notebooks } from './notebooks.js'
+import { importPath, notebookRoot, parseNotebook } from './workspace.js'
 
 const sourceDirectory = new URL('../../src/piko/', import.meta.url)
 const sources = new Map()
-for (const name of await readdir(sourceDirectory)) {
-  if (name.endsWith('.py')) {
-    sources.set(`/data/piko/${name}`, await readFile(new URL(name, sourceDirectory), 'utf8'))
+const notebooks = []
+for (const [directory, folder, ext] of [
+  [sourceDirectory, 'piko', '.py'],
+  [new URL('../data/', import.meta.url), 'data', '.csv'],
+  [new URL('./notebooks/', import.meta.url), 'notebooks', '.ipynb'],
+]) {
+  for (const name of await readdir(directory)) {
+    if (!name.endsWith(ext)) continue
+    const path = `${notebookRoot}/${folder}/${name}`
+    const text = await readFile(new URL(name, directory), 'utf8')
+    sources.set(path, text)
+    if (ext === '.ipynb') notebooks.push(parseNotebook(path, text))
   }
 }
-sources.set('/data/notebook_plot.py', await readFile(new URL('./notebook_plot.py', import.meta.url), 'utf8'))
-sources.set('/data/dow_jones_2011.csv', await readFile(new URL('../data/dow_jones_2011.csv', import.meta.url), 'utf8'))
-sources.set('/data/iris.csv', await readFile(new URL('../data/iris.csv', import.meta.url), 'utf8'))
+sources.set(`${notebookRoot}/notebook_plot.py`, await readFile(new URL('./notebook_plot.py', import.meta.url), 'utf8'))
 
 await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t) => {
   const kernel = await createKernel(sources)
@@ -89,6 +96,35 @@ await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t)
   await kernel.restart()
   assert.match(String((await kernel.run('marker')).error), /NameError/)
   assert.equal((await kernel.run('6 * 7')).value, 42)
+})
+
+await test('imported notebook files can read added CSVs in the running kernel', async (t) => {
+  const files = new Map(sources)
+  const kernel = await createKernel(files)
+  t.after(() => kernel.close())
+  const path = importPath('café.csv', files)
+  assert.equal(path, `${notebookRoot}/data/café.csv`)
+  files.set(path, 'name,total\ncoffee,2\ntea,3\n')
+  assert.equal(importPath('café.csv', files), `${notebookRoot}/data/café (2).csv`)
+
+  const uploaded = parseNotebook(importPath('analysis.ipynb', files), JSON.stringify({
+    nbformat: 4,
+    cells: [
+      { cell_type: 'markdown', source: ['# Note\n', 'Text stays a text cell'] },
+      { cell_type: 'code', source: 'import piko as pk\npk.read_csv("data/café.csv")' },
+    ],
+  }))
+  assert.equal(uploaded.path, `${notebookRoot}/notebooks/analysis.ipynb`)
+  assert.deepEqual(uploaded.cells[0], { type: 'text', title: 'Cell 1', code: '# Note\nText stays a text cell' })
+  const read = await kernel.run(uploaded.cells[1].code)
+  assert.ifError(read.error)
+  assert.deepEqual(framePreview(read.value).rows, [['coffee', 2], ['tea', 3]])
+
+  const listing = await kernel.run('from pathlib import Path\n[p.name for p in Path("data").iterdir()]')
+  assert.ifError(listing.error)
+  assert.ok(listing.value.includes('café.csv'))
+  const legacy = await kernel.run('Path("iris.csv").read_text().splitlines()[0]')
+  assert.match(legacy.value, /petal_length_cm/)
 })
 
 await test('scatter plots keep numeric coordinates and align groups after skipping invalid pairs', async (t) => {

@@ -1,6 +1,28 @@
 import { CollectString, Monty, NOT_HANDLED } from '@pydantic/monty/wasm'
+import { notebookRoot } from './workspace.js'
 
-export const notebookRoot = '/data'
+function readWorkspace(files, name, [path]) {
+  if (name === 'Path.read_text' || name === 'Path.read_bytes') {
+    // Older saved drafts used the two example CSVs directly from the workspace root.
+    const oldCsv = /^(?:\/data|\/workspace)\/(iris\.csv|dow_jones_2011\.csv)$/.exec(path)
+    const text = files.get(oldCsv ? `${notebookRoot}/data/${oldCsv[1]}` : path)
+    if (text === undefined) return NOT_HANDLED
+    return name === 'Path.read_text' ? text : new TextEncoder().encode(text)
+  }
+
+  const prefix = path === '/' ? '/' : `${path}/`
+  if (name === 'Path.is_file') return files.has(path)
+  if (name === 'Path.exists' || name === 'Path.is_dir') {
+    if (name === 'Path.exists' && files.has(path)) return true
+    return [...files.keys()].some((file) => file.startsWith(prefix))
+  }
+  if (name === 'Path.iterdir') {
+    const children = [...files.keys()].filter((file) => file.startsWith(prefix))
+    if (!children.length) return NOT_HANDLED
+    return [...new Set(children.map((file) => prefix + file.slice(prefix.length).split('/')[0]))].sort()
+  }
+  return NOT_HANDLED
+}
 
 export async function createKernel(sources) {
   const pool = await Monty.create({ maxProcesses: 1 })
@@ -32,8 +54,7 @@ export async function createKernel(sources) {
         value = await session.feedRun(code, {
           cwd: notebookRoot,
           printCallback: printed,
-          // Serve bundled Python sources and datasets without reading host paths.
-          os: (name, [path]) => name === 'Path.read_text' ? sources.get(path) ?? NOT_HANDLED : NOT_HANDLED,
+          os: (name, args) => readWorkspace(sources, name, args),
         })
       } catch (caught) {
         error = caught
