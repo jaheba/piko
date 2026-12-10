@@ -5,6 +5,7 @@ from piko import selectors as selectors
 from piko._expr import Expr as Expr
 from piko._expr import coalesce as coalesce
 from piko._expr import col as col
+from piko._expr import element as element
 from piko._expr import len as len
 from piko._expr import lit as lit
 from piko._expr import mean_horizontal as mean_horizontal
@@ -52,6 +53,7 @@ __all__ = [
     "coalesce",
     "col",
     "concat",
+    "element",
     "exclude",
     "from_dicts",
     "len",

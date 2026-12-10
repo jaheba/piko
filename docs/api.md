@@ -532,7 +532,7 @@ Int64 and raise on overflow. These methods are also available on Series.
 | --- | --- |
 | `expr.str` | `to_lowercase`, `to_uppercase`, `strip_chars`, `len_chars`, `starts_with`, `ends_with`, `contains`, `replace_all`, `split`, `to_date`, `to_datetime`. Matching and replacement use Python regular expressions or literal text with `literal=True`. |
 | `expr.dt` | `year`, `month`, `day`, `weekday` (Monday is 1), `hour`, `minute`, `second`, `date`, and `truncate(every)`. Time components require a Datetime. |
-| `expr.list` | `len`, `contains`, `get`, `first`, `last`, `sum`, `min`, and `max`. Negative indices count from the end. `get(index, null_on_oob=True)` returns null for an out-of-range index. |
+| `expr.list` | `len`, `contains`, `get`, `first`, `last`, `sum`, `min`, `max`, `eval`, and `filter`. Negative indices count from the end. `get(index, null_on_oob=True)` returns null for an out-of-range index. |
 
 Date parsing accepts ISO input or an explicit Python format string.
 `strict=False` returns null for invalid text. Subtracting two dates or
@@ -543,6 +543,14 @@ the Date or Datetime dtype. For example, `"1d"` starts at midnight, `"1w"`
 starts on Monday, and `"1mo"` starts on the first day of the month.
 Intervals accept duration strings or `timedelta`. Datetimes can be naive
 or use a fixed UTC offset.
+
+Inside `expr.list.eval(expression)` and `expr.list.filter(predicate)`,
+`pk.element()` references the current list element. Each list is evaluated
+independently. For example, `pk.col("items").list.filter(
+pk.element().struct.field("quantity").gt(0))` retains positive-quantity
+items while preserving the original row count. A null list stays null.
+Ordinary transformations preserve an empty list, while reductions such as
+`sum()` can produce a single value even from an empty list.
 
 ### Additional reductions
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Evaluate and filter elements inside each list with `list.eval()`, `list.filter()`, and `element()`.
 - Read and write newline-delimited JSON, including nested records.
 - Read nested records with Struct and List types, pack and extract fields, and flatten them with `explode()` and `unnest()`.
 

@@ -531,3 +531,28 @@ def test_ndjson_nested_projection_matches_polars(piko, polars):
         return output.write_ndjson(), output.rows()
 
     assert compute(piko) == compute(polars)
+
+
+def test_nested_lists_eval_and_filter_match_polars(piko, polars):
+    def compute(api):
+        data = api.from_dicts(
+            [
+                {
+                    "items": [
+                        {"sku": "a", "price": 2.5, "quantity": 2},
+                        {"sku": "b", "price": 1.0, "quantity": 0},
+                    ]
+                },
+                {"items": []},
+                {"items": None},
+            ]
+        )
+        item = api.element()
+        units = item.struct.field("quantity")
+        price = item.struct.field("price")
+        return data.select(
+            active=api.col("items").list.filter(units.gt(0)),
+            amounts=api.col("items").list.eval(units * price),
+        ).rows()
+
+    assert compute(piko) == compute(polars)

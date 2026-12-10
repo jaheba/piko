@@ -519,3 +519,55 @@ def test_ndjson_handles_blank_lines_and_reports_invalid_records(piko):
     assert "line 2 must contain an object" in error_message(
         TypeError, lambda: piko.read_ndjson(b'{"x":1}\n[2]')
     )
+
+
+def test_list_eval_filters_and_transforms_struct_elements(pk):
+    data = pk.DataFrame(
+        {
+            "items": [
+                [{"sku": "A", "units": 2}, {"sku": "B", "units": 0}, None],
+                [],
+                None,
+                [{"sku": "D", "units": 3}],
+            ]
+        }
+    )
+    items = pk.col("items")
+    units = pk.element().struct.field("units")
+    result = data.select(
+        totals=items.list.eval(units.sum()),
+        quantities=items.list.eval(units * 2),
+        cleaned=items.list.filter(units.gt(0)),
+    )
+    assert result.rows() == [
+        ([2], [4, 0, None], [{"sku": "A", "units": 2}]),
+        ([0], [], []),
+        (None, None, None),
+        ([3], [6], [{"sku": "D", "units": 3}]),
+    ]
+
+
+def test_list_eval_schema_and_independent_nested_cardinality(pk):
+    data = pk.DataFrame({"n": [[2, None, 4], [], None]})
+    n = pk.col("n")
+    result = data.select(
+        constant=n.list.eval(pk.lit(True)),
+        counted=n.list.eval(pk.element().count().cast(pk.Int64)),
+        collected=n.list.eval(pk.element().implode()),
+    )
+    assert result.rows() == [
+        ([True, True, True], [2], [[2, None, 4]]),
+        ([], [0], [[]]),
+        (None, None, None),
+    ]
+    assert result.schema["collected"] == pk.List(pk.List(pk.Int64))
+    empty = data.head(0).select(n.list.eval(pk.element().cast(pk.Float64)))
+    assert empty.schema["n"] == pk.List(pk.Float64)
+
+
+def test_list_eval_rejects_parent_column_references(piko):
+    data = piko.DataFrame({"n": [[1]], "parent": [3]})
+    assert "unknown column 'parent'" in error_message(
+        ValueError,
+        lambda: data.select(piko.col("n").list.eval(piko.col("parent"))),
+    )

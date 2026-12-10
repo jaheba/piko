@@ -50,6 +50,8 @@ _ROLLING = (
     "rolling_std",
 )
 
+_ELEMENT_COLUMN = "$element"
+
 _HORIZONTAL = ("sum_horizontal", "mean_horizontal")
 
 _QuantileMethod = Literal[
@@ -727,6 +729,17 @@ class _Structs(_Namespace):
 
 
 class _Lists(_Namespace):
+    def eval(self, expr: Expr) -> Expr:
+        """Evaluate an expression independently inside each list."""
+        if not isinstance(expr, Expr):
+            raise TypeError("list.eval expects an expression")
+        # Keep the inner expression out of the parent frame's selector expansion.
+        return Expr("list_eval", self._operand(), (expr,))
+
+    def filter(self, predicate: Expr) -> Expr:
+        """Keep list items for which element() matches the predicate."""
+        return self.eval(element().filter(predicate))
+
     def len(self) -> Expr:
         return Expr("list_len", self._operand())
 
@@ -767,6 +780,11 @@ def col(name: str | list[str] | tuple[str, ...], *more_names: str) -> Expr:
     if names and not names[1:]:
         return _column(names[0])
     return Expr("selector", "names", *names)
+
+
+def element() -> Expr:
+    """Reference the current element inside a list expression."""
+    return _column(_ELEMENT_COLUMN)
 
 
 def lit(value: Scalar) -> Expr:

@@ -2,6 +2,7 @@
 
 from piko._eval import _compile, _evaluate_column, _extra_reduce
 from piko._expr import (
+    _ELEMENT_COLUMN,
     _EXTRA_REDUCTIONS,
     _HORIZONTAL,
     _REDUCTIONS,
@@ -90,6 +91,35 @@ def _groups(keys, height):
     return groups
 
 
+def _list_eval(expr, dtype, values):
+    from piko.selectors import _expand
+
+    if not _is_list(dtype):
+        raise TypeError("list.eval requires list values")
+    inner_schema = {_ELEMENT_COLUMN: dtype[5:-1]}
+    body = _expand(expr, inner_schema)
+    if len(body) != 1:
+        raise ValueError("list.eval must produce exactly one expression")
+    expr = body[0]
+    output, _, _ = evaluate(
+        expr, {_ELEMENT_COLUMN: []}, inner_schema, 0, schema_only=True
+    )
+    reduced = _contains_op(expr, _REDUCTIONS)
+    result = []
+    for value in values:
+        if value is None:
+            result.append(None)
+            continue
+        _, items, scalar = evaluate(
+            expr, {_ELEMENT_COLUMN: list(value)}, inner_schema, len(value)
+        )
+        # Constants fill a list. A reduction produces one item, even for an empty list.
+        if scalar and not reduced:
+            items = items * len(value)
+        result.append(tuple(items))
+    return f"List({output})", result
+
+
 def evaluate(expr, columns, schema, height, *, schema_only=False):
     """Return dtype, values, and whether the result broadcasts.
 
@@ -156,6 +186,9 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         evaluate(child, columns, schema, height, schema_only=schema_only)
         for child in children
     ]
+    if op == "list_eval":
+        dtype, values, scalar = operands[0]
+        return (*_list_eval(args[1][0], dtype, values), scalar)
     if op in _CHANGES:
         source, offset = operands
         dtype, values = _changes(
