@@ -60,18 +60,15 @@ uv run python examples/invoice_reconciliation.py
 
 ## Run the tests
 
-Piko supports Python 3.10 and newer.
+Piko supports Python 3.10 and newer. The test suite runs on CPython and includes Polars comparisons.
 
 ```sh
-uv run python -m unittest discover -s tests -v
+uv run pytest
 ```
 
-Use `pydantic-monty` to run the same cases inside Monty.
-The tests mount the package source read-only and use Monty's normal import path.
+GitHub Actions runs the same tests on pull requests and pushes to `main`.
 
-```sh
-PIKO_TEST_MONTY=1 uv run --with pydantic-monty python -m unittest discover -s tests -v
-```
+Add a shared query for each new operation that targets Polars compatibility.
 
 Run `prek install` once per checkout to format staged Python files and stubs
 with Ruff before committing. If Ruff reformats a file, stage it again before
@@ -79,4 +76,3 @@ retrying the commit. You can also format manually with `uv run ruff format`.
 
 To use Piko in your own Monty session, mount the directory containing the `piko` package at `/data`.
 Pass the input columns as a dictionary of lists and use `pk.DataFrame(input_columns)` in the sandbox.
-Set `PIKO_MONTY_BINARY` to run the tests against a local Monty worker.

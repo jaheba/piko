@@ -8,7 +8,7 @@ requires-python = ">=3.10"
 dependencies = []
 
 [dependency-groups]
-dev = ["ruff"]
+dev = ["polars", "pytest", "ruff"]
 
 [build-system]
 requires = ["uv_build>=0.11.12,<0.12.0"]
