@@ -27,10 +27,8 @@ def test_agent_workflow_matches_polars(path, piko, polars, monkeypatch):
     assert isinstance(actual, piko.DataFrame)
     assert isinstance(expected, polars.DataFrame)
 
-    # Read the stored columns directly so both results remain DataFrames.
-    assert list(actual._columns) == expected.columns
-    for column in expected.get_columns():
-        assert actual._columns[column.name] == column.to_list(), column.name
+    assert list(actual.schema) == expected.columns
+    assert actual.rows() == expected.rows()
 
 
 def test_polars_top_scores(piko, polars):

@@ -47,7 +47,9 @@ EXAMPLE_RESULTS = {
 def test_agent_workflow(name, piko):
     result = runpy.run_path(str(ROOT / "examples" / f"{name}.py"))["result"]
     assert isinstance(result, piko.DataFrame)
-    assert list(result._columns.items()) == list(EXAMPLE_RESULTS[name].items())
+    expected = EXAMPLE_RESULTS[name]
+    assert list(result.schema) == list(expected)
+    assert result.rows() == list(zip(*expected.values()))
 
 
 def test_agent_workflow_table(capsys):
@@ -74,13 +76,14 @@ def test_select_and_filter(piko):
 
     result = frame.filter(
         piko.col("score").ge(5) & ~piko.col("score").is_null()
-    ).select("name", (piko.col("score") / 10).alias("normalized"))
+    ).select(["name", (piko.col("score") / 10).alias("normalized")])
 
+    assert result.shape == (2, 2)
     assert result.to_dicts() == [
         {"name": "Ada", "normalized": 1.0},
         {"name": "Sam", "normalized": 0.5},
     ]
-    assert result.schema() == {"name": "String", "normalized": "Float64"}
+    assert result.schema == {"name": "String", "normalized": "Float64"}
     assert frame.head(1).to_dicts() == [{"name": "Ada", "score": 10}]
 
 
@@ -88,7 +91,7 @@ def test_with_columns_and_empty_schema(piko):
     frame = piko.DataFrame({"a": (1, 2), "b": [2, 4]})
     result = frame.with_columns(
         (piko.col("a") + 1).alias("a"),
-        (piko.col("a") * piko.col("b")).alias("c"),
+        c=piko.col("a") * piko.col("b"),
     )
     empty = result.head(0).select("a", "c")
 
@@ -97,17 +100,22 @@ def test_with_columns_and_empty_schema(piko):
         {"a": 3, "b": 4, "c": 8},
     ]
     assert empty.to_dicts() == []
-    assert empty.schema() == {"a": "Int64", "c": "Int64"}
+    assert empty.schema == {"a": "Int64", "c": "Int64"}
 
 
 def test_comparisons_and_null_logic(piko):
     frame = piko.DataFrame({"n": [1, 2, None], "b": [False, True, None]})
+    n = piko.col("n")
+    less_than = 2 > n
+    assert isinstance(less_than, piko.Expr)
+
     result = frame.select(
-        piko.col("n").lt(2).alias("lt"),
-        piko.col("n").le(2).alias("le"),
-        piko.col("n").gt(1).alias("gt"),
-        piko.col("n").ne(1).alias("ne"),
-        piko.col("n").eq(1).alias("eq"),
+        less_than.alias("lt"),
+        (n <= 2).alias("le"),
+        (n > 1).alias("gt"),
+        (n >= 2).alias("ge"),
+        (n != 1).alias("ne"),
+        (n == 1).alias("eq"),
         (piko.col("b") & None).alias("and"),
         (piko.col("b") | None).alias("or"),
         piko.col("b").is_null().alias("null"),
@@ -118,6 +126,7 @@ def test_comparisons_and_null_logic(piko):
             "lt": True,
             "le": True,
             "gt": False,
+            "ge": False,
             "ne": False,
             "eq": True,
             "and": False,
@@ -128,6 +137,7 @@ def test_comparisons_and_null_logic(piko):
             "lt": False,
             "le": True,
             "gt": True,
+            "ge": True,
             "ne": True,
             "eq": False,
             "and": None,
@@ -138,6 +148,7 @@ def test_comparisons_and_null_logic(piko):
             "lt": None,
             "le": None,
             "gt": None,
+            "ge": None,
             "ne": None,
             "eq": None,
             "and": None,
@@ -166,7 +177,7 @@ def test_group_by(piko):
         {"country": None, "revenue": 0, "average": None, "adjusted": -1},
     ]
     assert empty.to_dicts() == []
-    assert empty.schema() == {"country": "String", "revenue": "Int64"}
+    assert empty.schema == {"country": "String", "revenue": "Int64"}
 
 
 def test_sort_stability_and_exact_names(piko):
@@ -177,7 +188,9 @@ def test_sort_stability_and_exact_names(piko):
             "second": [0, 1, 1, 0, 1],
         }
     )
-    result = frame.sort("*", "second", descending=True).select("^x$", "*")
+    result = frame.sort(
+        "*", "second", descending=True, nulls_last=True
+    ).select("^x$", "*")
 
     assert result.to_dicts() == [
         {"^x$": "e", "*": 2},
@@ -186,6 +199,11 @@ def test_sort_stability_and_exact_names(piko):
         {"^x$": "c", "*": 1},
         {"^x$": "a", "*": None},
     ]
+    assert frame.sort("*", "second", descending=True).rows()[0] == (
+        None,
+        "a",
+        0,
+    )
 
 
 def test_exports_all_rows(piko):
@@ -195,6 +213,10 @@ def test_exports_all_rows(piko):
     assert frame.rows() == [(i,) for i in range(150)]
     assert frame.rows(named=True) == rows
     assert frame.to_dicts() == rows
+    columns = frame.to_dict(as_series=False)
+    assert columns == {"a": list(range(150))}
+    columns["a"].clear()
+    assert frame.rows()[0] == (0,)
 
 
 def test_validation(piko):
@@ -207,7 +229,11 @@ def test_validation(piko):
     with pytest.raises(ValueError, match="unknown column"):
         frame.select("missing")
     with pytest.raises(TypeError, match="filter expects a Piko expression"):
-        frame.filter(piko.col("a") == 1)
+        frame.filter(True)
+    with pytest.raises(
+        TypeError, match="truth value of an expression is ambiguous"
+    ):
+        bool(piko.col("a") == 1)
     with pytest.raises(TypeError, match="Boolean expression"):
         frame.filter(piko.col("a"))
     with pytest.raises(ValueError, match=r"needs sum\(\) or mean\(\)"):
@@ -220,3 +246,9 @@ def test_validation(piko):
         frame.select(piko.col("a") + (2**63 - 1))
     with pytest.raises(TypeError, match="must be a list or tuple"):
         piko.DataFrame({"a": range(10)})
+    with pytest.raises(
+        ValueError, match="descending must have one value per sort key"
+    ):
+        frame.sort("a", descending=[True, False])
+    with pytest.raises(TypeError, match="nulls_last must be a bool"):
+        frame.sort("a", nulls_last=[1])

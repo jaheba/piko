@@ -1,6 +1,6 @@
 # Piko API reference
 
-Import `DataFrame`, `Expr`, `GroupBy`, and `col` from `piko`. The examples use
+Import `DataFrame`, `Expr`, `GroupBy`, `col`, and `lit` from `piko`. The examples use
 `import piko as pk`. See [Using Piko](usage.md) for complete CPython and Monty
 queries.
 
@@ -14,7 +14,8 @@ queries.
 | `String` | `str` |
 | `Null` | `None` |
 
-A column has one type for its non-null values and may also contain `None`. Piko
+A column has one type for its non-null values and may also contain `None`. The
+type names are string constants exported by Piko, such as `pk.Int64`. Piko
 infers `Null` for empty and all-null inputs. Operations that produce an empty
 frame retain their output schema.
 
@@ -31,47 +32,66 @@ Frame transformations run immediately and return a new frame.
 
 ### `select(*columns) → DataFrame`
 
-Return the requested columns in the given order. Each argument is an exact
-column name or an `Expr`. Use `alias(name)` to name a computed output or avoid
-duplicate output names. Supply at least one column.
+Return the requested columns in the given order. Supply exact column names or
+expressions individually or as a single list or tuple. Use `alias(name)` to
+name a computed output or avoid duplicate output names. An empty selection
+returns a frame with shape `(0, 0)`.
 
-### `with_columns(*columns) → DataFrame`
+### `with_columns(*columns, **named_columns) → DataFrame`
 
 Add or replace columns using exact names or expressions. Matching output names
 replace existing columns in place in the output order, and new names append in
-argument order. Expressions in the same call all read from the input frame. Use
-two calls when an expression depends on a column computed by another expression.
-Supply at least one column and give each argument a distinct output name.
+argument order. Keyword arguments name their results. String arguments refer to
+columns, and other supported scalar keyword values are broadcast across rows.
+Use `pk.lit(value)` for a literal string. Expressions in the same call all read
+from the input frame. Use two calls when an expression depends on a column
+computed by another expression. Supply at least one column and give each
+argument a distinct output name.
 
 ### `filter(predicate) → DataFrame`
 
 Keep rows where a Boolean or Null expression evaluates to `True`, in their
 original order. A result of `False` or `None` drops the row.
 
-### `sort(*columns, descending=False) → DataFrame`
+### `sort(by, *more_by, descending=False, nulls_last=False) → DataFrame`
 
-Sort stably by one or more exact column names. The first name is the primary
-key, and the same direction applies to all keys. Nulls sort last for each key
-in either direction.
+Sort stably by exact column names, passed individually or as a single list or
+tuple. The first name is the primary key. Both `descending` and `nulls_last`
+accept a Boolean applied to every key or a list or tuple with one Boolean per
+key. Nulls are first by default in either direction.
 
 ### `head(n=5) → DataFrame`
 
 Return up to the first `n` rows, where `n` is a non-negative integer.
 `head(0)` returns an empty frame with the same schema.
 
+### `reverse() → DataFrame`
+
+Reverse the row order while retaining the column order and types.
+
 ### `group_by(*columns) → GroupBy`
 
 Group by one or more distinct column names. Use `agg()` on the resulting
 `GroupBy` to produce the result frame.
 
-### `schema() → dict[str, str]`
+### `schema → dict[str, str]`
 
-Return a copy of the mapping from column names to [type names](#column-types).
+A snapshot that maps column names to [type names](#column-types) in column
+order. Editing the snapshot leaves the underlying column types intact.
+
+### `shape → tuple[int, int]`
+
+A pair containing the row count followed by the column count.
 
 ### `rows(*, named=False) → list`
 
 Return all rows as tuples in column order. Pass `named=True` to get dictionaries
 keyed by column name. Nulls are represented by `None`.
+
+### `to_dict(*, as_series=True) → dict[str, list]`
+
+Pass `as_series=False` to return a dictionary of copied column lists in column
+order.
 
 ### `to_dicts() → list[dict]`
 
@@ -84,6 +104,12 @@ Return all rows as dictionaries, equivalent to `rows(named=True)`. Use
 
 Refer to a column by its exact, non-empty name. Characters such as `*` are
 literal. The column must exist in the frame evaluating the expression.
+
+### `lit(value) → Expr`
+
+Create an expression from a supported scalar, including `None` for a null.
+In `with_columns()`, the value broadcasts to every row. The default column
+name is `literal`.
 
 ### Arithmetic and comparisons
 
@@ -99,8 +125,9 @@ compatible scalar.
 
 Comparisons accept matching operand types, mixed Int64 and Float64 operands,
 or a Null operand. Arithmetic and comparison values are null whenever either
-operand value is null. Use the named comparison methods to build predicates
-such as `pk.col("score").ge(80)`. Integer results outside the Int64 range raise
+operand value is null. On CPython, the operators `==`, `!=`, `<`, `<=`, `>`, and
+`>=` also build expressions. Use a named method such as `pk.col("score").ge(80)`
+for queries that run in Monty. Integer results outside the Int64 range raise
 `OverflowError`.
 
 ### Boolean operations
@@ -149,13 +176,13 @@ the grouping and aggregation schema.
 ```python
 import piko as pk
 
-frame = pk.DataFrame({"team": ["b", "a", "b"], "score": [2, None, 4]})
-result = frame.group_by("team").agg(
-    total=pk.col("score").sum(),
-    average=pk.col("score").mean(),
+frame = pk.DataFrame({'team': ['b', 'a', 'b'], 'score': [2, None, 4]})
+result = frame.group_by('team').agg(
+    total=pk.col('score').sum(),
+    average=pk.col('score').mean(),
 )
 assert result.to_dicts() == [
-    {"team": "b", "total": 6, "average": 3.0},
-    {"team": "a", "total": 0, "average": None},
+    {'team': 'b', 'total': 6, 'average': 3.0},
+    {'team': 'a', 'total': 0, 'average': None},
 ]
 ```

@@ -3,9 +3,8 @@
 from typing import cast
 
 from piko._eval import _compile, _Reader
-from piko._expr import Expr, _output_name, col
-from piko._schema import Columns, Scalar, _name, _scalar_type
-
+from piko._expr import Expr, _output_name, col, lit
+from piko._schema import Boolean, Columns, Null, Scalar, _name, _scalar_type
 
 _DISPLAY_TYPES = {
     "Boolean": "bool",
@@ -34,8 +33,25 @@ def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     frame = DataFrame({})
     frame._columns = columns
     frame._schema = schema
+    frame.schema = schema.copy()
     frame._height = height
+    frame.shape = (height, len(columns))
     return frame
+
+
+def _sort_flags(
+    name: str, flags: bool | list[bool] | tuple[bool, ...], count: int
+) -> tuple[bool, ...]:
+    """Broadcast a scalar sort option or validate its per-key values."""
+    if isinstance(flags, bool):
+        return (flags,) * count
+    if not isinstance(flags, (list, tuple)) or any(
+        not isinstance(flag, bool) for flag in flags
+    ):
+        raise TypeError(f"{name} must be a bool or a list or tuple of bools")
+    if len(flags) != count:
+        raise ValueError(f"{name} must have one value per sort key")
+    return tuple(flags)
 
 
 class DataFrame:
@@ -66,17 +82,20 @@ class DataFrame:
             if self._columns and len(values) != self._height:
                 raise ValueError("Piko columns must all have the same length")
             self._height = len(values)
-            dtype = "Null"
+            dtype = Null
             for value in values:
                 current = _scalar_type(value)
-                if current != "Null":
-                    if dtype != "Null" and dtype != current:
+                if current != Null:
+                    if dtype != Null and dtype != current:
                         raise ValueError(
                             f"column {name!r} contains mixed types"
                         )
                     dtype = current
             self._schema[name] = dtype
             self._columns[name] = list(values)
+        # A plain attribute works in Monty. Keep it separate from expression types.
+        self.schema = self._schema.copy()
+        self.shape = (self._height, len(self._columns))
 
     def __repr__(self) -> str:
         """Display the shape, column types, and values as a text table."""
@@ -151,21 +170,39 @@ class DataFrame:
             schema[name] = dtype
         return _frame(columns, schema, self._height)
 
-    def select(self, *columns: str | Expr) -> DataFrame:
+    def select(
+        self, *columns: str | Expr | list[str | Expr] | tuple[str | Expr, ...]
+    ) -> DataFrame:
         """Return the requested columns or expressions in the order given.
 
-        Pass column names or expressions. Use `alias()` to give computed
-        columns distinct output names.
+        Pass column names or expressions individually or as a list or tuple.
+        An empty selection produces a frame with no rows or columns.
         """
-        return self._project(columns, {}, {})
+        single = columns[0] if len(columns) == 1 else None
+        if isinstance(single, (list, tuple)):
+            expressions = cast("tuple[str | Expr, ...]", tuple(single))
+        else:
+            expressions = cast("tuple[str | Expr, ...]", columns)
+        if not expressions:
+            return DataFrame({})
+        return self._project(expressions, {}, {})
 
-    def with_columns(self, *columns: str | Expr) -> DataFrame:
-        """Add or replace columns given by names or expressions.
+    def with_columns(
+        self, *columns: str | Expr, **named_columns: Expr | Scalar
+    ) -> DataFrame:
+        """Add or replace columns, with keyword arguments naming their results.
 
         Every expression in a single call reads from the original frame.
         """
+        named = []
+        for name, value in named_columns.items():
+            if isinstance(value, str):
+                value = col(value)
+            elif not isinstance(value, Expr):
+                value = lit(value)
+            named.append(value.alias(name))
         return self._project(
-            columns, self._columns.copy(), self._schema.copy()
+            (*columns, *named), self._columns.copy(), self._schema.copy()
         )
 
     def _take(self, rows: list[int] | range) -> DataFrame:
@@ -179,36 +216,52 @@ class DataFrame:
     def filter(self, predicate: Expr) -> DataFrame:
         """Keep rows where a Boolean or null expression evaluates to true."""
         if not isinstance(predicate, Expr):
-            raise TypeError(
-                "filter expects a Piko expression. Use eq(), gt(), or another expression method."
-            )
+            raise TypeError("filter expects a Piko expression")
         dtype, read = _compile(predicate, self._schema)
-        if dtype not in ("Boolean", "Null"):
+        if dtype not in (Boolean, Null):
             raise TypeError("filter expects a Boolean expression")
         return self._take(
             [i for i in range(self._height) if read(self._columns, i) is True]
         )
 
-    def sort(self, *columns: str, descending: bool = False) -> DataFrame:
+    def sort(
+        self,
+        by: str | list[str] | tuple[str, ...],
+        *more_by: str,
+        descending: bool | list[bool] | tuple[bool, ...] = False,
+        nulls_last: bool | list[bool] | tuple[bool, ...] = False,
+    ) -> DataFrame:
         """Sort by the given column names, with the first name as the primary key.
 
-        The sort is stable and uses the same direction for every key.
-        Nulls sort last within each key in both directions.
+        The sort is stable. Direction and null placement can vary by key.
         """
-        self._keys(columns)
-        if type(descending) is not bool:
-            raise TypeError("descending must be a bool")
+        if isinstance(by, (list, tuple)):
+            if more_by:
+                raise TypeError(
+                    "pass sort keys as a single list or tuple, or individually"
+                )
+            columns = tuple(by)
+        else:
+            columns = (by, *more_by)
+        if columns:
+            self._keys(columns)
+        directions = _sort_flags("descending", descending, len(columns))
+        null_placements = _sort_flags("nulls_last", nulls_last, len(columns))
         rows = list(range(self._height))
-        for name in reversed(columns):
-            values = self._columns[name]
-            present = [i for i in rows if values[i] is not None]
-            missing = [i for i in rows if values[i] is None]
-            # Only the non-null rows participate in the sort.
+        # Stable passes from the last key to the first preserve secondary order.
+        for key_index in range(len(columns) - 1, -1, -1):
+            values = self._columns[columns[key_index]]
+            present = [row for row in rows if values[row] is not None]
+            missing = [row for row in rows if values[row] is None]
             present.sort(
-                key=lambda i: cast("bool | int | float | str", values[i]),
-                reverse=descending,
+                key=lambda row: cast("bool | int | float | str", values[row]),
+                reverse=directions[key_index],
             )
-            rows = present + missing
+            rows = (
+                present + missing
+                if null_placements[key_index]
+                else missing + present
+            )
         return self._take(rows)
 
     def head(self, n: int = 5) -> DataFrame:
@@ -217,16 +270,16 @@ class DataFrame:
             raise ValueError("head expects a non-negative integer")
         return self._take(range(min(n, self._height)))
 
+    def reverse(self) -> DataFrame:
+        """Return a frame with its rows in reverse order."""
+        return self._take(range(self._height - 1, -1, -1))
+
     def group_by(self, *columns: str) -> GroupBy:
         """Group rows by one or more distinct column names for aggregation."""
         self._keys(columns)
         if len(set(columns)) != len(columns):
             raise ValueError("group_by expects distinct column names")
         return GroupBy(self, columns)
-
-    def schema(self) -> dict[str, str]:
-        """Return a copy of the mapping from column names to type names."""
-        return self._schema.copy()
 
     def rows(
         self, *, named: bool = False
@@ -242,6 +295,12 @@ class DataFrame:
             {name: values[i] for name, values in self._columns.items()}
             for i in range(self._height)
         ]
+
+    def to_dict(self, *, as_series: bool = True) -> Columns:
+        """Return a dictionary of copied column lists with `as_series=False`."""
+        if as_series is not False:
+            raise TypeError("to_dict requires as_series=False")
+        return {name: values.copy() for name, values in self._columns.items()}
 
 
 class GroupBy:

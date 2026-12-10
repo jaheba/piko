@@ -1,0 +1,19 @@
+# Upstream Polars eager tests
+
+These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-rs/polars/commit/08b2814ce6386c0efe0fea512912353f42a8b7b6). The [upstream MIT license](LICENSE) applies to the copied code.
+
+- [`DataFrame.to_dicts` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/dataframe/frame.py#L1881-L1897)
+- [`test_rows`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/dataframe/test_rows.py#L54-L72)
+- [`test_schema`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/dataframe/test_df.py#L2129-L2134)
+- [`test_empty_projection`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/dataframe/test_df.py#L2154-L2158)
+- [`test_none_comparison_4773`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_queries.py#L344-L352)
+- [`test_sort_multicolumn_null`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_sort.py#L1180-L1182)
+- [`test_expr_sort_by_multi_nulls_last`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_sort.py#L162-L193)
+
+The unit tests keep the upstream assertions.
+
+Run the upstream cases directly with this command.
+
+```sh
+uv run python tests/compat/upstream/run.py
+```

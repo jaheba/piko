@@ -4,6 +4,12 @@
 Scalar = bool | int | float | str | None
 Columns = dict[str, list[Scalar]]
 
+Boolean = "Boolean"
+Int64 = "Int64"
+Float64 = "Float64"
+String = "String"
+Null = "Null"
+
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 
@@ -25,14 +31,14 @@ def _check_int(value: int) -> int:
 def _scalar_type(value: object) -> str:
     """Return the dtype name for a supported scalar and validate integer range."""
     if value is None:
-        return "Null"
+        return Null
     if type(value) is bool:
-        return "Boolean"
+        return Boolean
     if type(value) is int:
         _check_int(value)
-        return "Int64"
+        return Int64
     if type(value) is float:
-        return "Float64"
+        return Float64
     if type(value) is str:
-        return "String"
+        return String
     raise TypeError("expected a bool, int, float, str, or None")

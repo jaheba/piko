@@ -22,7 +22,7 @@ class Expr:
     def _binary(self, op: str, other: Expr | Scalar) -> Expr:
         """Build a binary node, wrapping scalar operands as literals."""
         if not isinstance(other, Expr):
-            other = Expr("lit", other)
+            other = lit(other)
         return Expr(op, self, other)
 
     def __add__(self, other: Expr | Scalar) -> Expr:
@@ -40,6 +40,29 @@ class Expr:
     def __truediv__(self, other: Expr | Scalar) -> Expr:
         """Build a division expression with a Float64 result type."""
         return self._binary("div", other)
+
+    # These operators build predicates for use in dataframe expressions.
+    def __eq__(self, other: object) -> Expr:  # ty: ignore[invalid-method-override]
+        return self.eq(cast("Expr | Scalar", other))
+
+    def __ne__(self, other: object) -> Expr:  # ty: ignore[invalid-method-override]
+        return self.ne(cast("Expr | Scalar", other))
+
+    def __lt__(self, other: Expr | Scalar) -> Expr:
+        return self.lt(other)
+
+    def __le__(self, other: Expr | Scalar) -> Expr:
+        return self.le(other)
+
+    def __gt__(self, other: Expr | Scalar) -> Expr:
+        return self.gt(other)
+
+    def __ge__(self, other: Expr | Scalar) -> Expr:
+        return self.ge(other)
+
+    def __bool__(self) -> bool:
+        """Require explicit expression operators for combining predicates."""
+        raise TypeError("the truth value of an expression is ambiguous")
 
     def eq(self, other: Expr | Scalar) -> Expr:
         """Compare for equality, returning null if either operand is null."""
@@ -99,10 +122,17 @@ def col(name: str) -> Expr:
     return Expr("col", _name(name))
 
 
+def lit(value: Scalar) -> Expr:
+    """Build a scalar expression, including `None` for a null literal."""
+    return Expr("lit", value)
+
+
 def _output_name(expr: Expr) -> str:
-    """Follow the first operand until a column reference or alias supplies a name."""
+    """Resolve the leftmost operand's name, unless an alias supplies one."""
     if expr._op == "col":
         return cast(str, expr._args[0])
     if expr._op == "alias":
         return cast(str, expr._args[1])
+    if expr._op == "lit":
+        return "literal"
     return _output_name(cast(Expr, expr._args[0]))
