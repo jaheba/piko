@@ -453,12 +453,18 @@ Int64 and raise on overflow. These methods are also available on Series.
 | Namespace | Supported operations |
 | --- | --- |
 | `expr.str` | `to_lowercase`, `to_uppercase`, `strip_chars`, `len_chars`, `starts_with`, `ends_with`, `contains`, `replace_all`, `split`, `to_date`, `to_datetime`. Matching and replacement use Python regular expressions or literal text with `literal=True`. |
-| `expr.dt` | `year`, `month`, `day`, `weekday` (Monday is 1), `hour`, `minute`, `second`, and `date`. Time components require a Datetime. |
+| `expr.dt` | `year`, `month`, `day`, `weekday` (Monday is 1), `hour`, `minute`, `second`, `date`, and `truncate(every)`. Time components require a Datetime. |
 | `expr.list` | `len`, `contains`, `get`, `first`, `last`, `sum`, `min`, and `max`. Negative indices count from the end. `get(index, null_on_oob=True)` returns null for an out-of-range index. |
 
 Date parsing accepts ISO input or an explicit Python format string.
 `strict=False` returns null for invalid text. Subtracting two dates or
 datetimes produces a Duration. Piko uses Python's temporal precision.
+
+`dt.truncate(every)` rounds down to the beginning of a bucket and preserves
+the Date or Datetime dtype. For example, `"1d"` starts at midnight, `"1w"`
+starts on Monday, and `"1mo"` starts on the first day of the month.
+Intervals accept duration strings or `timedelta`. Datetimes can be naive
+or use a fixed UTC offset.
 
 ### Additional reductions
 

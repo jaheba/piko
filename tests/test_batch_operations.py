@@ -1544,3 +1544,35 @@ def test_account_balance_cleaning_and_rolling_pipeline(pk):
         ("a", 10, 0, 0.0, 20),
         ("b", 12, 6, 1.0, 18),
     ]
+
+
+def test_calendar_truncation_preserves_date_and_fixed_offset_datetime(pk):
+    from datetime import date, datetime, timedelta, timezone
+
+    tz = timezone(timedelta(hours=2))
+    frame = pk.DataFrame(
+        {
+            "day": [date(1969, 12, 31), date(2025, 2, 28), None],
+            "ts": [
+                datetime(2025, 2, 28, 16, 45, tzinfo=tz),
+                None,
+                datetime(2025, 3, 1, 2, tzinfo=tz),
+            ],
+        }
+    )
+    day = pk.col("day")
+    result = frame.select(
+        week=day.dt.truncate("1w"),
+        month=day.dt.truncate("1mo"),
+        hour=pk.col("ts").dt.truncate(timedelta(hours=2)),
+    )
+    assert result.rows() == [
+        (
+            date(1969, 12, 29),
+            date(1969, 12, 1),
+            datetime(2025, 2, 28, 16, tzinfo=tz),
+        ),
+        (date(2025, 2, 24), date(2025, 2, 1), None),
+        (None, None, datetime(2025, 3, 1, 2, tzinfo=tz)),
+    ]
+    assert result.schema["week"] == pk.Date

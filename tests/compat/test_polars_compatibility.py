@@ -390,3 +390,22 @@ def test_rolling_numeric_windows_match_polars(piko, polars, operation, centre):
         ]
 
     assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("every", ["3h", "2d", "2w", "5mo", "3y"])
+def test_temporal_buckets_match_polars(piko, polars, every):
+    from datetime import datetime
+
+    def compute(api):
+        data = api.DataFrame(
+            {
+                "ts": [
+                    datetime(1969, 12, 31, 17, 15),
+                    datetime(2025, 2, 28, 21, 54),
+                    None,
+                ]
+            }
+        )
+        return data.select(api.col("ts").dt.truncate(every)).rows()
+
+    assert compute(piko) == compute(polars)

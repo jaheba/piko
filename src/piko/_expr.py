@@ -700,6 +700,10 @@ class _Temporal(_Namespace):
     def date(self) -> Expr:
         return Expr("dt_date", self._operand())
 
+    def truncate(self, every) -> Expr:
+        """Round dates and datetimes down to the start of a calendar bucket."""
+        return Expr("dt_truncate", self._operand(), every)
+
     def weekday(self) -> Expr:
         return Expr("dt_weekday", self._operand())
 

@@ -244,6 +244,12 @@ def _elementwise(expr, operands, arrays):
 
 
 def _namespace(op, args, dtype, values):
+    if op == "dt_truncate":
+        from piko._time import _truncate_values
+
+        if dtype not in ("Date", "Datetime", "Null"):
+            raise TypeError("dt.truncate requires Date or Datetime values")
+        return _truncate_values(dtype, values, args[0])
     if op.startswith("str_"):
         if dtype not in ("String", "Null"):
             raise TypeError(f"{op} requires String values")
