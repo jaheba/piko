@@ -2,7 +2,7 @@
 
 import json
 
-from piko._expr import col
+from piko._expr import _column
 from piko._schema import _common, _promote_cell, _row_key
 from piko._vector import evaluate
 
@@ -119,7 +119,7 @@ def pivot(frame, on, index, values, aggregate, sort_columns, separator):
                 raise ValueError(
                     f"unsupported pivot aggregation {aggregate!r}"
                 )
-            reducer = getattr(col(name), aggregate)()
+            reducer = getattr(_column(name), aggregate)()
         for key in category_keys:
             label = categories[key]
             if len(values) > 1:

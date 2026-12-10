@@ -264,3 +264,19 @@ def test_series_operator_filters_rows_with_nulls_and_nan(piko, polars, op):
         return mask.to_list(), frame.filter(mask)["row"].to_list()
 
     assert compute(piko) == compute(polars)
+
+
+def test_selectors_and_mixed_filters_match_polars(piko, polars):
+    def compute(api):
+        orders = api.DataFrame(
+            {
+                "id": [0, 1, 2, 3, 4],
+                "value": [10, 5, None, 2, 1],
+                "paid": [True, False, True, None, True],
+            }
+        )
+        selected = orders.select(api.col(["value", "id"]), "paid")
+        filtered = selected.filter(selected["paid"], api.col("value").ge(5))
+        return selected.columns, filtered.select(api.col("*")).rows()
+
+    assert compute(piko) == compute(polars)

@@ -310,7 +310,7 @@ def test_validation(piko):
     with pytest.raises(ValueError, match="unknown column"):
         frame.select("missing")
     with pytest.raises(TypeError, match="filter expects a Piko expression"):
-        frame.filter(True)
+        frame.filter(42)
     with pytest.raises(
         TypeError, match="truth value of an expression is ambiguous"
     ):

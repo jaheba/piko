@@ -4,7 +4,7 @@ from itertools import repeat
 from typing import Iterator  # noqa: UP035
 
 from piko._eval import _eager_column
-from piko._expr import Expr, col
+from piko._expr import Expr, _column
 from piko._schema import (
     _DTYPES,
     _LIST_DTYPES,
@@ -138,7 +138,7 @@ class Series:
 
     def _evaluate(self, op: str, *args):
         return evaluate(
-            Expr(op, col("value"), *args),
+            Expr(op, _column("value"), *args),
             {"value": self._values},
             {"value": self.dtype},
             self.len(),

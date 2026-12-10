@@ -15,6 +15,7 @@ from piko._eval import (
 from piko._expr import (
     _REDUCTIONS,
     Expr,
+    _column,
     _contains_op,
     _ddof_arg,
     _ignore_nulls_flag,
@@ -23,7 +24,6 @@ from piko._expr import (
     _quantile_args,
     _QuantileMethod,
     _Quantiles,
-    col,
 )
 from piko._expr import len as row_count
 from piko._join import (
@@ -88,9 +88,15 @@ _ProjectionArg = (
 )
 
 
+_Predicate = Expr | Series | bool | list[bool | None] | tuple[bool | None, ...]
+_PredicateArg = (
+    _Predicate | list[Expr | Series | bool] | tuple[Expr | Series | bool, ...]
+)
+
+
 def _expression(value: object) -> Expr:
     if isinstance(value, str):
-        return col(value)
+        return _column(value)
     if isinstance(value, Expr):
         return value
     raise TypeError("expected a column name or Piko expression")
@@ -563,7 +569,7 @@ class DataFrame:
         return self._project(expressions, {}, {})
 
     def _reduce_columns(self, op: str) -> DataFrame:
-        expressions = [Expr(op, col(name)) for name in self._columns]
+        expressions = [Expr(op, _column(name)) for name in self._columns]
         return self.select(*expressions) if expressions else _frame({}, {}, 1)
 
     def min(self) -> DataFrame:
@@ -579,7 +585,7 @@ class DataFrame:
         if op in ("sum", "mean"):
             types = (*types, Null)
         expressions = tuple(
-            Expr(op, col(name), *args)
+            Expr(op, _column(name), *args)
             for name, dtype in self._schema.items()
             if dtype in types
         )
@@ -650,14 +656,43 @@ class DataFrame:
         return _frame(columns, self._schema, len(rows))
 
     def filter(
-        self,
-        predicate: Expr | Series | list[bool | None] | tuple[bool | None, ...],
+        self, *predicates: _PredicateArg, **constraints: Scalar
     ) -> DataFrame:
-        """Keep rows where a Boolean expression or mask is true."""
+        """Keep rows where every predicate is true in the original frame."""
+        tests = []
+        for predicate in predicates:
+            if isinstance(predicate, (list, tuple)) and any(
+                isinstance(value, (Expr, Series)) for value in predicate
+            ):
+                tests.extend(predicate)
+            else:
+                tests.append(predicate)
+        tests.extend(
+            _column(name).eq(value) for name, value in constraints.items()
+        )
+        if not tests:
+            return self._take(range(self._height))
+
+        rows = self._predicate_indices(tests[0])
+        for predicate in tests[1:]:
+            # Evaluate all predicates against the input, including aggregates.
+            keep = set(self._predicate_indices(predicate))
+            rows = [row for row in rows if row in keep]
+        return self._take(rows)
+
+    def _predicate_indices(self, predicate):
         if isinstance(predicate, (Series, list, tuple)):
-            return self._take(_mask_indices(predicate, self._height))
+            return _mask_indices(predicate, self._height)
+        if isinstance(predicate, bool):
+            return range(self._height) if predicate else []
         if not isinstance(predicate, Expr):
             raise TypeError("filter expects a Piko expression or Boolean mask")
+        expanded = _expand(predicate, self._schema)
+        if len(expanded) != 1:
+            raise ValueError(
+                "a filter predicate must select exactly one expression"
+            )
+        predicate = expanded[0]
         if _special(predicate) or _contains_op(predicate, _REDUCTIONS):
             dtype, values, scalar = evaluate(
                 predicate, self._columns, self._schema, self._height
@@ -665,13 +700,9 @@ class DataFrame:
             if dtype not in (Boolean, Null):
                 raise TypeError("filter expects a Boolean expression")
             mask = _broadcast(values, scalar, self._height)
-            return self._take(
-                [i for i, keep in enumerate(mask) if keep is True]
-            )
-        return self._take(
-            _filter_indices(
-                predicate, self._columns, self._schema, self._height
-            )
+            return [i for i, keep in enumerate(mask) if keep is True]
+        return _filter_indices(
+            predicate, self._columns, self._schema, self._height
         )
 
     def _key_values(self, key):
@@ -1355,7 +1386,7 @@ class DataFrame:
             return self._take(range(self._height))
         return self.with_columns(
             *(
-                col(name).cast(dtype, strict=strict)
+                _column(name).cast(dtype, strict=strict)
                 for name, dtype in mapping.items()
             )
         )
@@ -1526,7 +1557,7 @@ class GroupBy:
     def _reduce_columns(self, op: str, *args: Expr | Scalar) -> DataFrame:
         return self.agg(
             *(
-                Expr(op, col(name), *args)
+                Expr(op, _column(name), *args)
                 for name in self._frame._columns
                 if name not in self._keys
             )

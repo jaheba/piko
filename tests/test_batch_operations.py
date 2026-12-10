@@ -1155,3 +1155,42 @@ def test_filter_rejects_non_boolean_or_misaligned_series(piko):
     assert "filter mask length 2" in error_message(
         ValueError, lambda: frame.filter(piko.Series([True, False]))
     )
+
+
+def test_wildcard_and_multi_column_selectors(pk):
+    frame = pk.DataFrame({"n": [2, 1, 4], "v": [10, 20, 30], "z": [4, 3, 2]})
+    assert frame.select(pk.col("*")).rows() == frame.rows()
+    assert frame.select(pk.col("v", "n") * 2).columns == ["v", "n"]
+    assert frame.select(pk.col(["n", "z"]) + 1).rows() == [
+        (3, 5),
+        (2, 4),
+        (5, 3),
+    ]
+    assert frame.select(pk.col("n", "n")).columns == ["n"]
+    assert frame.select(pk.col([])).shape == (0, 0)
+    assert frame.with_columns(pk.col("n", "v") + 1).rows()[0] == (3, 11, 4)
+
+
+def test_literal_star_access_and_filter_expansion(piko):
+    frame = piko.DataFrame({"*": [True, False], "a": [1, 2]})
+    assert frame.select(piko.col("*")).columns == ["*", "a"]
+    assert frame.select("*").rows() == [(True,), (False,)]
+    assert frame.filter(**{"*": True}).rows() == [(True, 1)]
+    assert "exactly one" in error_message(
+        ValueError, lambda: frame.filter(piko.col("*"))
+    )
+
+
+def test_multiple_filters_read_original_frame(pk):
+    orders = pk.DataFrame({"n": [None, 4, 6, 8], "team": ["a", "a", "b", "a"]})
+    x = pk.col("n")
+    assert orders.filter(x.gt(x.mean()), team="a").rows() == [(8, "a")]
+    mask = orders["n"].is_not_null()
+    assert orders.filter(mask, [False, True, True, False], x.gt(4)).rows() == [
+        (6, "b")
+    ]
+    assert orders.filter([x.gt(4), pk.col("team").eq("a")]).rows() == [
+        (8, "a")
+    ]
+    assert orders.filter().rows() == orders.rows()
+    assert orders.filter(False, x.gt(1)).height == 0

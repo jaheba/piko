@@ -1,6 +1,6 @@
 """Schema-aware column selections in frame order."""
 
-from piko._expr import Expr, _unpack, col
+from piko._expr import Expr, _column, _unpack
 
 
 def all() -> Expr:
@@ -29,11 +29,13 @@ def exclude(*names) -> Expr:
 
 def _expand(expr, schema):
     if expr._op == "selector":
-        kind, *dtypes = expr._args
+        kind, *values = expr._args
+        if kind == "names":
+            return [_column(name) for name in values]
         return [
-            col(name)
+            _column(name)
             for name, dtype in schema.items()
-            if kind == "all" or dtype in dtypes
+            if kind == "all" or dtype in values
         ]
     if expr._op == "exclude":
         source, *names = expr._args

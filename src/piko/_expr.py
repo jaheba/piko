@@ -411,7 +411,7 @@ def _into_expr(value, *, strings_as_columns=True) -> Expr:
     if isinstance(value, Expr):
         return value
     if isinstance(value, str) and strings_as_columns:
-        return col(value)
+        return _column(value)
     return lit(value)
 
 
@@ -540,9 +540,21 @@ class _Lists(_Namespace):
         return Expr("list_max", self._operand())
 
 
-def col(name: str) -> Expr:
-    """Build a reference to a column by its exact, non-empty name."""
+def _column(name: str) -> Expr:
+    """Reference an exact name, including a column literally named "*"."""
     return Expr("col", _name(name))
+
+
+def col(name: str | list[str] | tuple[str, ...], *more_names: str) -> Expr:
+    """Select one or more columns by name, or all columns with "*"."""
+    names = tuple(
+        dict.fromkeys(_name(value) for value in _unpack((name, *more_names)))
+    )
+    if "*" in names:
+        return Expr("selector", "all")
+    if names and not names[1:]:
+        return _column(names[0])
+    return Expr("selector", "names", *names)
 
 
 def lit(value: Scalar) -> Expr:

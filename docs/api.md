@@ -149,14 +149,16 @@ from the input frame. Use two calls when an expression depends on a column
 computed by another expression. Supply at least one column and give each
 argument a distinct output name.
 
-### `filter(predicate) → DataFrame`
+### `filter(*predicates, **constraints) → DataFrame`
 
-Pass a Boolean Series such as `orders["amount"].gt(0)`, or a list or tuple
-mask. A single mask value broadcasts. Otherwise, the mask length must match
-the frame height. False and null entries discard the row.
+Keep rows where every predicate is true, in input order. Pass expressions,
+Boolean scalars, Boolean Series, or list and tuple masks. Use a list or tuple
+of expressions to supply predicates together. All predicates evaluate against
+the original frame. False and null results drop the row.
 
-Keep rows where a Boolean or Null expression evaluates to `True`, in their
-original order. A result of `False` or `None` drops the row.
+A single mask entry broadcasts. Otherwise, a mask must match the frame height.
+Keyword constraints compare a column to a scalar for equality. For example,
+`orders.filter(pk.col("amount").gt(0), region="DE")` applies both tests.
 
 ### `sort(by, *more_by, descending=False, nulls_last=False, maintain_order=False) → DataFrame`
 
@@ -396,10 +398,12 @@ return a position within that input, so positions are group-relative in
 indices, and integer ranks use Int64.
 
 
-### `col(name) → Expr`
+### `col(name, *more_names) → Expr`
 
-Refer to a column by its exact, non-empty name. Characters such as `*` are
-literal. The column must exist in the frame evaluating the expression.
+Refer to one or more columns by name, also accepting a list or tuple of names.
+Multiple names select in the requested order. `col("*")` selects all columns
+in frame order. Use `frame.select("*")` or `frame["*"]` to access a column
+literally named `*`. Other name patterns are literal.
 
 ### `lit(value) → Expr`
 

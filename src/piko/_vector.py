@@ -5,8 +5,8 @@ from piko._expr import (
     _EXTRA_REDUCTIONS,
     _REDUCTIONS,
     Expr,
+    _column,
     _contains_op,
-    col,
     lit,
 )
 from piko._order import _ordered, _sort_indices
@@ -201,7 +201,7 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
                 raise ValueError("quantile requires a scalar fraction")
             normalized.append(lit(None if schema_only else operands[i][1][0]))
         else:
-            normalized.append(col(name))
+            normalized.append(_column(name))
         i += 1
     node = Expr(op, *normalized)
     if op in _REDUCTIONS:
