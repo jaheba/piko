@@ -15,7 +15,6 @@ result = (
     .group_by("workflow")
     .agg(failed_seconds=pk.col("duration_s").sum())
     .sort("failed_seconds", descending=True)
-    .rows()
 )
 
 print(result)

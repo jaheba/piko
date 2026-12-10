@@ -19,7 +19,6 @@ result = (
     .filter(pk.col("delta_cents").ne(0))
     .sort("delta_cents", descending=True)
     .select("invoice", "delta_cents")
-    .rows()
 )
 
 print(result)

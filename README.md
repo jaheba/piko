@@ -39,7 +39,7 @@ the [API reference](docs/api.md) for method signatures and behavior.
 
 ## Agent workflows
 
-Each example starts with sample columns returned by a tool and prints rows an agent can act on.
+Each example starts with sample columns returned by a tool and stores the result as a DataFrame.
 
 - [Invoice reconciliation](examples/invoice_reconciliation.py)
 - [Ticket triage](examples/ticket_triage.py)
@@ -57,6 +57,10 @@ Run any example from the repository root.
 ```sh
 uv run python examples/invoice_reconciliation.py
 ```
+
+To run an example with Polars, change `import piko as pk` to
+`import polars as pk`. The test suite compares the resulting column names,
+column order, and values.
 
 ## Run the tests
 

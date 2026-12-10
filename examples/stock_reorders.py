@@ -21,7 +21,6 @@ result = (
         "sku", (pk.col("target") - pk.col("available")).alias("reorder_units")
     )
     .sort("reorder_units", descending=True)
-    .rows()
 )
 
 print(result)

@@ -18,7 +18,6 @@ result = (
         (pk.col("cost_cents") / pk.col("calls")).alias("cents_per_call")
     )
     .sort("cost_cents", descending=True)
-    .rows()
 )
 
 print(result)

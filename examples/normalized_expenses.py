@@ -17,7 +17,6 @@ result = (
     .group_by("category")
     .agg(total_usd=pk.col("usd").sum())
     .sort("total_usd", descending=True)
-    .rows()
 )
 
 print(result)

@@ -13,7 +13,6 @@ result = (
     frame.group_by("model")
     .agg(mean_score=pk.col("score").mean())
     .sort("mean_score", descending=True)
-    .rows()
 )
 
 print(result)

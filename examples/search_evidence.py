@@ -19,7 +19,6 @@ result = (
     )
     .sort("score", descending=True)
     .head(2)
-    .rows()
 )
 
 print(result)

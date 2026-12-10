@@ -18,7 +18,6 @@ result = (
     .filter(pk.col("latency_ratio").ge(1.5))
     .sort("latency_ratio", descending=True)
     .select("endpoint", "latency_ratio")
-    .rows()
 )
 
 print(result)

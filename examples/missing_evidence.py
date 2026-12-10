@@ -14,10 +14,8 @@ frame = pk.DataFrame(
     }
 )
 
-result = (
-    frame.filter(pk.col("source_url").is_null() | pk.col("quote").is_null())
-    .select("claim", "source_url", "quote")
-    .rows()
-)
+result = frame.filter(
+    pk.col("source_url").is_null() | pk.col("quote").is_null()
+).select("claim", "source_url", "quote")
 
 print(result)

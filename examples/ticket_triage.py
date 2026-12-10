@@ -16,7 +16,6 @@ result = (
     .sort("severity", "age_hours", descending=True)
     .head(3)
     .select("ticket", "severity", "age_hours")
-    .rows()
 )
 
 print(result)

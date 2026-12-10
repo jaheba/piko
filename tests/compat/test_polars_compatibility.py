@@ -1,11 +1,36 @@
+import runpy
+import sys
 from importlib import import_module
+from pathlib import Path
 
 import pytest
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
 @pytest.fixture
 def polars():
     return import_module("polars")
+
+
+@pytest.mark.parametrize(
+    "path", sorted(EXAMPLES.glob("*.py")), ids=lambda path: path.stem
+)
+def test_agent_workflow_matches_polars(path, piko, polars, monkeypatch):
+    actual = runpy.run_path(str(path), run_name="__main__")["result"]
+
+    # Run the same script with its Piko import resolving to Polars.
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "piko", polars)
+        expected = runpy.run_path(str(path), run_name="__main__")["result"]
+
+    assert isinstance(actual, piko.DataFrame)
+    assert isinstance(expected, polars.DataFrame)
+
+    # Read the stored columns directly so both results remain DataFrames.
+    assert list(actual._columns) == expected.columns
+    for column in expected.get_columns():
+        assert actual._columns[column.name] == column.to_list(), column.name
 
 
 def test_polars_top_scores(piko, polars):

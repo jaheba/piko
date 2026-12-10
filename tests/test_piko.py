@@ -5,58 +5,49 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_RESULTS = {
-    "invoice_reconciliation": [
-        {"invoice": "B", "delta_cents": 250},
-        {"invoice": "C", "delta_cents": -100},
-    ],
-    "ticket_triage": [
-        {"ticket": "T5", "severity": 4, "age_hours": 36},
-        {"ticket": "T2", "severity": 4, "age_hours": 30},
-        {"ticket": "T1", "severity": 2, "age_hours": 48},
-    ],
-    "tool_costs": [
-        {
-            "tool": "search",
-            "cost_cents": 15,
-            "calls": 5,
-            "cents_per_call": 3.0,
-        },
-        {
-            "tool": "extract",
-            "cost_cents": 4,
-            "calls": 1,
-            "cents_per_call": 4.0,
-        },
-    ],
-    "model_evals": [
-        {"model": "large", "mean_score": 1.0},
-        {"model": "small", "mean_score": 0.75},
-    ],
-    "latency_regressions": [{"endpoint": "/search", "latency_ratio": 1.6}],
-    "stock_reorders": [{"sku": "cable", "reorder_units": 7}],
-    "missing_evidence": [
-        {"claim": "B", "source_url": None, "quote": "Excerpt B"},
-        {"claim": "C", "source_url": "https://example.test/c", "quote": None},
-    ],
-    "failed_runs": [
-        {"workflow": "extract", "failed_seconds": 60},
-        {"workflow": "sync", "failed_seconds": 35},
-    ],
-    "normalized_expenses": [
-        {"category": "compute", "total_usd": 110.0},
-        {"category": "storage", "total_usd": 10.0},
-    ],
-    "search_evidence": [
-        {"document": "doc-a", "score": 0.875},
-        {"document": "doc-b", "score": 0.8125},
-    ],
+    "invoice_reconciliation": {
+        "invoice": ["B", "C"],
+        "delta_cents": [250, -100],
+    },
+    "ticket_triage": {
+        "ticket": ["T5", "T2", "T1"],
+        "severity": [4, 4, 2],
+        "age_hours": [36, 30, 48],
+    },
+    "tool_costs": {
+        "tool": ["search", "extract"],
+        "cost_cents": [15, 4],
+        "calls": [5, 1],
+        "cents_per_call": [3.0, 4.0],
+    },
+    "model_evals": {"model": ["large", "small"], "mean_score": [1.0, 0.75]},
+    "latency_regressions": {"endpoint": ["/search"], "latency_ratio": [1.6]},
+    "stock_reorders": {"sku": ["cable"], "reorder_units": [7]},
+    "missing_evidence": {
+        "claim": ["B", "C"],
+        "source_url": [None, "https://example.test/c"],
+        "quote": ["Excerpt B", None],
+    },
+    "failed_runs": {
+        "workflow": ["extract", "sync"],
+        "failed_seconds": [60, 35],
+    },
+    "normalized_expenses": {
+        "category": ["compute", "storage"],
+        "total_usd": [110.0, 10.0],
+    },
+    "search_evidence": {
+        "document": ["doc-a", "doc-b"],
+        "score": [0.875, 0.8125],
+    },
 }
 
 
 @pytest.mark.parametrize("name", EXAMPLE_RESULTS)
-def test_agent_workflow(name):
+def test_agent_workflow(name, piko):
     result = runpy.run_path(str(ROOT / "examples" / f"{name}.py"))["result"]
-    assert result == EXAMPLE_RESULTS[name]
+    assert isinstance(result, piko.DataFrame)
+    assert list(result._columns.items()) == list(EXAMPLE_RESULTS[name].items())
 
 
 def test_select_and_filter(piko):
