@@ -68,33 +68,38 @@ column order, and values.
 
 ## Performance benchmarks
 
-Run the eager Piko and Polars comparison on CPython using the locked development dependencies.
+Run all workloads with the locked development dependencies, or run a single
+workload's file directly. By default, both libraries run on CPython. Add `--monty`
+to compare Piko on Monty, Piko on CPython, and Polars on CPython. Use a Monty CLI
+on `PATH` or supply a path to a local build. Repeat `--monty` to compare multiple
+builds side by side.
 
 ```sh
 uv run --locked python benchmarks/compare_polars.py
-uv run --locked python benchmarks/compare_polars.py --sizes 100 10000 --repeat 7
+uv run --locked python benchmarks/group_totals.py --monty --sizes 100 10000
 uv run --locked python benchmarks/compare_polars.py --memory
-uv run --locked python benchmarks/compare_polars.py --memory --sizes 1000000 --workload sort to_dicts
+uv run --locked python benchmarks/invoice_review.py --memory --monty /path/to/monty
 ```
 
-The default timing sizes are 10, 100, 1,000, and 10,000 rows. The runner reports median
-microseconds per call and the Piko-to-Polars time ratio. A ratio above 1 means
-Piko took longer. It also reports the Python and Polars versions and Polars thread count.
+Timing defaults to 10, 100, 1,000, and 10,000 rows. The runner reports median
+microseconds per call for each backend. With a single Monty build, the ratio
+compares Piko on Monty with Polars on CPython.
+It runs all requested sizes for each workload before moving to the next one.
+Use `--workload` to select cases when invoking the shared runner.
 
-Both libraries use the same seeded invoice data. The timing run checks output
-schemas, values, and ordering. The filter, computed select, stable sort, grouped
-sums, and `to_dicts()` cases use prebuilt frames and expressions. The construction
-case converts Python columns into a frame. The invoice review case includes frame
-construction, expression creation, filtering, sorting, and export to Python row
-dictionaries. Input generation happens outside the timed calls.
+All backends use the same seeded invoice data. Timing checks schemas and row
+values on samples of up to 1,000 rows and checks output row counts at the requested
+size. Imports and data generation finish before timing starts. Filtering, computed
+selection, stable sorting, grouped sums, and dictionary export use prebuilt frames
+and expressions. Invoice review also times frame construction and export to Python
+row dictionaries. Monty times calls inside the interpreter without crossing the
+Python client boundary.
 
 Memory mode runs on macOS and Linux and defaults to 100,000 and 1,000,000 rows.
-Each workload and backend runs in a fresh process. The two values in each cell
-are peak resident memory after setup and peak resident memory through the end of
-the call. These are process-wide peaks in MiB, including the interpreter, native
-allocations, and Python input columns kept alive throughout the run. The two
-values show whether the call raised the process peak. The runner checks that the
-backends return the same number of rows.
+The runner measures import, setup, and workload peaks in separate fresh processes.
+Each cell shows setup and workload peak RSS in MiB above the import baseline.
+This estimates the resident memory added by the data and operation, including
+native allocations and source columns retained for the duration of the call.
 
 ## Proposed dataframe subset
 

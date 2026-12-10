@@ -1,256 +1,239 @@
-"""Compare Piko and Polars on eager operations over Python column data."""
+"""Benchmark Piko on CPython or Monty against Polars."""
 
-import argparse
+import os
 import platform
+import shutil
 import subprocess
 import sys
-from functools import partial
-from importlib import import_module
-from random import Random
+from ast import literal_eval
+from dataclasses import dataclass
+from pathlib import Path
 from statistics import median
-from timeit import Timer
+from tempfile import TemporaryFile
 
-WORKLOADS = (
-    "construct",
-    "filter",
-    "select",
-    "sort",
-    "group_by",
-    "to_dicts",
-    "invoice_review",
-)
+import click
+from click.core import ParameterSource
+
+HERE = Path(__file__).resolve().parent
+WORKLOADS = {
+    "construct": "construct.py",
+    "filter": "filter_rows.py",
+    "select": "select_columns.py",
+    "sort": "sort_rows.py",
+    "group_by": "group_totals.py",
+    "to_dicts": "export_dicts.py",
+    "invoice_review": "invoice_review.py",
+}
 
 
-def invoice_columns(size):
-    rng = Random(42)
-    expected = [rng.randrange(500, 100_000) for _ in range(size)]
-    vendors = [f"vendor-{i:02}" for i in range(16)]
-    return {
-        "invoice_id": list(range(size)),
-        "vendor": [rng.choice(vendors) for _ in range(size)],
-        "expected_cents": expected,
-        # Some invoices have no charge. Most present charges match the invoice.
-        "charged_cents": [
-            None if i % 20 == 19 else amount + rng.choice((0, 0, 0, -250, 500))
-            for i, amount in enumerate(expected)
-        ],
+@dataclass(frozen=True)
+class Backend:
+    title: str
+    command: tuple[str, ...]
+    module: str = "piko"
+
+
+def execute(command: tuple[str, ...], source: str, *, memory: bool = False):
+    with (
+        TemporaryFile(mode="w+t", encoding="utf-8") as stdout,
+        TemporaryFile(mode="w+t", encoding="utf-8") as stderr,
+        subprocess.Popen(
+            [*command, "-c", source], stdout=stdout, stderr=stderr
+        ) as child,
+    ):
+        peak = None
+        if memory:
+            # wait4 returns the peak of this child, including a standalone Monty.
+            _, status, usage = os.wait4(child.pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
+            # macOS returns bytes, while Linux returns KiB.
+            unit = 1024**2 if sys.platform == "darwin" else 1024
+            peak = usage.ru_maxrss / unit
+        else:
+            child.wait()
+
+        if child.returncode:
+            stderr.seek(0)
+            raise RuntimeError(
+                f"{command[0]} benchmark failed:\n{stderr.read()}"
+            )
+        stdout.seek(0)
+        return literal_eval(stdout.read()), peak
+
+
+def run_case(backend, source, size, phase, repeat=1, *, memory=False):
+    code = (
+        f"{source}\n"
+        f"import {backend.module} as api\n"
+        f"print(measure(api, prepare, {size}, {phase!r}, {repeat}))"
+    )
+    # Give the workload a module name so its standalone CLI stays inactive.
+    script = f"exec({code!r}, {{'__name__': 'piko_benchmark'}})"
+    return execute(backend.command, script, memory=memory)
+
+
+def memory_cell(backend, source, size):
+    _, import_peak = run_case(backend, source, size, "import", memory=True)
+    _, setup_peak = run_case(backend, source, size, "setup", memory=True)
+    rows, run_peak = run_case(backend, source, size, "memory", memory=True)
+    setup = max(0, setup_peak - import_peak)
+    peak = max(setup, run_peak - import_peak)
+    return rows, f"{setup:.1f} -> {peak:.1f}"
+
+
+def timing_cell(backend, source, size, repeat):
+    (rows, samples), _ = run_case(backend, source, size, "timing", repeat)
+    return rows, median(samples) * 1e6
+
+
+def report(backends, sizes, names, repeat, *, memory):
+    shared_source = (HERE / "_workload.py").read_text(encoding="utf-8")
+    sources = {
+        name: shared_source
+        + "\n\n"
+        + (HERE / WORKLOADS[name]).read_text(encoding="utf-8")
+        for name in names
     }
+    if memory:
+        print("Peak RSS above import baseline in MiB (setup -> workload)")
+    else:
+        print(f"Median of {repeat} samples, in microseconds per call")
+    titles = " ".join(f"{backend.title:>18}" for backend in backends)
+    show_ratio = not memory and len(backends) <= 3
+    ratio_label = "Monty/Polars" if len(backends) == 3 else "Piko/Polars"
+    ratio_title = f" {ratio_label:>12}" if show_ratio else ""
+    print(f"{'Rows':>10}  {'Workload':<16} {titles}{ratio_title}", flush=True)
+
+    for name, source in sources.items():
+        for size in sizes:
+            reference = None
+            expected_rows = None
+            cells = []
+            for backend in backends:
+                if not memory:
+                    # Check actual values without serializing millions of rows.
+                    check_size = min(size, 1_000)
+                    result, _ = run_case(backend, source, check_size, "check")
+                    if reference is not None and result != reference:
+                        raise RuntimeError(
+                            f"{backend.title} returned different values for {name} at {check_size:,} rows"
+                        )
+                    reference = result
+
+                if memory:
+                    rows, cell = memory_cell(backend, source, size)
+                else:
+                    rows, cell = timing_cell(backend, source, size, repeat)
+                if expected_rows is not None and rows != expected_rows:
+                    raise RuntimeError(
+                        f"{backend.title} returned a different row count for {name} at {size:,} rows"
+                    )
+                expected_rows = rows
+                cells.append(cell)
+
+            if memory:
+                values = " ".join(f"{cell:>18}" for cell in cells)
+            else:
+                values = " ".join(f"{cell:18.2f}" for cell in cells)
+                if show_ratio:
+                    values += f" {cells[-2] / cells[-1]:11.2f}x"
+            print(f"{size:10,}  {name:<16} {values}", flush=True)
 
 
-def delta_cents(api):
-    return (api.col("charged_cents") - api.col("expected_cents")).alias(
-        "delta_cents"
-    )
+class BenchmarkCommand(click.Command):
+    def parse_args(self, ctx, args):
+        # Expand the existing space-separated lists into repeatable Click options.
+        expanded = []
+        list_option = None
+        for arg in args:
+            if arg in ("--sizes", "--workload"):
+                list_option = arg
+            elif arg.startswith("-") and not arg[1:].isdigit():
+                list_option = None
+            elif list_option is not None and expanded[-1] != list_option:
+                expanded.append(list_option)
+            expanded.append(arg)
+        return super().parse_args(ctx, expanded)
 
 
-def invoice_review(api, columns, ordering):
-    return (
-        api.DataFrame(columns)
-        .select("invoice_id", "vendor", delta_cents(api))
-        .filter(api.col("delta_cents").ne(0))
-        .sort("delta_cents", descending=True, **ordering)
-        .to_dicts()
-    )
+@click.command(cls=BenchmarkCommand, help=__doc__)
+@click.option(
+    "--sizes",
+    type=click.IntRange(min=1),
+    multiple=True,
+    metavar="N...",
+    help="Row counts. Timing defaults to 10 100 1000 10000, memory to 100000 1000000.",
+)
+@click.option(
+    "--workload",
+    "workloads",
+    type=click.Choice(tuple(WORKLOADS)),
+    multiple=True,
+    default=tuple(WORKLOADS),
+    help="Select workloads to run.",
+)
+@click.option(
+    "--monty",
+    multiple=True,
+    is_flag=False,
+    flag_value="monty",
+    metavar="[PATH]",
+    help="Also run Piko on Monty. Repeat to compare multiple builds.",
+)
+@click.option(
+    "--repeat",
+    type=click.IntRange(min=1),
+    default=5,
+    show_default=True,
+    help="Timed samples per case and backend.",
+)
+@click.option(
+    "--memory",
+    is_flag=True,
+    help="Compare peak RSS above the import baseline (macOS and Linux).",
+)
+@click.pass_context
+def main(ctx, sizes, workloads, monty, repeat, memory) -> None:
+    if (
+        memory
+        and ctx.get_parameter_source("repeat") == ParameterSource.COMMANDLINE
+    ):
+        raise click.UsageError("--repeat applies only to timing runs")
+    if memory and sys.platform not in ("darwin", "linux"):
+        raise click.UsageError("--memory requires macOS or Linux")
 
-
-def prepare(api, columns, name):
-    # Piko already preserves ties and first-seen group order.
-    ordering = {"maintain_order": True} if api.__name__ == "polars" else {}
-    if name == "construct":
-        return partial(api.DataFrame, columns)
-    if name == "invoice_review":
-        return partial(invoice_review, api, columns, ordering)
-
-    frame = api.DataFrame(columns)
-    match name:
-        case "filter":
-            return partial(frame.filter, api.col("charged_cents").ge(50_000))
-        case "select":
-            return partial(frame.select, "invoice_id", delta_cents(api))
-        case "sort":
-            return partial(frame.sort, "expected_cents", **ordering)
-        case "group_by":
-            expected = api.col("expected_cents").sum()
-            charged = api.col("charged_cents").sum()
-
-            def group_by():
-                return frame.group_by("vendor", **ordering).agg(
-                    expected_total=expected, charged_total=charged
-                )
-
-            return group_by
-        case "to_dicts":
-            return frame.to_dicts
-        case _:
-            raise ValueError(f"unknown workload {name}")
-
-
-def comparable(result):
-    if isinstance(result, list):
-        return result
-    schema = tuple((name, str(dtype)) for name, dtype in result.schema.items())
-    return schema, result.rows()
-
-
-def batch_size(timer: Timer) -> int:
-    # Batch short calls so timer overhead is small relative to each sample.
-    calls = 1
-    while timer.timeit(number=calls) < 0.02:
-        calls *= 2
-    return calls
-
-
-def timings(piko_call, polars_call, repeat: int) -> tuple[float, float]:
-    piko_timer, polars_timer = Timer(piko_call), Timer(polars_call)
-    piko_calls, polars_calls = batch_size(piko_timer), batch_size(polars_timer)
-    piko_samples = []
-    polars_samples = []
-    for _ in range(repeat):
-        piko_samples.append(piko_timer.timeit(number=piko_calls) / piko_calls)
-        polars_samples.append(
-            polars_timer.timeit(number=polars_calls) / polars_calls
-        )
-    return median(piko_samples), median(polars_samples)
-
-
-def positive_int(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("expected a positive integer")
-    return number
-
-
-def peak_rss_mib() -> float:
-    from resource import RUSAGE_SELF, getrusage
-
-    # macOS returns bytes, while Linux returns KiB.
-    unit = 1024**2 if sys.platform == "darwin" else 1024
-    return getrusage(RUSAGE_SELF).ru_maxrss / unit
-
-
-def memory_worker(backend: str, workload: str, size: int) -> None:
-    api = import_module(backend)
-    columns = invoice_columns(size)
-    run = prepare(api, columns, workload)
-    setup_peak = peak_rss_mib()
-
-    result = run()
-    peak = peak_rss_mib()
-    rows = len(result) if isinstance(result, list) else result.shape[0]
-    print(setup_peak, peak, rows)
-
-
-def memory_sample(backend: str, name: str, size: int) -> tuple[str, int]:
-    # Restart the process because its RSS high-water mark cannot be reset.
-    worker = subprocess.run(
-        [
-            sys.executable,
-            __file__,
-            "--memory-worker",
-            backend,
-            name,
-            str(size),
-        ],
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    setup, peak, rows = worker.stdout.split()
-    return f"{float(setup):.1f} -> {float(peak):.1f}", int(rows)
-
-
-def report_memory(sizes, names) -> None:
-    print("Peak RSS in MiB, from setup through one workload call")
-    print()
-    print(f"{'Rows':>10}  {'Workload':<16} {'Piko':>18} {'Polars':>18}")
-    for size in sizes:
-        for name in names:
-            piko, piko_rows = memory_sample("piko", name, size)
-            polars, polars_rows = memory_sample("polars", name, size)
-            if piko_rows != polars_rows:
-                raise RuntimeError(
-                    f"Piko and Polars produced different row counts for {name} at {size} rows"
-                )
-            print(
-                f"{size:10,}  {name:<16} {piko:>18} {polars:>18}", flush=True
+    backends = [Backend("Piko (CPython)", (sys.executable,))]
+    versions = []
+    for i, binary in enumerate(monty, start=1):
+        path = shutil.which(binary)
+        if path is None:
+            raise click.BadParameter(
+                f"Monty executable not found: {binary}", param_hint="--monty"
             )
+        title = f"Piko (Monty {i})" if len(monty) > 1 else "Piko (Monty)"
+        mount = f"{HERE.parent / 'src'}::/data::ro"
+        backends.append(Backend(title, (path, "--mount", mount)))
+        version = subprocess.check_output(
+            [path, "--version"], text=True
+        ).strip()
+        versions.append(f"{title} uses {version} at {path}")
 
+    backends.append(Backend("Polars (CPython)", (sys.executable,), "polars"))
 
-def report_timings(polars_api, sizes, names, repeat: int) -> None:
-    piko_api = import_module("piko")
-    print(f"Median of {repeat} samples, in microseconds per call")
-    print()
-    print(
-        f"{'Rows':>10}  {'Workload':<16} {'Piko (us)':>12} {'Polars (us)':>12} {'Piko/Polars':>12}"
+    polars, _ = execute(
+        (sys.executable,),
+        "import polars; print((polars.__version__, polars.thread_pool_size()))",
     )
-    for size in sizes:
-        columns = invoice_columns(size)
-        for name in names:
-            piko_call = prepare(piko_api, columns, name)
-            polars_call = prepare(polars_api, columns, name)
-            if comparable(piko_call()) != comparable(polars_call()):
-                raise RuntimeError(
-                    f"Piko and Polars disagree on {name} at {size} rows"
-                )
-
-            piko, polars = timings(piko_call, polars_call, repeat)
-            print(
-                f"{size:10,}  {name:<16} {piko * 1e6:12.2f} "
-                f"{polars * 1e6:12.2f} {piko / polars:11.2f}x",
-                flush=True,
-            )
-
-
-def main() -> None:
-    if sys.argv[1:2] == ["--memory-worker"]:
-        backend, workload, size = sys.argv[2:]
-        memory_worker(backend, workload, int(size))
-        return
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--sizes",
-        nargs="+",
-        type=positive_int,
-        help="row counts (timing: 10 100 1000 10000, memory: 100000 1000000)",
-    )
-    parser.add_argument(
-        "--workload",
-        nargs="+",
-        choices=WORKLOADS,
-        default=WORKLOADS,
-        help="workloads to run (default: all)",
-    )
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
-        "--repeat",
-        type=positive_int,
-        default=5,
-        help="timed samples per case and backend (default: 5)",
-    )
-    mode.add_argument(
-        "--memory",
-        action="store_true",
-        help="compare peak RSS (macOS and Linux)",
-    )
-    args = parser.parse_args()
-    if args.memory and sys.platform not in ("darwin", "linux"):
-        parser.error("--memory requires macOS or Linux")
-
-    polars = import_module("polars")
     print(
         f"{platform.python_implementation()} {platform.python_version()} on {platform.platform()}"
     )
-    print(f"Polars {polars.__version__}, {polars.thread_pool_size()} threads")
-    if args.memory:
-        report_memory(args.sizes or [100_000, 1_000_000], args.workload)
-    else:
-        report_timings(
-            polars,
-            args.sizes or [10, 100, 1_000, 10_000],
-            args.workload,
-            args.repeat,
-        )
+    print(f"Polars {polars[0]}, {polars[1]} threads")
+    for version in versions:
+        print(version)
+    print()
+
+    defaults = (100_000, 1_000_000) if memory else (10, 100, 1_000, 10_000)
+    report(backends, sizes or defaults, workloads, repeat, memory=memory)
 
 
 if __name__ == "__main__":
