@@ -428,6 +428,14 @@ class Expr:
     def filter(self, predicate: Expr) -> Expr:
         return Expr("filter_values", self, predicate)
 
+    def drop_nulls(self) -> Expr:
+        """Remove null values, including within grouped aggregations."""
+        return Expr("drop_nulls", self)
+
+    def drop_nans(self) -> Expr:
+        """Remove floating-point NaNs while retaining nulls."""
+        return Expr("drop_nans", self)
+
     def gather(self, indices, *, null_on_oob: bool = False) -> Expr:
         """Gather values by a sequence of positions or an index expression."""
         from piko._series import Series
@@ -486,7 +494,7 @@ class Expr:
                     "fill_null limit requires a forward or backward strategy"
                 )
             return Expr(
-                "coalesce", self, _into_expr(value, strings_as_columns=False)
+                "fill_null", self, _into_expr(value, strings_as_columns=False)
             )
         if value is not _UNSET and value is not None:
             raise ValueError("fill_null takes either a value or a strategy")

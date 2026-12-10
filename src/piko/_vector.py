@@ -1,5 +1,7 @@
 """Evaluate expressions with scalar, row, partition, or filtered cardinality."""
 
+from math import isnan
+
 from piko._eval import _compile, _evaluate_column, _extra_reduce
 from piko._expr import (
     _DISTINCT_MASKS,
@@ -38,6 +40,7 @@ _ORDERED = (
 _CHANGES = ("diff", "pct_change")
 _GATHER = ("gather", "get", "gather_every")
 _EXTREME = ("extreme_values", "extreme_by")
+_FILTERED = ("filter_values", "drop_nulls", "drop_nans")
 _ELEMENTWISE = (
     *_HORIZONTAL,
     "coalesce",
@@ -45,6 +48,7 @@ _ELEMENTWISE = (
     "struct_field",
     "when",
     "cast",
+    "fill_null",
     "fill_nan",
     "is_nan",
     "is_in",
@@ -72,7 +76,7 @@ def _special(expr):
         or op in _GATHER
         or op in _EXTREME
         or op in _ELEMENTWISE
-        or op in ("over", "filter_values", "replace")
+        or op in (*_FILTERED, "over", "replace")
         or op.startswith(("str_", "dt_", "list_"))
         or any(_special(arg) for arg in expr._args if isinstance(arg, Expr))
     )
@@ -81,7 +85,10 @@ def _special(expr):
 def _scalar(expr):
     if expr._op in _REDUCTIONS or expr._op == "get":
         return True
-    if expr._op in ("col", "over", "filter_values") or expr._op in (
+    if expr._op in (
+        "col",
+        "over",
+        *_FILTERED,
         *_ORDERED,
         *_CHANGES,
         *_EXTREME,
@@ -204,6 +211,15 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         evaluate(child, columns, schema, height, schema_only=schema_only)
         for child in children
     ]
+    if op in ("drop_nulls", "drop_nans"):
+        dtype, values, _ = operands[0]
+        if op == "drop_nulls":
+            values = [value for value in values if value is not None]
+        elif dtype == "Float64":
+            values = [
+                value for value in values if value is None or not isnan(value)
+            ]
+        return dtype, values, False
     if op in _EXTREME:
         dtype, values, _ = operands[0]
         size_type, sizes, scalar = operands[1]

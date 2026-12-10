@@ -848,3 +848,65 @@ def test_top_k_preserves_tie_order_and_validates_key_directions(piko):
     assert "non-negative integer" in error_message(
         ValueError, lambda: frame.select(piko.col("n").bottom_k(-1))
     )
+
+
+def test_frame_fill_reuses_dtypes_and_original_columns(pk):
+    frame = pk.DataFrame(
+        {
+            "integer": [1, None, 3],
+            "float": [None, 2.5, None],
+            "flag": [True, None, None],
+            "label": [None, "set", None],
+            "untyped": [None, None, None],
+        }
+    )
+    assert frame.fill_null(0).rows() == [
+        (1, 0.0, True, None, 0),
+        (0, 2.5, None, "set", 0),
+        (3, 0.0, None, None, 0),
+    ]
+    assert frame.fill_null(0.5, matches_supertype=False).rows() == [
+        (1, 0.5, True, None, 0.5),
+        (None, 2.5, None, "set", 0.5),
+        (3, 0.5, None, None, 0.5),
+    ]
+    assert frame.fill_null(strategy="forward", limit=1).rows() == [
+        (1, None, True, None, None),
+        (1, 2.5, True, "set", None),
+        (3, 2.5, None, "set", None),
+    ]
+
+    numbers = frame.select("integer", "float")
+    filled = numbers.fill_null(pk.col("integer").mean())
+    assert filled.rows() == [(1.0, 2.0), (2.0, 2.5), (3.0, 2.0)]
+    assert numbers.with_columns(pk.all().fill_null(0)).rows() == [
+        (1, 0.0),
+        (0, 2.5),
+        (3, 0.0),
+    ]
+
+
+def test_nan_cleaning_retains_nulls_and_other_columns(pk):
+    nan = float("nan")
+    frame = pk.DataFrame(
+        {"n": [nan, None, 1.5, 2.5], "label": ["x", "y", "x", "y"]}
+    )
+    values = frame["n"]
+    assert values.is_nan().to_list() == [True, None, False, False]
+    assert values.drop_nans().to_list() == [None, 1.5, 2.5]
+    assert values.fill_nan(0).to_list() == [0.0, None, 1.5, 2.5]
+    assert frame.fill_nan(pk.col("n").fill_nan(None).mean()).rows() == [
+        (2.0, "x"),
+        (None, "y"),
+        (1.5, "x"),
+        (2.5, "y"),
+    ]
+    assert frame.drop_nans().rows() == [(None, "y"), (1.5, "x"), (2.5, "y")]
+    assert frame.drop_nans("n").rows() == [(None, "y"), (1.5, "x"), (2.5, "y")]
+
+    n = pk.col("n")
+    cleaned = frame.group_by("label", maintain_order=True).agg(
+        no_nan=n.drop_nans(),
+        present=n.drop_nans().drop_nulls(),
+    )
+    assert cleaned.rows() == [("x", [1.5], [1.5]), ("y", [None, 2.5], [2.5])]

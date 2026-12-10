@@ -192,6 +192,15 @@ class Series:
             _column("value").fill_null(value, strategy, limit)
         )
 
+    def fill_nan(self, value: Scalar | Expr) -> Series:
+        return self._transform(_column("value").fill_nan(value))
+
+    def drop_nulls(self) -> Series:
+        return self._transform(_column("value").drop_nulls())
+
+    def drop_nans(self) -> Series:
+        return self._transform(_column("value").drop_nans())
+
     def forward_fill(self, limit: int | None = None) -> Series:
         return self.fill_null(strategy="forward", limit=limit)
 
@@ -456,6 +465,9 @@ class Series:
 
     def is_not_null(self) -> Series:
         return ~self.is_null()
+
+    def is_nan(self) -> Series:
+        return self._transform(_column("value").is_nan())
 
     def filter(
         self, predicate: Series | list[bool | None] | tuple[bool | None, ...]

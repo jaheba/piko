@@ -239,6 +239,21 @@ A single mask entry broadcasts. Otherwise, a mask must match the frame height.
 Keyword constraints compare a column to a scalar for equality. For example,
 `orders.filter(pk.col("amount").gt(0), region="DE")` applies both tests.
 
+### Filling and dropping missing rows
+
+`fill_null(value=..., strategy=None, limit=None, matches_supertype=True)`
+fills compatible columns when given a scalar. Integers and floats promote
+together by default. With `matches_supertype=False`, typed columns must
+match the scalar's dtype. Untyped Null columns can take the scalar's dtype
+in either mode. A strategy or expression is applied column by column using
+the original frame.
+
+`fill_nan(value)` replaces NaNs in floating-point columns and preserves
+nulls. `drop_nulls(subset=None)` drops rows containing a null in the selected
+columns. `drop_nans(subset=None)` drops rows containing a NaN in the selected
+floating-point columns. An explicit subset can include numeric and Null
+columns. Omit the subset to check every floating-point column.
+
 ### `sort(by, *more_by, descending=False, nulls_last=False, maintain_order=False) → DataFrame`
 
 Sort stably by column names or expressions, passed individually or as a single list or
@@ -384,8 +399,7 @@ row number. `iter_rows(named=False)` exports one row at a time as a tuple, or
 as a dictionary with `named=True`. Exported list cells are copied.
 
 `cast(dtype, strict=True)` converts every column. Pass a name-to-dtype mapping
-to convert specific columns. `drop_nulls(subset=None)` removes rows with a null
-in any selected column. `is_empty()` checks for zero rows. `count()` and
+to convert specific columns. `is_empty()` checks for zero rows. `count()` and
 `null_count()` report non-null and null counts per column. `sum()` and
 `mean()` summarize numeric and Boolean columns in the original order.
 
@@ -410,12 +424,22 @@ all Struct columns. Set a separator to prefix each new name with its
 parent column name. Duplicate output names raise an error.
 
 ```python
-orders = pk.from_dicts([
-    {"customer": {"country": "DE"}, "items": [{"sku": "A", "quantity": 2}]},
-    {"customer": {"country": "DE"}, "items": [{"sku": "A", "quantity": 3}]},
-])
+orders = pk.from_dicts(
+    [
+        {
+            "customer": {"country": "DE"},
+            "items": [{"sku": "A", "quantity": 2}],
+        },
+        {
+            "customer": {"country": "DE"},
+            "items": [{"sku": "A", "quantity": 3}],
+        },
+    ]
+)
 totals = (
-    orders.unnest("customer").explode("items").unnest("items")
+    orders.unnest("customer")
+    .explode("items")
+    .unnest("items")
     .group_by("country", "sku")
     .agg(pk.col("quantity").sum())
 )
@@ -572,7 +596,10 @@ cast to the source dtype and unmatched values keep their original values.
 and raises for unmatched non-null values unless a default is supplied. Include
 a `None` key to replace nulls explicitly. Both methods expect distinct keys.
 
-The same methods are available on Series.
+The same methods are available on Series. Expressions and Series also
+support `drop_nulls()`, `drop_nans()`, and `fill_nan(value)`. Dropping
+NaNs keeps nulls. The expression methods can be combined in aggregations
+to collect the remaining values per group.
 
 ### Windows and ordered expressions
 

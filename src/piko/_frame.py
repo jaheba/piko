@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from itertools import repeat, zip_longest
+from math import isnan
 
 # Monty exposes iterable and iterator types through typing.
 from typing import Iterable, Iterator, Literal, cast  # noqa: UP035
@@ -15,6 +16,7 @@ from piko._eval import (
 )
 from piko._expr import (
     _REDUCTIONS,
+    _UNSET,
     Expr,
     _column,
     _contains_op,
@@ -1030,6 +1032,73 @@ class DataFrame:
                 i
                 for i in range(self._height)
                 if all(self._columns[name][i] is not None for name in names)
+            ]
+        )
+
+    def drop_nans(self, subset: _ExpressionArg | None = None) -> DataFrame:
+        """Drop rows with a floating-point NaN in any selected column."""
+        names = self._columns if subset is None else self._names((subset,))
+        if subset is not None and any(
+            self._schema[name] not in (Int64, Float64, Null) for name in names
+        ):
+            raise TypeError("drop_nans requires numeric or Null columns")
+        columns = [
+            self._columns[name]
+            for name in names
+            if self._schema[name] == Float64
+        ]
+        return self._take(
+            [
+                i
+                for i in range(self._height)
+                if all(
+                    values[i] is None or not isnan(values[i])
+                    for values in columns
+                )
+            ]
+        )
+
+    def fill_null(
+        self,
+        value=_UNSET,
+        strategy=None,
+        limit=None,
+        *,
+        matches_supertype=True,
+    ) -> DataFrame:
+        """Fill nulls by dtype for a scalar, or use a strategy or expression."""
+        if not isinstance(matches_supertype, bool):
+            raise TypeError("matches_supertype must be a bool")
+        if value is None and strategy is None:
+            raise ValueError("fill_null requires a value or a strategy")
+
+        # Build the expression once to validate options, even on an empty frame.
+        expr = all_columns().fill_null(value, strategy, limit)
+        if strategy is not None or isinstance(value, Expr):
+            return self.with_columns(expr)
+
+        value_type = _scalar_type(value)
+        names = [
+            name
+            for name, dtype in self._schema.items()
+            if dtype in (value_type, Null)
+            or (
+                matches_supertype
+                and dtype in (Int64, Float64)
+                and value_type in (Int64, Float64)
+            )
+        ]
+        return self.with_columns(
+            [_column(name).fill_null(value) for name in names]
+        )
+
+    def fill_nan(self, value: Scalar | Expr) -> DataFrame:
+        """Replace NaNs in floating-point columns and preserve nulls."""
+        return self.with_columns(
+            [
+                _column(name).fill_nan(value)
+                for name, dtype in self._schema.items()
+                if dtype == Float64
             ]
         )
 

@@ -798,3 +798,21 @@ def test_diagonal_relaxed_concat_matches_polars(piko, polars):
         )
 
     assert merge(piko) == merge(polars)
+
+
+def test_eager_cleaning_matches_polars(piko, polars):
+    def clean(api):
+        data = api.DataFrame(
+            {
+                "qty": [None, None, 2, 4],
+                "price": [None, float("nan"), 3.0, 5.0],
+                "kind": ["sale", "note", None, "sale"],
+            }
+        )
+        result = data.fill_nan(None).fill_null(2.5).fill_null("unknown")
+        unaffected = data.select("qty", "price").fill_null(
+            api.col("qty").mean()
+        )
+        return result.rows(), unaffected.fill_nan(-1.0).rows()
+
+    assert clean(piko) == clean(polars)

@@ -268,16 +268,14 @@ def _elementwise(expr, operands, arrays):
         ]
     if op == "struct_field":
         return _struct_field(dtype, values, args[1])
-    if op in ("when", "coalesce", "fill_nan"):
+    if op in ("when", "coalesce", "fill_null", "fill_nan"):
         if op == "when" and dtype not in ("Boolean", "Null"):
             raise TypeError("when requires a Boolean predicate")
         if op == "fill_nan" and dtype not in ("Float64", "Int64", "Null"):
             raise TypeError("fill_nan requires a numeric expression")
         outputs = types[1:] if op == "when" else types
-        if (
-            op != "fill_nan"
-            and "String" in outputs
-            and all(dtype in _TEXT_TYPES for dtype in outputs)
+        if "String" in outputs and all(
+            dtype in _TEXT_TYPES for dtype in outputs
         ):
             output = "String"
         else:
