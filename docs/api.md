@@ -126,7 +126,7 @@ to other nulls, float NaNs compare equal to other NaNs, and list cells compare
 element by element.
 
 The retained rows stay in input order with either value of `maintain_order`.
-The [ticket triage example](../examples/ticket_triage.py) sorts chronologically
+The [ticket triage example](https://github.com/jaheba/piko/blob/main/examples/ticket_triage.py) sorts chronologically
 before keeping the last row per ticket.
 
 ### `join(other, on=None, how="inner", **options) → DataFrame`
@@ -163,7 +163,7 @@ Semi and anti joins retain the original left row order.
 
 Uniqueness checks apply to matchable keys, including null keys when
 `nulls_equal=True`. Semi and anti joins use the default `validate="m:m"`.
-See the [invoice reconciliation example](../examples/invoice_reconciliation.py)
+See the [invoice reconciliation example](https://github.com/jaheba/piko/blob/main/examples/invoice_reconciliation.py)
 for a one-to-one left join.
 
 ### `group_by(*columns, maintain_order=False) → GroupBy`

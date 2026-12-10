@@ -1,0 +1,67 @@
+name: Publish docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pages.yml
+      - mkdocs.yml
+      - docs/**
+      - examples/notebook/**
+      - examples/data/dow_jones_2011.csv
+      - src/piko/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/configure-pages@v5
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.14'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: examples/notebook/package-lock.json
+
+      - name: Build documentation
+        run: uvx --from mkdocs==1.6.1 mkdocs build --strict --site-dir "$RUNNER_TEMP/piko-pages"
+
+      - name: Build and test the notebook
+        working-directory: examples/notebook
+        run: |
+          npm ci
+          npm test
+          npm run build -- --emptyOutDir --outDir "$RUNNER_TEMP/piko-pages/notebook"
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/piko-pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

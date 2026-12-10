@@ -88,4 +88,5 @@ for that group. Use `mean()` if you want a numeric average and a null result for
 groups with no values.
 
 See the [API reference](api.md) for all operations and the
-[workflow examples](../README.md#agent-workflows) for more queries.
+[workflow examples](https://github.com/jaheba/piko/tree/main/examples) for more queries.
+You can run and edit examples in the [interactive notebook](https://jaheba.github.io/piko/notebook/).
