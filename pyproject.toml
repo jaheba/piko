@@ -1,6 +1,6 @@
 [project]
 name = "piko"
-version = "0.1.0"
+version = "0.0.1"
 description = "A small dataframe library for CPython and Monty"
 readme = "README.md"
 authors = [{ name = "Jasper Zschiegner", email = "piko@jaheba.dev" }]
