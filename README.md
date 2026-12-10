@@ -50,7 +50,7 @@ Each example starts with sample columns returned by a tool and prints rows an ag
 Run any example from the repository root.
 
 ```sh
-PYTHONPATH=src python examples/invoice_reconciliation.py
+uv run python examples/invoice_reconciliation.py
 ```
 
 ## Run the tests
@@ -58,14 +58,14 @@ PYTHONPATH=src python examples/invoice_reconciliation.py
 Piko supports Python 3.10 and newer.
 
 ```sh
-PYTHONPATH=src python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```
 
-Install `pydantic-monty` in the test environment to run the same cases inside Monty.
+Use `pydantic-monty` to run the same cases inside Monty.
 The tests mount the package source read-only and use Monty's normal import path.
 
 ```sh
-PIKO_TEST_MONTY=1 PYTHONPATH=src python -m unittest discover -s tests -v
+PIKO_TEST_MONTY=1 uv run --with pydantic-monty python -m unittest discover -s tests -v
 ```
 
 To use Piko in your own Monty session, mount the directory containing the `piko` package at `/data`.

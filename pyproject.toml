@@ -1,14 +1,12 @@
-[build-system]
-requires = ["setuptools"]
-build-backend = "setuptools.build_meta"
-
 [project]
 name = "piko"
 version = "0.1.0"
 description = "A small dataframe library for CPython and Monty"
 readme = "README.md"
+authors = [{ name = "Jasper Zschiegner", email = "github@jaheba.dev" }]
 requires-python = ">=3.10"
 dependencies = []
 
-[tool.setuptools.package-data]
-piko = ["*.pyi", "py.typed"]
+[build-system]
+requires = ["uv_build>=0.11.12,<0.12.0"]
+build-backend = "uv_build"
