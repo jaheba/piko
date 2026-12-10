@@ -830,6 +830,83 @@ def test_text_format_round_trips_quotes_newlines_and_nulls(piko):
     assert empty.shape == (0, 2)
 
 
+def test_csv_preserves_unicode_line_breaks(pk):
+    values = ["one\u2028two", "three\x85four", "five\vsix", "a\fb"]
+    frame = pk.DataFrame({"value": values})
+    assert pk.read_csv(frame.write_csv().encode()).rows() == frame.rows()
+
+
+def test_csv_schema_overrides_preserve_header_order(pk):
+    frame = pk.read_csv(
+        b"id,label\n2,42\n", schema_overrides={"label": pk.String}
+    )
+    assert frame.columns == ["id", "label"]
+    assert frame.rows() == [(2, "42")]
+
+
+def test_csv_round_trips_frames_with_rows_but_no_columns(piko):
+    frame = piko.from_dicts([{}, {}, {}])
+    for header in (True, False):
+        source = frame.write_csv(include_header=header).encode()
+        assert piko.read_csv(source, has_header=header).shape == (3, 0)
+
+
+def test_slicing_outside_the_frame_and_reversing(piko):
+    frame = piko.DataFrame({"n": [1, 2, 3, 4]})
+    assert frame.slice(-8, 2).rows() == []
+    assert frame.slice(-6, 4).rows() == [(1,), (2,)]
+    assert frame[::-2].rows() == [(4,), (2,)]
+    assert frame["n"][::-2].to_list() == [4, 2]
+    assert frame.drop("n").reverse().shape == (4, 0)
+    assert frame.drop("n").gather_every(2).shape == (2, 0)
+
+
+def test_float_floor_division_uses_rounded_ieee_quotient(pk):
+    from math import copysign, isnan
+
+    left = pk.Series("a", [1.0, -1.0, 0.0, -2.0])
+    right = pk.Series("b", [0.1, -0.0, 0.0, float("inf")])
+    quotient = (left // right).to_list()
+    assert quotient[:2] == [10.0, float("inf")]
+    assert isnan(quotient[2])
+    assert quotient[3] == 0.0 and copysign(1.0, quotient[3]) == -1.0
+    remainder = (left % right).to_list()
+    assert remainder[0] == 0.0
+    assert all(isnan(value) for value in remainder[1:])
+
+
+def test_nested_list_extrema(pk):
+    frame = pk.DataFrame(
+        {
+            "numbers": [[float("nan"), 2.0], [3.0, float("nan")]],
+            "lists": [[[1], [None]], [[], [2]]],
+            "records": [[{"x": 2}, {"x": 1}], [{"x": None}, {"x": 3}]],
+        }
+    )
+    assert frame.select(pk.all().list.min()).rows() == [
+        (2.0, [None], {"x": 1}),
+        (3.0, [], {"x": None}),
+    ]
+    assert frame.select(pk.all().list.max()).rows() == [
+        (2.0, [1], {"x": 2}),
+        (3.0, [2], {"x": 3}),
+    ]
+
+
+def test_fill_datetime_units_preserves_epoch_instant(pk):
+    from datetime import datetime, timedelta, timezone
+
+    zone = timezone(timedelta(hours=2))
+    observed = datetime(2026, 1, 1, tzinfo=zone)
+    series = pk.Series("t", [None, observed])
+    epoch = datetime(1970, 1, 1, tzinfo=timezone(timedelta(0)))
+    for strategy, micros in [("zero", 0), ("one", 1)]:
+        assert series.fill_null(strategy=strategy).to_list() == [
+            epoch + timedelta(microseconds=micros),
+            observed,
+        ]
+
+
 def test_reflected_arithmetic_and_typed_temporal_inputs(pk):
     from datetime import date, timedelta
 
@@ -1507,6 +1584,60 @@ def test_rolling_invalid_window_and_integer_overflow(piko):
     assert empty.rolling_std(3).to_list() == []
 
 
+def test_centered_integer_windows_with_partial_edges(pk):
+    numbers = pk.Series("x", [None, 4, 6, None, 2])
+    assert numbers.rolling_sum(4, center=True, min_samples=1).to_list() == [
+        4,
+        10,
+        10,
+        12,
+        8,
+    ]
+    assert (
+        numbers.rolling_mean(11, center=True, min_samples=2).to_list()
+        == [4.0] * 5
+    )
+
+
+def test_rolling_extrema_expire_nan_and_nulls(pk):
+    from math import isnan
+
+    s = pk.Series("x", [3.0, float("nan"), None, 2.0, -1.0, None])
+    minimum = s.rolling_min(3, min_samples=1, center=True).to_list()
+    maximum = s.rolling_max(3, min_samples=1, center=True).to_list()
+    assert all(isnan(value) for value in minimum[:3])
+    assert all(isnan(value) for value in maximum[:3])
+    assert minimum[3:] == [-1.0, -1.0, -1.0]
+    assert maximum[3:] == [2.0, 2.0, -1.0]
+
+
+def test_nested_windows_keep_the_inner_order_and_partition_keys(pk):
+    frame = pk.DataFrame(
+        {
+            "account": [1, 1, 1, 2],
+            "kind": ["g", "h", "g", "g"],
+            "time": [10, 5, 0, 9],
+            "amount": [1, 2, 3, 7],
+        }
+    )
+    previous = pk.col("amount").shift().over("kind", order_by="time")
+    assert frame.select(previous.over("account")).rows() == [
+        (3,),
+        (None,),
+        (None,),
+        (None,),
+    ]
+    assert frame.group_by("account", maintain_order=True).agg(
+        previous
+    ).rows() == [(1, [3, None, None]), (2, [None])]
+
+
+def test_rolling_sum_checks_only_emitted_totals(piko):
+    limit = 2**63 - 1
+    s = piko.Series("x", [limit, 1, -1, limit])
+    assert s.rolling_sum(3).to_list() == [None, None, limit, limit]
+
+
 def test_account_balance_cleaning_and_rolling_pipeline(pk):
     from datetime import datetime
 
@@ -1734,6 +1865,54 @@ def test_sparse_integer_windows_skip_empty_intervals(pk):
     assert frame.rolling("t", period="2i").agg(pk.col("x").sum())[
         "x"
     ].to_list() == [1, 4, 2]
+
+
+def test_overlapping_windows_sum_and_count_interleaved_groups(pk):
+    frame = pk.DataFrame(
+        {
+            "key": ["a", "b"] * 8,
+            "t": [i // 2 for i in range(16)],
+            "v": [1, 4, None, 2, 3, None, 1, 5] * 2,
+        }
+    )
+    plan = frame.rolling("t", period="4i", group_by="key")
+    result = plan.agg(pk.col("v").sum().alias("total"), n=pk.col("v").count())
+    assert result.sort("key", "t").select("total", "n").rows() == [
+        (1, 1),
+        (1, 1),
+        (4, 2),
+        (5, 3),
+        (5, 3),
+        (5, 3),
+        (5, 3),
+        (5, 3),
+        (4, 1),
+        (6, 2),
+        (6, 2),
+        (11, 3),
+        (11, 3),
+        (11, 3),
+        (11, 3),
+        (11, 3),
+    ]
+    # Reusing a plan can introduce source columns absent in the first aggregation.
+    again = plan.agg(ticks=pk.col("t"), first=pk.col("v").first()).sort(
+        "key", "t"
+    )
+    assert again.select("ticks", "first").rows()[5] == ([2, 3, 4, 5], 3)
+
+
+def test_window_sums_check_only_emitted_totals(piko):
+    high = 2**63 - 1
+    frame = piko.DataFrame(
+        {"t": list(range(8)), "v": [high, 0, 0, 1, -1, 0, 0, 0]}
+    )
+    result = frame.rolling("t", period="3i").agg(piko.col("v").sum())
+    assert result["v"].to_list() == [high, high, high, 1, 0, 0, -1, 0]
+    assert "64" in error_message(
+        OverflowError,
+        lambda: frame.rolling("t", period="4i").agg(piko.col("v").sum()),
+    )
 
 
 def test_irregular_daily_balances_and_trailing_time_windows(pk):

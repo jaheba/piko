@@ -15,6 +15,7 @@ from piko._schema import (
     _common,
     _is_list,
     _is_struct,
+    _order_key,
     _promote_cell,
     _scalar_type,
     _struct_fields,
@@ -516,10 +517,13 @@ def _namespace(op, args, dtype, values):
                     None if output == "Null" else _cast(sum(present), output)
                 )
             else:
-                item = (
-                    (min(present) if op == "list_min" else max(present))
-                    if present
-                    else None
-                )
+                choose = min if op == "list_min" else max
+                if output == "Float64" and present:
+                    # NaN is the fallback only when every observed value is NaN.
+                    present = [v for v in present if not isnan(v)] or present
+                if _is_list(output) or _is_struct(output):
+                    item = choose(present, key=_order_key, default=None)
+                else:
+                    item = choose(present, default=None)
         result.append(item)
     return output, result

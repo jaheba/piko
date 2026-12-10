@@ -1,7 +1,7 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
 from itertools import repeat
-from math import ceil, copysign, isfinite, isnan, sqrt
+from math import ceil, copysign, floor, isfinite, isnan, sqrt
 
 # Monty exposes Callable and Iterable through typing.
 from typing import Callable, Iterable, cast  # noqa: UP035
@@ -175,6 +175,14 @@ def _eager_arithmetic_type(op: str, left: str, right: str) -> str:
     return _binary_type(op, left, right)
 
 
+def _float_quotient(left, right):
+    if right != 0:
+        return left / right
+    if left == 0 or isnan(left):
+        return float("nan")
+    return copysign(float("inf"), copysign(1.0, left) * copysign(1.0, right))
+
+
 def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
     if left is None or right is None:
         return None
@@ -189,15 +197,18 @@ def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
     if dtype == "String":
         return _cast(left, dtype) + _cast(right, dtype)
 
-    if op == "div" and right == 0:
-        if left == 0 or isnan(left):
-            return float("nan")
-        return copysign(
-            float("inf"), copysign(1.0, left) * copysign(1.0, right)
-        )
+    if op == "div":
+        return _float_quotient(left, right)
     if op in ("floordiv", "mod"):
+        if dtype == "Float64":
+            # Polars floors the floating-point quotient. Keep IEEE signed
+            # zero and nonfinite results, which math.floor cannot represent.
+            quotient = _float_quotient(left, right)
+            if quotient != 0 and isfinite(quotient):
+                quotient = float(floor(quotient))
+            return quotient if op == "floordiv" else left - quotient * right
         if right == 0:
-            return float("nan") if dtype == "Float64" else None
+            return None
         result = left // right if op == "floordiv" else left % right
         return _check_int(result) if dtype == "Int64" else result
     return _binary(op, cast("Scalar", left), cast("Scalar", right))
@@ -777,8 +788,37 @@ def _evaluate_column(
     return dtype, [read(columns, row) for row in range(height)]
 
 
-def _compile_group(expr: Expr, schema: dict[str, str]) -> tuple[str, _Reader]:
+def _compile_group(
+    expr: Expr, schema: dict[str, str], window_columns: Columns | None = None
+) -> tuple[str, _Reader]:
     """Compile a scalar reduction or collect a row expression's values per group."""
+    if window_columns is not None:
+        while expr._op == "alias":
+            expr = expr._args[0]
+        if expr._op in ("sum", "count") and expr._args[0]._op == "col":
+            name = expr._args[0]._args[0]
+            dtype = schema.get(name)
+            if dtype is not None and (
+                expr._op == "count" or dtype in ("Int64", "Boolean")
+            ):
+                # Window ranges index a common ordering. Integer prefix totals
+                # stay exact even when the whole column exceeds Int64.
+                prefix = [0]
+                total = 0
+                count = expr._op == "count"
+                for value in window_columns[name]:
+                    if value is not None:
+                        total += 1 if count else value
+                    prefix.append(total)
+
+                def read_window(_columns, rows):
+                    if not rows:
+                        return 0
+                    # Monty 1.7 provides indexing but lacks range.start/stop.
+                    return _check_int(prefix[rows[-1] + 1] - prefix[rows[0]])
+
+                return "Int64", read_window
+
     if _contains_op(expr, ("quantile_list",)):
         raise TypeError("grouped quantile requires a scalar fraction")
     if _contains_op(expr, _REDUCTIONS) or not _contains_op(expr, ("col",)):

@@ -1,5 +1,6 @@
 """Stable ordering of row indices for frames, expressions, and windows."""
 
+from collections import deque
 from datetime import date, datetime, timedelta, timezone
 from math import isnan, sqrt
 from typing import Callable, cast  # noqa: UP035
@@ -17,6 +18,8 @@ from piko._schema import (
     _order_key,
     _scalar_order_key,
 )
+
+_UTC = timezone.utc  # noqa: UP017 - Monty 1.7 lacks datetime.UTC.
 
 
 def _sort_key(
@@ -55,7 +58,9 @@ def _sort_indices(rows, sort_keys, descending=False, nulls_last=False):
         dtype, values = sort_keys[key_index]
         reverse = directions[key_index]
         key = _sort_key(values, dtype)
-        if None not in values:
+        # A window sorts a subset of rows. Scanning the entire column for
+        # every partition turns a sort of many small groups into quadratic work.
+        if len(rows) == len(values) and None not in values:
             rows.sort(key=key, reverse=reverse)
             continue
 
@@ -119,6 +124,14 @@ def _fill_strategy(dtype, values, strategy, limit):
             fill = date(1970, 1, 1) + timedelta(days=unit)
         elif dtype == "Datetime":
             fill = datetime(1970, 1, 1) + timedelta(microseconds=unit)
+            for value in values:
+                if value is not None:
+                    # Preserve the input zone when representing the Unix epoch.
+                    if value.tzinfo is not None:
+                        fill = fill.replace(tzinfo=_UTC).astimezone(
+                            value.tzinfo
+                        )
+                    break
         elif dtype == "Duration":
             fill = timedelta(microseconds=unit)
         else:
@@ -159,7 +172,7 @@ def _temporal_number(value, dtype):
     if dtype == "Date":
         return (value - date(1970, 1, 1)).days
     if dtype == "Datetime":
-        tz = None if value.tzinfo is None else timezone(timedelta(0))
+        tz = None if value.tzinfo is None else _UTC
         value = value - datetime(1970, 1, 1, tzinfo=tz)
     return (
         value.days * 86_400 + value.seconds
@@ -219,8 +232,79 @@ def _changes(expr, dtype, values, offsets, *, schema_only):
     return output, result
 
 
+def _rolling_integer_total(values, window, minimum, offset, mean):
+    # Exact integer totals allow values to leave the window without rounding.
+    # Seed the right half of the first centered window before sliding.
+    total = count = 0
+    for i in range(min(offset - 1, len(values))):
+        if values[i] is not None:
+            total += values[i]
+            count += 1
+
+    result = []
+    for i in range(len(values)):
+        incoming = i + offset - 1
+        outgoing = incoming - window
+        if incoming < len(values) and values[incoming] is not None:
+            total += values[incoming]
+            count += 1
+        if outgoing >= 0 and values[outgoing] is not None:
+            total -= values[outgoing]
+            count -= 1
+
+        if count < minimum or (mean and not count):
+            result.append(None)
+        elif mean:
+            result.append(total / count)
+        else:
+            result.append(_check_int(total))
+    return result
+
+
+def _rolling_extremum(values, dtype, window, minimum, offset, smallest):
+    # Keep candidates in value order. A newer, strictly better value will
+    # outlast any worse values it displaces. Retain the first of equal values.
+    candidates = deque()
+    result = []
+    added = count = 0
+    last_nan = -1
+    for i in range(len(values)):
+        start = max(0, i + offset - window)
+        end = min(len(values), i + offset)
+        if start and values[start - 1] is not None:
+            count -= 1
+        if candidates and candidates[0] < start:
+            candidates.popleft()
+
+        while added < end:
+            value = values[added]
+            if value is not None:
+                count += 1
+                if dtype == "Float64" and isnan(value):
+                    last_nan = added
+                else:
+                    while candidates:
+                        previous = values[candidates[-1]]
+                        better = (
+                            value < previous if smallest else value > previous
+                        )
+                        if not better:
+                            break
+                        candidates.pop()
+                    candidates.append(added)
+            added += 1
+
+        if count < minimum or not count:
+            result.append(None)
+        elif last_nan >= start:
+            result.append(values[last_nan])
+        else:
+            result.append(values[candidates[0]])
+    return result
+
+
 def _rolling_values(op, dtype, values, window, minimum, center, ddof):
-    from piko._eval import _extra_reduce, _variance
+    from piko._eval import _variance
 
     extrema = op in ("rolling_min", "rolling_max")
     valid_types = (*_NUMERIC_TYPES, "Null")
@@ -231,27 +315,34 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
     output = "Float64" if op in ("rolling_mean", "rolling_std") else dtype
     if op == "rolling_sum" and dtype == "Boolean":
         output = "Int64"
+    if dtype == "Null":
+        return output, [None] * len(values)
+    # In a centered even window, the extra row is on the preceding side.
+    offset = 1 + ((window - 1) // 2 if center else 0)
+    # Datetime columns can mix aware and naive values. Only compare them
+    # when a window meets min_samples, as in the general path below.
+    if extrema and dtype != "Datetime":
+        return output, _rolling_extremum(
+            values, dtype, window, minimum, offset, op == "rolling_min"
+        )
+    if dtype in ("Int64", "Boolean") and op in ("rolling_sum", "rolling_mean"):
+        return output, _rolling_integer_total(
+            values, window, minimum, offset, op == "rolling_mean"
+        )
 
     def read(_columns, position):
         return values[position]
 
     result = []
-    # In a centered even window, the extra row is on the preceding side.
-    offset = 1 + ((window - 1) // 2 if center else 0)
     for i in range(len(values)):
         end = i + offset
         start = max(0, end - window)
         observed = [v for v in values[start:end] if v is not None]
 
-        if len(observed) < minimum or (
-            not observed and (op != "rolling_sum" or output == "Null")
-        ):
+        if len(observed) < minimum or (not observed and op != "rolling_sum"):
             value = None
         elif op == "rolling_sum":
-            if output == "Float64":
-                value = sum(observed, 0.0)
-            else:
-                value = _check_int(sum(observed))
+            value = sum(observed, 0.0)
         elif op == "rolling_mean":
             value = sum(observed) / len(observed)
         elif op == "rolling_std":
@@ -260,12 +351,7 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
             )
             value = None if variance is None else sqrt(variance)
         else:
-            # Rolling extrema propagate NaN like nan_min()/nan_max().
-            _, value = _extra_reduce(
-                "nan_min" if op == "rolling_min" else "nan_max",
-                dtype,
-                observed,
-            )
+            value = min(observed) if op == "rolling_min" else max(observed)
         result.append(value)
     return output, result
 

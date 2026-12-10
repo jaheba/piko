@@ -115,6 +115,22 @@ def _groups(keys, height):
     return groups
 
 
+def _partition_inputs(expressions, columns):
+    """Find the outer columns needed by already expanded partition expressions."""
+    pending = list(expressions)
+    selected = {}
+    while pending:
+        expr = pending.pop()
+        if expr._op == "col":
+            name = expr._args[0]
+            # Evaluation validates missing names against the original schema.
+            if name in columns:
+                selected[name] = columns[name]
+        else:
+            pending.extend(arg for arg in expr._args if isinstance(arg, Expr))
+    return tuple(selected.items())
+
+
 def _list_eval(expr, dtype, values):
     from piko.selectors import _expand
 
@@ -200,13 +216,13 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
 
         groups = _groups(keys, height)
         result = [] if mapping == "explode" else [None] * height
+        inputs = _partition_inputs((source,), columns)
         # An empty partition still determines the output schema.
         for rows in groups.values() if groups else [[]]:
             if order:
                 rows = _sort_indices(rows, order, descending, nulls_last)
             subset = {
-                name: [values[i] for i in rows]
-                for name, values in columns.items()
+                name: [values[i] for i in rows] for name, values in inputs
             }
             dtype, values, scalar = evaluate(
                 source, subset, schema, len(rows), schema_only=not rows

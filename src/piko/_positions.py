@@ -13,7 +13,7 @@ def _gather_positions(indices, size, null_on_oob):
     if not isinstance(null_on_oob, bool):
         raise TypeError("null_on_oob must be a bool")
     if isinstance(indices, slice):
-        return range(size)[indices]
+        return indices
     if type(indices) is int:
         indices = (indices,)
     if not isinstance(indices, (list, tuple, range)):
@@ -34,6 +34,8 @@ def _gather_positions(indices, size, null_on_oob):
 
 
 def _gather_values(values, positions):
+    if isinstance(positions, slice):
+        return values[positions]
     return [None if index is None else values[index] for index in positions]
 
 

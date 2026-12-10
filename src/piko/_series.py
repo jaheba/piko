@@ -570,7 +570,8 @@ def _broadcast_arithmetic(series: Series, height: int) -> list[Cell]:
 
 def _series(name: str, dtype: str, values: list[Cell]) -> Series:
     # Operations can share validated columns because Series exports copies.
-    result = Series(name)
+    result = object.__new__(Series)
+    result.name = name
     result._set_column(dtype, values)
     return result
 

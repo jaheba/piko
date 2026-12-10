@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 from datetime import date, timedelta
 from math import isfinite
 from pathlib import Path
@@ -14,6 +15,7 @@ from piko._schema import (
     String,
     _check_int,
     _name,
+    _valid_dtype,
 )
 from piko._values import _cast
 
@@ -73,25 +75,29 @@ def read_csv(
     schema_overrides=None,
 ):
     """Read UTF-8 CSV from a path, bytes, or a readable stream."""
-    from piko._frame import from_dicts
+    from itertools import chain
 
-    rows = list(
-        csv.reader(
-            _text(source).splitlines(keepends=True),
-            delimiter=separator,
-            quoting=csv.QUOTE_NOTNULL,
-        )
+    from piko._frame import _frame
+
+    rows = csv.reader(
+        # CSV only recognizes CR, LF and CRLF. Other Unicode line breaks
+        # are valid unquoted field content. Keep quoted newlines verbatim.
+        re.findall(r"[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+", _text(source)),
+        delimiter=separator,
+        quoting=csv.QUOTE_NOTNULL,
     )
-    if has_header and rows:
-        names = rows.pop(0)
-    elif rows:
+    first = next(rows, None)
+    if first is None:
+        names = list(schema or {})
+    elif has_header:
+        names = first
+    else:
         names = (
             list(schema)
             if schema is not None
-            else [f"column_{i + 1}" for i in range(len(rows[0]))]
+            else [f"column_{i + 1}" for i in range(len(first))]
         )
-    else:
-        names = list(schema or {})
+        rows = chain((first,), rows)
     for name in names:
         _name(name)
     if len(set(names)) != len(names):
@@ -103,6 +109,7 @@ def read_csv(
     ):
         raise ValueError("unknown CSV schema override")
     columns = {name: [] for name in names}
+    height = 0
     for row in rows:
         # A one-column null record is a blank physical line.
         if not row and len(names) == 1:
@@ -111,10 +118,15 @@ def read_csv(
             raise ValueError("CSV row width differs from the header")
         for name, value in zip(names, row):
             columns[name].append(value)
-    types = dict(schema or {})
-    types.update(schema_overrides or {})
+        height += 1
+
+    declared = dict(schema or {})
+    declared.update(schema_overrides or {})
+    types = {}
     for name, values in columns.items():
-        dtype = types[name] if name in types else _csv_type(values)
+        dtype = declared[name] if name in declared else _csv_type(values)
+        if not _valid_dtype(dtype):
+            raise ValueError(f"unknown type {dtype!r} for column {name!r}")
         types[name] = dtype
         converted = []
         for value in values:
@@ -124,9 +136,10 @@ def read_csv(
                 value = value.lower() == "true"
             converted.append(_cast(value, dtype))
         columns[name] = converted
-    return from_dicts(
-        [dict(zip(names, row)) for row in zip(*columns.values())], schema=types
-    )
+
+    # Conversion has already validated each column. Going through row
+    # dictionaries here would transpose and validate the same data again.
+    return _frame(columns, types, height)
 
 
 class _TextBuffer:

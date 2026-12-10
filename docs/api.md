@@ -90,7 +90,8 @@ Boolean sums use Int64, and integer overflow raises `OverflowError`.
 Numeric list columns pair equal-length lists element by element. Temporal
 columns follow Piko's expression arithmetic rules. Eager division by zero
 follows floating-point rules. Integer floor division and remainder by
-zero produce null.
+zero produce null. Float floor division rounds the floating-point quotient
+down. Float remainder uses that quotient in `a - floor(a / b) * b`.
 
 ### `from_dicts(records, *, schema=None) → DataFrame`
 
@@ -530,8 +531,11 @@ use a key index.
 `pk.read_csv(source, *, has_header=True, separator=",", schema=None,
 schema_overrides=None)` and `pk.read_json(source, *, schema=None)` accept a
 path, UTF-8 bytes, or a readable stream. CSV infers Boolean, Int64, Float64,
-String and Null columns. An unquoted empty field is null and a quoted empty field is an empty string. JSON accepts an array
-of row dictionaries. `pk.read_ndjson(source, *, schema=None)` reads one JSON
+String and Null columns. Schema overrides preserve header order. CSV records
+end at CR, LF, or CRLF. Other Unicode line breaks are field content. An unquoted
+empty field is null and a quoted empty field is an empty string. Piko preserves
+the row count when a zero-column frame is written to CSV and read back.
+JSON accepts an array of row dictionaries. `pk.read_ndjson(source, *, schema=None)` reads one JSON
 object per line and skips blank lines. Both JSON readers accept nested objects
 and arrays, including typed empty inputs. JSON output encodes non-finite
 floats as null.

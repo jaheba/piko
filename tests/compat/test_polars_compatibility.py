@@ -9,6 +9,25 @@ import pytest
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
+def test_partial_centered_windows_match_polars(piko, polars):
+    def reduced(api, window, minimum):
+        frame = api.DataFrame({"n": [None, 5, 5, -2, None, 8, 1]})
+        settings = {"min_samples": minimum, "center": True}
+        n = api.col("n")
+        return frame.select(
+            lo=n.rolling_min(window, **settings),
+            hi=n.rolling_max(window, **settings),
+            avg=n.rolling_mean(window, **settings),
+            total=n.rolling_sum(window, **settings),
+        ).rows()
+
+    for window in (1, 2, 5, 6, 12):
+        for minimum in (0, 1, window):
+            assert reduced(piko, window, minimum) == reduced(
+                polars, window, minimum
+            )
+
+
 @pytest.fixture
 def polars():
     return import_module("polars")

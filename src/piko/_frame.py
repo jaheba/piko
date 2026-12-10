@@ -83,7 +83,14 @@ from piko._series import (
     _series,
 )
 from piko._stats import _distinct_mask
-from piko._vector import _broadcast, _groups, _scalar, _special, evaluate
+from piko._vector import (
+    _broadcast,
+    _groups,
+    _partition_inputs,
+    _scalar,
+    _special,
+    evaluate,
+)
 from piko.selectors import _expand
 from piko.selectors import all as all_columns
 
@@ -169,7 +176,7 @@ def _display_cell(value: Cell) -> str:
 
 def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     """Build a result with its computed schema, even when it has no rows."""
-    frame = DataFrame({})
+    frame = object.__new__(DataFrame)
     frame._columns = columns
     frame._schema = schema
     frame.schema = schema.copy()
@@ -826,6 +833,13 @@ class DataFrame:
         }
         return _frame(columns, self._schema, len(rows))
 
+    def _slice_rows(self, rows: slice) -> DataFrame:
+        columns = {
+            name: values[rows] for name, values in self._columns.items()
+        }
+        # A zero-column frame can still have rows.
+        return _frame(columns, self._schema, len(range(self._height)[rows]))
+
     def filter(
         self, *predicates: _PredicateArg, **constraints: Scalar
     ) -> DataFrame:
@@ -942,7 +956,7 @@ class DataFrame:
         """Return up to the first `n` rows, where `n` is a non-negative integer."""
         if type(n) is not int or n < 0:
             raise ValueError("head expects a non-negative integer")
-        return self._take(range(min(n, self._height)))
+        return self._slice_rows(slice(0, min(n, self._height)))
 
     def _names(self, args):
         result = []
@@ -999,7 +1013,7 @@ class DataFrame:
             if length is None
             else min(self._height, start + length)
         )
-        return self._take(range(max(0, start), stop))
+        return self._slice_rows(slice(max(0, start), max(0, stop)))
 
     def tail(self, n=5):
         if type(n) is not int:
@@ -1213,7 +1227,7 @@ class DataFrame:
 
     def reverse(self) -> DataFrame:
         """Return a frame with its rows in reverse order."""
-        return self._take(range(self._height - 1, -1, -1))
+        return self._slice_rows(slice(None, None, -1))
 
     def _row_mask(self, op: str) -> Series:
         columns = list(self._columns.values())
@@ -1792,7 +1806,7 @@ class DataFrame:
             )
         schema[index_name] = dtype
         data = {name: [] for name in schema}
-        grouped_frame = self
+        row_order = None
         if key_data:
             partitions = _groups(
                 [values for _, values in key_data], self._height
@@ -1800,9 +1814,7 @@ class DataFrame:
             # Interleaved groups need one shared ordering. Each overlapping
             # window then occupies a range instead of copying its row indices.
             if any(rows[-1] - rows[0] + 1 != len(rows) for rows in partitions):
-                grouped_frame = self._take(
-                    [row for rows in partitions for row in rows]
-                )
+                row_order = [row for rows in partitions for row in rows]
         else:
             partitions = (range(self._height),) if self._height else ()
         groups = []
@@ -1828,7 +1840,7 @@ class DataFrame:
                     data[boundaries[0]].append(lower)
                     data[boundaries[1]].append(upper)
             offset += len(partition)
-        return _WindowGroupBy(grouped_frame, groups, data, schema)
+        return _WindowGroupBy(self, groups, data, schema, row_order)
 
     def get_column(self, name: str) -> Series:
         """Return a named column as a Series."""
@@ -1865,6 +1877,8 @@ class DataFrame:
             indices = indices._values
 
         rows = _gather_positions(indices, self._height, null_on_oob)
+        if isinstance(rows, slice):
+            return self._slice_rows(rows)
         return _frame(
             {
                 name: _gather_values(values, rows)
@@ -1876,7 +1890,7 @@ class DataFrame:
 
     def gather_every(self, n: int, offset: int = 0) -> DataFrame:
         """Take every nth row starting at offset."""
-        return self._take(range(self._height)[_stride(n, offset)])
+        return self._slice_rows(_stride(n, offset))
 
     def row(
         self, index: int, *, named: bool = False
@@ -2064,7 +2078,9 @@ class DataFrame:
         }
 
 
-def _aggregate_groups(frame, groups, data, schema, columns, named_columns):
+def _aggregate_groups(
+    frame, groups, data, schema, columns, named_columns, window=None
+):
     readers: dict[str, _Reader] = {}
     vector_exprs = {}
     value_schema = {
@@ -2085,7 +2101,16 @@ def _aggregate_groups(frame, groups, data, schema, columns, named_columns):
                 f"named aggregation {name!r} must select exactly one expression"
             )
         named.append((_name(name), expanded[0]))
-    for name, expr in (*positional, *named):
+    expressions = (*positional, *named)
+    source = frame._columns
+    window_columns = None
+    if window is not None:
+        source = window._columns_for(expressions)
+        # Prefix totals pay for their extra column scan when windows overlap.
+        if sum(map(len, groups)) > 2 * frame._height:
+            window_columns = source
+
+    for name, expr in expressions:
         if name in schema:
             raise ValueError(f"duplicate output column {name!r}")
         if _special(expr) or (
@@ -2096,20 +2121,22 @@ def _aggregate_groups(frame, groups, data, schema, columns, named_columns):
                 Null  # Preserve output order until evaluation provides the dtype.
             )
         else:
-            schema[name], readers[name] = _compile_group(expr, frame._schema)
+            schema[name], readers[name] = _compile_group(
+                expr, frame._schema, window_columns
+            )
 
     for name in schema:
         if name not in data:
             data[name] = []
     for rows in groups:
         for name, read in readers.items():
-            data[name].append(read(frame._columns, rows))
+            data[name].append(read(source, rows))
     if vector_exprs:
+        inputs = _partition_inputs(vector_exprs.values(), source)
         # A real empty window emits a result. A dummy partition only infers types.
         for rows in groups if groups else ([],):
             subset = {
-                name: [values[i] for i in rows]
-                for name, values in frame._columns.items()
+                name: [values[i] for i in rows] for name, values in inputs
             }
             for name, expr in vector_exprs.items():
                 dtype, values, scalar = evaluate(
@@ -2133,11 +2160,28 @@ def _aggregate_groups(frame, groups, data, schema, columns, named_columns):
 class _WindowGroupBy:
     """A window plan can be reused for several grouped aggregations."""
 
-    def __init__(self, frame, groups, data, schema):
+    def __init__(self, frame, groups, data, schema, row_order):
         self._frame = frame
         self._groups = groups
         self._data = data
         self._schema = schema
+        self._row_order = row_order
+        self._ordered_columns = {}
+
+    def _columns_for(self, expressions):
+        if self._row_order is None:
+            return self._frame._columns
+        # Order each referenced column once, even when a plan is reused.
+        # A row count needs no source columns.
+        inputs = _partition_inputs(
+            (expr for _, expr in expressions), self._frame._columns
+        )
+        for name, values in inputs:
+            if name not in self._ordered_columns:
+                self._ordered_columns[name] = [
+                    values[i] for i in self._row_order
+                ]
+        return self._ordered_columns
 
     def agg(
         self, *columns: _ExpressionArg, **named_columns: _ColumnExpr
@@ -2150,6 +2194,7 @@ class _WindowGroupBy:
             self._schema.copy(),
             columns,
             named_columns,
+            window=self,
         )
 
 

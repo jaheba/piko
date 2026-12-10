@@ -782,6 +782,16 @@ def test_interpolate_nonuniform_coordinates_restores_input_order(pk):
     assert nearest.to_list() == [None, 1, 1, 7, 7, None]
 
 
+def test_relaxed_concat_preserves_original_struct_fields(pk):
+    left = pk.DataFrame({"record": [{"a": 1}]})
+    right = pk.DataFrame({"record": [{"b": 2}]})
+    combined = pk.concat([left, right], how="vertical_relaxed")
+
+    assert combined.unnest("record").rows() == [(1, None), (None, 2)]
+    assert left.unnest("record").columns == ["a"]
+    assert right.unnest("record").columns == ["b"]
+
+
 def test_gather_accepts_index_columns_nulls_and_strides(pk):
     frame = pk.DataFrame(
         {"name": ["a", "b", "c", "d"], "index": [-1, None, 7, 0]}

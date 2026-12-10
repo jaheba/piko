@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from math import isnan
 from typing import cast
 
@@ -39,7 +40,9 @@ def _is_struct(dtype: str) -> bool:
     return dtype.startswith("Struct(") and dtype.endswith(")")
 
 
+@lru_cache(maxsize=128)
 def _struct_fields(dtype: str) -> dict[str, str]:
+    """Share decoded fields across cells. Copy before modifying a schema."""
     return json.loads(dtype[7:-1])
 
 
@@ -262,7 +265,7 @@ def _input_column(
             raise TypeError(
                 f"column {name!r} contains structs, expected {declared}"
             )
-        fields = {} if declared is None else _struct_fields(declared)
+        fields = {} if declared is None else _struct_fields(declared).copy()
         for value in values:
             if value is None:
                 continue
@@ -337,6 +340,7 @@ def _relaxed_type(left: str, right: str, *, widen_scalars=False) -> str | None:
         # Polars keeps the field order of the wider struct, favoring the left on ties.
         if len(other) > len(fields):
             fields, other = other, fields
+        fields = fields.copy()
         for name, dtype in other.items():
             common = _relaxed_type(
                 fields.get(name, Null), dtype, widen_scalars=widen_scalars
