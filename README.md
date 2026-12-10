@@ -39,7 +39,7 @@ the [API reference](docs/api.md) for method signatures and behavior.
 
 ## Agent workflows
 
-Each example starts with sample columns returned by a tool and stores the result as a DataFrame.
+Each example processes sample data and stores the result as a DataFrame.
 Printing a DataFrame shows its shape, column types, and values.
 
 - [Invoice reconciliation](examples/invoice_reconciliation.py)
@@ -52,11 +52,12 @@ Printing a DataFrame shows its shape, column types, and values.
 - [Failed runs](examples/failed_runs.py)
 - [Currency normalization](examples/normalized_expenses.py)
 - [Search ranking](examples/search_evidence.py)
+- [Sales from CSV](examples/order_sales.py) reads [sample orders](examples/data/orders.csv), filters paid orders, and totals revenue and gross profit by region and category.
 
 Run any example from the repository root.
 
 ```sh
-uv run python examples/invoice_reconciliation.py
+uv run python examples/order_sales.py
 ```
 
 To run an example with Polars, change `import piko as pk` to

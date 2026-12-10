@@ -40,6 +40,13 @@ EXAMPLE_RESULTS = {
         "document": ["doc-a", "doc-b"],
         "score": [0.875, 0.8125],
     },
+    "order_sales": {
+        "region": ["South", "North", "North", "South"],
+        "category": ["Technology", "Technology", "Office", "Office"],
+        "units_sold": [4, 3, 9, 6],
+        "revenue_cents": [29500, 20500, 6750, 4400],
+        "gross_profit_cents": [5800, 5100, 2650, 1600],
+    },
 }
 
 
