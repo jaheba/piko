@@ -7,6 +7,28 @@ from piko._expr import Expr, _output_name, col
 from piko._schema import Columns, Scalar, _name, _scalar_type
 
 
+_DISPLAY_TYPES = {
+    "Boolean": "bool",
+    "Int64": "i64",
+    "Float64": "f64",
+    "String": "str",
+    "Null": "null",
+}
+
+
+def _display_cell(value: Scalar) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, str) and not value.isprintable():
+        # Escape control characters so each value occupies one table line.
+        return "".join(
+            char if char.isprintable() else repr(char)[1:-1] for char in value
+        )
+    return str(value)
+
+
 def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     """Build a result with its computed schema, even when it has no rows."""
     frame = DataFrame({})
@@ -55,6 +77,42 @@ class DataFrame:
                     dtype = current
             self._schema[name] = dtype
             self._columns[name] = list(values)
+
+    def __repr__(self) -> str:
+        """Display the shape, column types, and values as a text table."""
+        shape = f"shape: ({self._height}, {len(self._columns)})"
+        if not self._columns:
+            return f"{shape}\n┌┐\n╞╡\n└┘"
+
+        rows = [
+            [_display_cell(name) for name in self._columns],
+            ["---"] * len(self._columns),
+            [_DISPLAY_TYPES[self._schema[name]] for name in self._columns],
+        ]
+        rows.extend(
+            [_display_cell(value) for value in row]
+            for row in zip(*self._columns.values())
+        )
+        widths = [max(len(cell) for cell in column) for column in zip(*rows)]
+
+        lines = [
+            "│ "
+            + " ┆ ".join(cell.ljust(width) for cell, width in zip(row, widths))
+            + " │"
+            for row in rows
+        ]
+        spans = ["─" * (width + 2) for width in widths]
+        divider = "╞" + "╪".join("═" * (width + 2) for width in widths) + "╡"
+        return "\n".join(
+            [
+                shape,
+                "┌" + "┬".join(spans) + "┐",
+                *lines[:3],
+                divider,
+                *lines[3:],
+                "└" + "┴".join(spans) + "┘",
+            ]
+        )
 
     def _keys(self, columns: tuple[str, ...]) -> None:
         """Require one or more exact column names present in the frame."""
@@ -170,9 +228,13 @@ class DataFrame:
         """Return a copy of the mapping from column names to type names."""
         return self._schema.copy()
 
-    def rows(self) -> list[dict[str, Scalar]]:
-        """Return every row as a dictionary, like `to_dicts()`."""
-        return self.to_dicts()
+    def rows(
+        self, *, named: bool = False
+    ) -> list[tuple[Scalar, ...]] | list[dict[str, Scalar]]:
+        """Return all rows as tuples, or as dictionaries with `named=True`."""
+        if named:
+            return self.to_dicts()
+        return list(zip(*self._columns.values()))
 
     def to_dicts(self) -> list[dict[str, Scalar]]:
         """Return all rows as dictionaries in frame order, with nulls as `None`."""

@@ -68,10 +68,14 @@ Group by one or more distinct column names. Use `agg()` on the resulting
 
 Return a copy of the mapping from column names to [type names](#column-types).
 
-### `to_dicts() → list[dict]` and `rows() → list[dict]`
+### `rows(*, named=False) → list`
 
-Return every row as a dictionary in frame order. Nulls are represented by
-`None`. Both methods return an empty list for a frame with no rows. Use
+Return all rows as tuples in column order. Pass `named=True` to get dictionaries
+keyed by column name. Nulls are represented by `None`.
+
+### `to_dicts() → list[dict]`
+
+Return all rows as dictionaries, equivalent to `rows(named=True)`. Use
 `head(n).to_dicts()` to export a preview.
 
 ## Expressions

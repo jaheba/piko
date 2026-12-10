@@ -50,6 +50,23 @@ def test_agent_workflow(name, piko):
     assert list(result._columns.items()) == list(EXAMPLE_RESULTS[name].items())
 
 
+def test_agent_workflow_table(capsys):
+    runpy.run_path(
+        str(ROOT / "examples" / "failed_runs.py"), run_name="__main__"
+    )
+    assert capsys.readouterr().out == (
+        "shape: (2, 2)\n"
+        "┌──────────┬────────────────┐\n"
+        "│ workflow ┆ failed_seconds │\n"
+        "│ ---      ┆ ---            │\n"
+        "│ str      ┆ i64            │\n"
+        "╞══════════╪════════════════╡\n"
+        "│ extract  ┆ 60             │\n"
+        "│ sync     ┆ 35             │\n"
+        "└──────────┴────────────────┘\n"
+    )
+
+
 def test_select_and_filter(piko):
     scores = [10, None, 5]
     frame = piko.DataFrame({"name": ["Ada", "Lin", "Sam"], "score": scores})
@@ -59,12 +76,12 @@ def test_select_and_filter(piko):
         piko.col("score").ge(5) & ~piko.col("score").is_null()
     ).select("name", (piko.col("score") / 10).alias("normalized"))
 
-    assert result.rows() == [
+    assert result.to_dicts() == [
         {"name": "Ada", "normalized": 1.0},
         {"name": "Sam", "normalized": 0.5},
     ]
     assert result.schema() == {"name": "String", "normalized": "Float64"}
-    assert frame.head(1).rows() == [{"name": "Ada", "score": 10}]
+    assert frame.head(1).to_dicts() == [{"name": "Ada", "score": 10}]
 
 
 def test_with_columns_and_empty_schema(piko):
@@ -75,11 +92,11 @@ def test_with_columns_and_empty_schema(piko):
     )
     empty = result.head(0).select("a", "c")
 
-    assert result.rows() == [
+    assert result.to_dicts() == [
         {"a": 2, "b": 2, "c": 2},
         {"a": 3, "b": 4, "c": 8},
     ]
-    assert empty.rows() == []
+    assert empty.to_dicts() == []
     assert empty.schema() == {"a": "Int64", "c": "Int64"}
 
 
@@ -96,7 +113,7 @@ def test_comparisons_and_null_logic(piko):
         piko.col("b").is_null().alias("null"),
     )
 
-    assert result.rows() == [
+    assert result.to_dicts() == [
         {
             "lt": True,
             "le": True,
@@ -143,12 +160,12 @@ def test_group_by(piko):
         frame.head(0).group_by("country").agg(revenue=piko.col("amount").sum())
     )
 
-    assert grouped.rows() == [
+    assert grouped.to_dicts() == [
         {"country": "GB", "revenue": 10, "average": 5.0, "adjusted": 9},
         {"country": "DE", "revenue": 9, "average": 9.0, "adjusted": 8},
         {"country": None, "revenue": 0, "average": None, "adjusted": -1},
     ]
-    assert empty.rows() == []
+    assert empty.to_dicts() == []
     assert empty.schema() == {"country": "String", "revenue": "Int64"}
 
 
@@ -162,7 +179,7 @@ def test_sort_stability_and_exact_names(piko):
     )
     result = frame.sort("*", "second", descending=True).select("^x$", "*")
 
-    assert result.rows() == [
+    assert result.to_dicts() == [
         {"^x$": "e", "*": 2},
         {"^x$": "d", "*": 2},
         {"^x$": "b", "*": 1},
@@ -175,7 +192,8 @@ def test_exports_all_rows(piko):
     frame = piko.DataFrame({"a": list(range(150))})
     rows = [{"a": i} for i in range(150)]
 
-    assert frame.rows() == rows
+    assert frame.rows() == [(i,) for i in range(150)]
+    assert frame.rows(named=True) == rows
     assert frame.to_dicts() == rows
 
 

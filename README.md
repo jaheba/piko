@@ -18,7 +18,7 @@ result = (
     .group_by("country")
     .agg(revenue=pk.col("amount").sum())
     .sort("revenue", descending=True)
-    .rows()
+    .to_dicts()
 )
 assert result == [{"country": "GB", "revenue": 27}]
 ```
@@ -32,7 +32,7 @@ Filters keep rows where the expression returns true.
 
 Sorts are stable and put nulls last. Groups are returned in first-seen order.
 Aggregations skip nulls. The sum of an all-null group is zero and its mean is null.
-`to_dicts()` and `rows()` return every row as a dictionary. Use `head(n).to_dicts()` to preview the first `n` rows.
+`rows()` returns tuples in column order. Use `rows(named=True)` or `to_dicts()` for dictionaries and `head(n).to_dicts()` for a preview.
 
 Read the [usage guide](docs/usage.md) for CPython and Monty examples, or consult
 the [API reference](docs/api.md) for method signatures and behavior.
@@ -40,6 +40,7 @@ the [API reference](docs/api.md) for method signatures and behavior.
 ## Agent workflows
 
 Each example starts with sample columns returned by a tool and stores the result as a DataFrame.
+Printing a DataFrame shows its shape, column types, and values.
 
 - [Invoice reconciliation](examples/invoice_reconciliation.py)
 - [Ticket triage](examples/ticket_triage.py)
