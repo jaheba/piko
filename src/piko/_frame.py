@@ -1,11 +1,14 @@
 """Eager dataframes and grouped operations."""
 
+from itertools import repeat, zip_longest
+
 # Monty exposes iterable and iterator types through typing.
 from typing import Iterable, Iterator, Literal, cast  # noqa: UP035
 
 from piko import _reshape
 from piko._eval import (
     _compile_group,
+    _eager_column,
     _filter_indices,
     _Reader,
 )
@@ -55,6 +58,14 @@ from piko._schema import (
     _relaxed_type,
     _row_key,
     _RowKey,
+    _scalar_type,
+)
+from piko._series import (
+    Series,
+    _broadcast_arithmetic,
+    _indices,
+    _position,
+    _series,
 )
 from piko._vector import _broadcast, _groups, _scalar, _special, evaluate
 from piko.selectors import _expand
@@ -70,6 +81,10 @@ _DISPLAY_TYPES = {
 
 _ColumnExpr = str | Expr
 _ExpressionArg = _ColumnExpr | list[_ColumnExpr] | tuple[_ColumnExpr, ...]
+_ProjectionColumn = _ColumnExpr | Series
+_ProjectionArg = (
+    _ProjectionColumn | list[_ProjectionColumn] | tuple[_ProjectionColumn, ...]
+)
 
 
 def _expression(value: object) -> Expr:
@@ -92,6 +107,26 @@ def _expressions(
             _into_expr(value).alias(name) for name, value in named.items()
         )
     return expressions
+
+
+def _projection_inputs(args, named):
+    # A materialized column must match the output height. It is not a literal.
+    positional = (
+        args[0]
+        if len(args) == 1 and isinstance(args[0], (list, tuple))
+        else args
+    )
+    inputs = [
+        value if isinstance(value, Series) else _expression(value)
+        for value in positional
+    ]
+    inputs.extend(
+        value.alias(name)
+        if isinstance(value, Series)
+        else _into_expr(value).alias(name)
+        for name, value in named.items()
+    )
+    return tuple(inputs)
 
 
 def _display_cell(value: Cell) -> str:
@@ -117,7 +152,9 @@ def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     frame.schema = schema.copy()
     frame.columns = list(columns)
     frame._height = height
-    frame.shape = (height, len(columns))
+    frame.height, frame.width = height, len(columns)
+    frame.dtypes = list(schema.values())
+    frame.shape = (frame.height, frame.width)
     return frame
 
 
@@ -261,14 +298,27 @@ class DataFrame:
 
     def __init__(
         self,
-        data: dict[str, list[Value] | tuple[Value, ...]]
-        | list[Value]
-        | tuple[()],
+        data: dict[str, list[Value] | tuple[Value, ...] | Series]
+        | Series
+        | list[Series]
+        | tuple[Series, ...],
     ) -> None:
         """Build a frame from named columns or an empty sequence.
 
         Columns hold scalars or lists of scalars, with one non-null type.
         """
+        if isinstance(data, Series):
+            data = [data]
+        if isinstance(data, (list, tuple)) and all(
+            isinstance(s, Series) for s in data
+        ):
+            named = {}
+            for i, series in enumerate(data):
+                name = series.name or f"column_{i}"
+                if name in named:
+                    raise ValueError(f"duplicate column {name!r}")
+                named[name] = series
+            data = named
         if not isinstance(data, dict):
             if not isinstance(data, (list, tuple)) or data:
                 raise TypeError(
@@ -281,18 +331,123 @@ class DataFrame:
         self._height = 0
         for name, values in data.items():
             _name(name)
-            if not isinstance(values, (list, tuple)):
-                raise TypeError(f"column {name!r} must be a list or tuple")
-            if self._columns and len(values) != self._height:
+            if isinstance(values, Series):
+                dtype, cells = values.dtype, values._values
+            else:
+                if not isinstance(values, (list, tuple)):
+                    raise TypeError(
+                        f"column {name!r} must be a list or tuple of values or a Series"
+                    )
+                dtype, cells = _input_column(name, values)
+            if self._columns and len(cells) != self._height:
                 raise ValueError("Piko columns must all have the same length")
-            self._height = len(values)
-            self._schema[name], self._columns[name] = _input_column(
-                name, values
-            )
-        # A plain attribute works in Monty. Keep it separate from expression types.
+            self._height = len(cells)
+            self._schema[name], self._columns[name] = dtype, cells
+        # Plain attributes also expose metadata in Monty.
         self.schema = self._schema.copy()
         self.columns = list(self._columns)
-        self.shape = (self._height, len(self._columns))
+        self.height, self.width = self._height, len(self._columns)
+        self.dtypes = list(self._schema.values())
+        self.shape = (self.height, self.width)
+
+    def __len__(self) -> int:
+        return self._height
+
+    def _arith(self, op, other, *, reverse=False):
+        if not isinstance(other, DataFrame):
+            if isinstance(other, Series):
+                values = _broadcast_arithmetic(other, self._height)
+                right_type = other.dtype
+            else:
+                try:
+                    right_type = _scalar_type(other)
+                except TypeError:
+                    return NotImplemented
+                values = None
+            columns: Columns = {}
+            schema: dict[str, str] = {}
+            for name, column in self._columns.items():
+                # Scalar iterators are consumed separately by each column.
+                operand = (
+                    values
+                    if isinstance(other, Series)
+                    else repeat(other, self._height)
+                )
+                left_type = self._schema[name]
+                if reverse:
+                    schema[name], columns[name] = _eager_column(
+                        op, operand, right_type, column, left_type
+                    )
+                else:
+                    schema[name], columns[name] = _eager_column(
+                        op, column, left_type, operand, right_type
+                    )
+            return _frame(columns, schema, self._height)
+
+        height = max(self._height, other._height)
+        columns = {}
+        schema = {}
+        for left, right in zip_longest(self._columns, other._columns):
+            name = right if left is None else left
+            if name in schema:
+                raise ValueError(f"duplicate output column {name!r}")
+
+            if left is None or right is None:
+                # An unpaired column contributes its name and type, but no values.
+                schema[name] = (
+                    self._schema[left]
+                    if right is None
+                    else other._schema[right]
+                )
+                columns[name] = [None] * height
+                continue
+
+            dtype, result = _eager_column(
+                op,
+                self._columns[left],
+                self._schema[left],
+                other._columns[right],
+                other._schema[right],
+            )
+            result.extend([None] * (height - len(result)))
+            schema[name], columns[name] = dtype, result
+        return _frame(columns, schema, height)
+
+    def __add__(self, other):
+        return self._arith("add", other)
+
+    def __radd__(self, other):
+        return self._arith("add", other, reverse=True)
+
+    def __sub__(self, other):
+        return self._arith("sub", other)
+
+    def __rsub__(self, other):
+        return self._arith("sub", other, reverse=True)
+
+    def __mul__(self, other):
+        return self._arith("mul", other)
+
+    def __rmul__(self, other):
+        return self._arith("mul", other, reverse=True)
+
+    def __truediv__(self, other):
+        return self._arith("div", other)
+
+    def __rtruediv__(self, other):
+        return self._arith("div", other, reverse=True)
+
+    def __floordiv__(self, other):
+        return self._arith("floordiv", other)
+
+    def __rfloordiv__(self, other):
+        return self._arith("floordiv", other, reverse=True)
+
+    def __mod__(self, other):
+        return self._arith("mod", other)
+
+    def __rmod__(self, other):
+        return self._arith("mod", other, reverse=True)
 
     def __repr__(self) -> str:
         """Display the shape, column types, and values as a text table."""
@@ -346,7 +501,7 @@ class DataFrame:
 
     def _project(
         self,
-        expressions: tuple[Expr, ...],
+        expressions: tuple[Expr | Series, ...],
         columns: Columns,
         schema: dict[str, str],
         *,
@@ -358,14 +513,26 @@ class DataFrame:
         scalar_names = []
         seen = set()
         for source in expressions:
-            for expr in _expand(source, self._schema):
-                name = _output_name(expr)
+            expanded = (
+                [source]
+                if isinstance(source, Series)
+                else _expand(source, self._schema)
+            )
+            for expr in expanded:
+                name = (
+                    _name(expr.name)
+                    if isinstance(expr, Series)
+                    else _output_name(expr)
+                )
                 if name in seen:
                     raise ValueError(f"duplicate output column {name!r}")
                 seen.add(name)
-                dtype, values, scalar = evaluate(
-                    expr, self._columns, self._schema, self._height
-                )
+                if isinstance(expr, Series):
+                    dtype, values, scalar = expr.dtype, expr._values, False
+                else:
+                    dtype, values, scalar = evaluate(
+                        expr, self._columns, self._schema, self._height
+                    )
                 if scalar:
                     scalar_names.append(name)
                 elif height is None:
@@ -382,14 +549,14 @@ class DataFrame:
         return _frame(columns, schema, height)
 
     def select(
-        self, *columns: _ExpressionArg, **named_columns: Expr | Scalar
+        self, *columns: _ProjectionArg, **named_columns: Expr | Series | Scalar
     ) -> DataFrame:
         """Return the requested columns or expressions in the order given.
 
         Pass column names or expressions individually or as a list or tuple.
         An empty selection produces a frame with no rows or columns.
         """
-        expressions = _expressions(columns, named_columns)
+        expressions = _projection_inputs(columns, named_columns)
         if not expressions:
             return DataFrame({})
         return self._project(expressions, {}, {})
@@ -460,14 +627,14 @@ class DataFrame:
         return self._numeric_summary("var", _ddof_arg(ddof))
 
     def with_columns(
-        self, *columns: str | Expr, **named_columns: Expr | Scalar
+        self, *columns: _ProjectionArg, **named_columns: Expr | Series | Scalar
     ) -> DataFrame:
         """Add or replace columns, with keyword arguments naming their results.
 
         Every expression in a single call reads from the original frame.
         """
         return self._project(
-            _expressions(columns, named_columns),
+            _projection_inputs(columns, named_columns),
             self._columns.copy(),
             self._schema.copy(),
             height=self._height,
@@ -1034,10 +1201,133 @@ class DataFrame:
         key_data = [self._key_values(key) for key in keys]
         return GroupBy(self, names, key_data)
 
-    def __getitem__(self, name: str) -> _Column:
-        """Return a column by name."""
+    def get_column(self, name: str) -> Series:
+        """Return a named column as a Series."""
         self._keys((name,))
-        return _Column(name, self._schema[name], self._columns[name])
+        return _series(name, self._schema[name], self._columns[name])
+
+    def get_columns(self) -> list[Series]:
+        return [self.get_column(name) for name in self._columns]
+
+    def iter_columns(self) -> Iterator[Series]:
+        return iter(self.get_column(name) for name in self._columns)
+
+    def get_column_index(self, name: str) -> int:
+        self._keys((name,))
+        return list(self._columns).index(name)
+
+    def to_series(self, index: int = 0) -> Series:
+        return self.get_column(
+            list(self._columns)[_position(index, self.width)]
+        )
+
+    def gather(self, indices) -> DataFrame:
+        """Select rows by position, preserving duplicates and input order."""
+        return self._take(_indices(indices, self._height))
+
+    def row(
+        self, index: int, *, named: bool = False
+    ) -> tuple[Value, ...] | dict[str, Value]:
+        position = _position(index, self._height)
+        if named:
+            return {
+                name: _export_cell(values[position])
+                for name, values in self._columns.items()
+            }
+        return tuple(
+            _export_cell(values[position]) for values in self._columns.values()
+        )
+
+    def item(
+        self, row: int | None = None, column: int | str | None = None
+    ) -> Value:
+        if row is None and column is None:
+            if self._height != 1 or len(self._columns) != 1:
+                raise ValueError(
+                    "item() without indices requires a 1 by 1 frame"
+                )
+            row, column = 0, 0
+        if row is None or column is None:
+            raise ValueError("item() requires both a row and a column")
+        series = (
+            self.get_column(column)
+            if isinstance(column, str)
+            else self.to_series(column)
+        )
+        return series.item(row)
+
+    def _column_names(self, key) -> list[str]:
+        if isinstance(key, Series):
+            key = key._values
+        names = list(self._columns)
+        if isinstance(key, slice) and (
+            isinstance(key.start, str) or isinstance(key.stop, str)
+        ):
+            # Name slices include the last column, unlike positional slices.
+            start = (
+                self.get_column_index(key.start)
+                if isinstance(key.start, str)
+                else key.start
+            )
+            stop = (
+                self.get_column_index(key.stop) + 1
+                if isinstance(key.stop, str)
+                else key.stop
+            )
+            return names[slice(start, stop, key.step)]
+        if isinstance(key, (list, tuple)):
+            if not key:
+                return []
+            if all(isinstance(name, str) for name in key):
+                self._keys(tuple(key))
+                return list(key)
+            if all(type(flag) is bool for flag in key):
+                if len(key) != len(names):
+                    raise ValueError(
+                        "column mask length must equal the frame width"
+                    )
+                return [name for name, keep in zip(names, key) if keep]
+        return [names[i] for i in _indices(key, len(names))]
+
+    def _take_columns(self, names: list[str]) -> DataFrame:
+        if len(set(names)) != len(names):
+            raise ValueError("duplicate column names in selection")
+        return _frame(
+            {name: self._columns[name] for name in names},
+            {name: self._schema[name] for name in names},
+            self._height if names else 0,
+        )
+
+    def __getitem__(self, key):
+        """Select a row, column, cell, or rectangular subset."""
+        if isinstance(key, str):
+            return self.get_column(key)
+        if isinstance(key, Series):
+            key = key._values
+        if (
+            isinstance(key, tuple)
+            and len(key) == 2
+            and not all(isinstance(name, str) for name in key)
+        ):
+            rows, columns = key
+            if isinstance(columns, str) or type(columns) is int:
+                series = (
+                    self.get_column(columns)
+                    if isinstance(columns, str)
+                    else self.to_series(columns)
+                )
+                return series[rows]
+            return self.gather(rows)._take_columns(self._column_names(columns))
+        if (
+            isinstance(key, (list, tuple))
+            and key
+            and (
+                all(isinstance(name, str) for name in key)
+                or all(type(flag) is bool for flag in key)
+            )
+        ):
+            return self._take_columns(self._column_names(key))
+        return self.gather(key)
 
     def write_csv(self, file=None, *, include_header=True, separator=","):
         from piko._io import write_csv
@@ -1102,27 +1392,16 @@ class DataFrame:
             for i in range(self._height)
         ]
 
-    def to_dict(self, *, as_series: bool = True) -> dict[str, list[Value]]:
-        """Return a dictionary of copied column lists with `as_series=False`."""
-        if as_series is not False:
-            raise TypeError("to_dict requires as_series=False")
+    def to_dict(
+        self, *, as_series: bool = True
+    ) -> dict[str, Series] | dict[str, list[Value]]:
+        """Return columns as Series or as copied Python lists."""
+        if as_series:
+            return {name: self.get_column(name) for name in self._columns}
         return {
             name: values.copy()
             for name, values in self._export_columns().items()
         }
-
-
-class _Column:
-    """A column view that exports values as a Python list."""
-
-    def __init__(self, name: str, dtype: str, values: list[Cell]) -> None:
-        self.name = name
-        self.dtype = dtype
-        self._values = values
-
-    def to_list(self) -> list[Value]:
-        """Return a copy of the column's values in row order."""
-        return [_export_cell(value) for value in self._values]
 
 
 class GroupBy:

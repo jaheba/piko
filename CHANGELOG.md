@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add a public `Series` for eager column operations. DataFrames now support row, cell, and column indexing, and arithmetic with other frames, Series, and scalars.
+
 ## 0.0.2
 
 - Combine whole-frame reductions with row expressions in `select()`, `with_columns()`, and `filter()`. Use `over()` to calculate group totals, ranks, shifts, and rolling means while keeping the original row order.

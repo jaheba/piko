@@ -1,7 +1,7 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
 from itertools import repeat
-from math import ceil, isfinite, isnan, sqrt
+from math import ceil, copysign, isfinite, isnan, sqrt
 
 # Monty exposes Callable and Iterable through typing.
 from typing import Callable, Iterable, cast  # noqa: UP035
@@ -11,6 +11,8 @@ from piko._schema import (
     _DTYPES,
     _INT64_MAX,
     _INT64_MIN,
+    _LIST_DTYPES,
+    _NUMERIC_TYPES,
     Cell,
     Columns,
     Scalar,
@@ -22,6 +24,7 @@ from piko._schema import (
     _scalar_order_key,
     _scalar_type,
 )
+from piko._values import _cast
 
 _Rows = list[int] | range
 _Reader = Callable[[Columns, int | _Rows], Cell]
@@ -130,6 +133,80 @@ def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
     if type(result) is int:
         return _check_int(result)
     return result
+
+
+def _eager_arithmetic_type(op: str, left: str, right: str) -> str:
+    """Resolve the output type for arithmetic on materialized columns."""
+    if "Null" in (left, right):
+        dtype = right if left == "Null" else left
+        if dtype == "Null":
+            return dtype
+        if dtype in _LIST_DTYPES:
+            inner = _eager_arithmetic_type(op, dtype[5:-1], "Null")
+            return f"List({inner})"
+        if dtype in _NUMERIC_TYPES or op == "add":
+            if op == "div" and dtype in _NUMERIC_TYPES:
+                return "Float64"
+            return "Int64" if dtype == "Boolean" else dtype
+
+    if left in _LIST_DTYPES and right in _LIST_DTYPES:
+        # Lists pair numeric elements within each row.
+        numeric = (*_NUMERIC_TYPES, "Null")
+        if left[5:-1] in numeric and right[5:-1] in numeric:
+            inner = _eager_arithmetic_type(op, left[5:-1], right[5:-1])
+            return f"List({inner})"
+    if left in _NUMERIC_TYPES and right in _NUMERIC_TYPES:
+        if op != "add" and left == right == "Boolean":
+            raise TypeError(f"cannot apply {op} to two Boolean columns")
+        return (
+            "Float64" if op == "div" or "Float64" in (left, right) else "Int64"
+        )
+    text_operands = (*_NUMERIC_TYPES, "String")
+    if (
+        op == "add"
+        and "String" in (left, right)
+        and left in text_operands
+        and right in text_operands
+    ):
+        return "String"
+    return _binary_type(op, left, right)
+
+
+def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
+    if left is None or right is None:
+        return None
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        if len(left) != len(right):
+            operation = "addition" if op == "add" else op
+            raise ValueError(f"list lengths differ in {operation}")
+        return tuple(
+            _eager_arithmetic(op, a, b, dtype[5:-1])
+            for a, b in zip(left, right)
+        )
+    if dtype == "String":
+        return _cast(left, dtype) + _cast(right, dtype)
+
+    if op == "div" and right == 0:
+        if left == 0 or isnan(left):
+            return float("nan")
+        return copysign(
+            float("inf"), copysign(1.0, left) * copysign(1.0, right)
+        )
+    if op in ("floordiv", "mod"):
+        if right == 0:
+            return float("nan") if dtype == "Float64" else None
+        result = left // right if op == "floordiv" else left % right
+        return _check_int(result) if dtype == "Int64" else result
+    return _binary(op, cast("Scalar", left), cast("Scalar", right))
+
+
+def _eager_column(op, left, left_type, right, right_type):
+    dtype = _eager_arithmetic_type(op, left_type, right_type)
+    if dtype in ("Int64", "Float64") and op in ("add", "sub", "mul"):
+        return dtype, _arithmetic_column(op, left, right, dtype)
+    return dtype, [
+        _eager_arithmetic(op, a, b, dtype) for a, b in zip(left, right)
+    ]
 
 
 def _reduce(

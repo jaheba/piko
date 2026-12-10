@@ -26,12 +26,61 @@ their output schema. Grouped collection also produces list columns.
 ### `DataFrame(data)`
 
 Create a frame from a dictionary of non-empty string names to equal-length
-lists or tuples. Column order follows the dictionary's insertion order. Piko
+lists, tuples, or Series. You can also pass one Series or a sequence of
+Series. Column order follows the dictionary's insertion order. Piko
 copies the input values, including list cells, and rejects mixed types within
 a column, including mixed integers and floats. Use `DataFrame({})`,
 `DataFrame([])`, or `DataFrame(())` for a frame with no columns or rows.
 
 Frame transformations run immediately and return a new frame.
+
+### Indexing and column access
+
+Use `df["amount"]`, `df.get_column("amount")`, or `df.to_series(0)` to
+get a [Series](#series). `get_columns()` returns all columns in schema
+order, and `iter_columns()` yields them in the same order. Use
+`get_column_index(name)` to find a column's position.
+
+| Syntax | Result |
+| --- | --- |
+| `df[["region", "amount"]]` | Columns in the requested order |
+| `df[0]`, `df[1:4]`, `df[[3, 0]]` | Rows by index, slice, or index sequence |
+| `df[0, "amount"]` | The Python value at a single cell |
+| `df[1:4, "amount"]` | A Series containing the selected rows |
+| `df[1:4, ["region", "amount"]]` | A frame of the selected rows and columns |
+
+Negative indices count from the end. In two-axis indexing, column selectors
+also accept positions, slices, and Boolean masks. Use an integer Series
+as a row index sequence or a string Series as a column selector. On CPython,
+named column slices include the end column, as in `df[:, "region":"amount"]`.
+Monty requires integer or omitted slice boundaries.
+
+`gather(indices)` gathers rows and preserves duplicates and request order.
+`row(index, named=False)` returns one tuple or, with `named=True`, a
+dictionary. `item(row, column)` returns one cell. Omitting both indices
+requires a 1 by 1 frame. `height`, `width`, and `dtypes` expose frame
+metadata. On CPython, `len(df)` also returns the row count.
+
+### Arithmetic
+
+Use `+`, `-`, `*`, `/`, `//`, and `%` between frames or with scalars
+and Series. A frame pairs cells by position and retains the left column
+name. For example, `orders + orders` doubles numeric amounts and
+concatenates each text value with itself. To append rows, use
+`pk.concat([orders, orders])`.
+
+A scalar broadcasts to every cell, and a Series aligns by row in every
+column. A one-element Series broadcasts. A null operand produces a null
+cell. Piko pads missing rows and columns with nulls up to the larger
+height and width for two-frame operations. An unpaired column keeps its
+original name and dtype. Duplicate output names raise an error. Polars
+can reject some unequal frame shapes.
+
+Boolean sums use Int64, and integer overflow raises `OverflowError`.
+Numeric list columns pair equal-length lists element by element. Temporal
+columns follow Piko's expression arithmetic rules. Eager division by zero
+follows floating-point rules. Integer floor division and remainder by
+zero produce null.
 
 ### `from_dicts(records, *, schema=None) → DataFrame`
 
@@ -191,7 +240,7 @@ order. Editing the snapshot leaves the underlying column types intact.
 ### `columns → list[str]`
 
 Column names in frame order. Use `frame[name].to_list()` to export the values
-of a single column. The column view also exposes its `name` and `dtype`.
+of a single column. The Series also exposes its `name` and `dtype`.
 
 ### `shape → tuple[int, int]`
 
@@ -202,10 +251,10 @@ A pair containing the row count followed by the column count.
 Return all rows as tuples in column order. Pass `named=True` to get dictionaries
 keyed by column name. Nulls are represented by `None`.
 
-### `to_dict(*, as_series=True) → dict[str, list]`
+### `to_dict(*, as_series=True) → dict`
 
-Pass `as_series=False` to return a dictionary of copied column lists in column
-order.
+Return an ordered dictionary of Series. Pass `as_series=False` to return
+independent Python lists.
 
 ### `to_dicts() → list[dict]`
 
@@ -479,6 +528,31 @@ rules. An empty column returns zero. The result has type Int64.
 
 Count all rows in a group or the entire frame, including rows with nulls. The
 result has type Int64.
+
+## Series
+
+`Series(name=None, values=None, dtype=None, *, strict=True)` creates a
+typed column. Use `Series([1, 2])` when you only need values. Piko uses
+the same type inference as `DataFrame`. An explicit dtype casts values,
+and `strict=False` with an explicit dtype replaces failed casts with null.
+
+Use an integer index or `item(index)` for a single Python value. A slice
+or index sequence returns a Series. `gather(indices)` keeps the supplied
+positions in order. `to_list()` returns independent Python values,
+including copies of list cells. Use `series.len()` on CPython or Monty.
+CPython also supports `len(series)`. Direct iteration is available on
+CPython and on Monty builds with support for user-defined iterators.
+
+A Series can be cast, renamed with `alias()` or `rename()`, or converted
+with `to_frame()`. Use a named Series in `select()` or `with_columns()`.
+Its length must match the output height. Give an unnamed Series a name
+before including it in a projection. `to_frame()` defaults to
+`column_0` for an unnamed Series.
+
+`sum()`, `mean()`, `min()`, `max()`, `median()`, `count()`, and
+`null_count()` return scalar results. Arithmetic accepts either a scalar
+or another Series. Two Series align by position and must have equal
+lengths unless one has a single value to broadcast.
 
 ## GroupBy
 

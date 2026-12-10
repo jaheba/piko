@@ -207,3 +207,48 @@ def test_asof_duplicate_keys_and_null_partitions(
         ).rows()
 
     assert join(piko) == join(polars)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ({"a": [1, 2], "b": [0.5, None]}, {"b": [4.5], "a": [2]}),
+        ({"a": ["x", None]}, {"q": [True, False], "s": [1, 2]}),
+        ({"x": [1]}, {"y": [2, 3, 4]}),
+        ({"x": []}, {"y": [2, 3]}),
+        ({"x": [[1, 2], None]}, {"y": [[0.5, None], []]}),
+    ],
+)
+def test_positional_dataframe_addition(piko, polars, left, right):
+    actual = piko.DataFrame(left) + piko.DataFrame(right)
+    expected = polars.DataFrame(left) + polars.DataFrame(right)
+    assert list(actual.schema.items()) == [
+        (name, str(dtype)) for name, dtype in expected.schema.items()
+    ]
+    assert actual.rows() == expected.rows()
+
+
+def test_python_frame_and_series_protocols(pk):
+    frame = pk.DataFrame(
+        {"first": [1, 2], "second": [3, None], "third": [4, 5]}
+    )
+    assert len(frame) == 2
+    assert list(frame["second"]) == [3, None]
+    assert frame[:, "second":"third"].rows() == [(3, 4), (None, 5)]
+
+
+@pytest.mark.parametrize(
+    "operation", ["sub", "mul", "truediv", "floordiv", "mod"]
+)
+def test_frame_arithmetic_result_schema(piko, polars, operation):
+    def compute(api):
+        left = api.DataFrame({"a": [1, None, -5], "b": [0.5, 1.5, None]})
+        right = api.DataFrame({"b": [2, 1, 2], "a": [0.25, 0.5, 1.0]})
+        return getattr(left, "__" + operation + "__")(right)
+
+    actual = compute(piko)
+    expected = compute(polars)
+    assert actual.rows() == expected.rows()
+    assert list(actual.schema.items()) == [
+        (name, str(dtype)) for name, dtype in expected.schema.items()
+    ]

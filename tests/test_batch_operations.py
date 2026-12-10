@@ -964,3 +964,162 @@ def test_json_nonfinite_numbers_become_null_including_list_cells(pk):
         (None, [None]),
         (None, [3.0]),
     ]
+
+
+def test_add_order_frames_elementwise(pk):
+    orders = pk.DataFrame(
+        {
+            "region": ["DE", "GB"],
+            "amount": [9, None],
+            "paid": [True, False],
+            "items": [[2, None], []],
+        }
+    )
+    doubled = orders + orders
+    assert doubled.columns == orders.columns
+    assert doubled.rows() == [
+        ("DEDE", 18, 2, [4, None]),
+        ("GBGB", None, 0, []),
+    ]
+    assert orders.rows() == [
+        ("DE", 9, True, [2, None]),
+        ("GB", None, False, []),
+    ]
+
+
+def test_add_frames_checks_shapes_types_and_overflow(piko):
+    nums = piko.DataFrame({"a": [1], "b": [2]})
+    wider = piko.DataFrame({"x": [1, 2], "y": [3, 4], "z": [5, 6]})
+    assert (nums + wider).to_dict(as_series=False) == {
+        "a": [2, None],
+        "b": [5, None],
+        "z": [None, None],
+    }
+    overflow = piko.DataFrame({"a": [2**62]})
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: overflow + overflow
+    )
+    left = piko.DataFrame({"a": [[1]]})
+    right = piko.DataFrame({"b": [[1, 2]]})
+    assert "list lengths differ" in error_message(
+        ValueError, lambda: left + right
+    )
+
+    collision = piko.DataFrame({"first": [1], "a": [2]})
+    assert "duplicate output column" in error_message(
+        ValueError, lambda: overflow + collision
+    )
+    empty = nums.head(0) + nums.head(0)
+    assert empty.schema == nums.schema
+    assert empty.shape == (0, 2)
+
+
+def test_series_lifecycle_and_reducers(pk):
+    amounts = pk.Series("amount", [3, None, 7], dtype=pk.Int64)
+    assert amounts.len() == 3
+    assert amounts.to_list() == [3, None, 7]
+    assert amounts[-1] == amounts.item(-1) == 7
+    assert amounts[::-1].to_list() == [7, None, 3]
+    assert amounts[[2, 0]].to_list() == [7, 3]
+    assert (
+        amounts.sum(),
+        amounts.mean(),
+        amounts.min(),
+        amounts.max(),
+        amounts.median(),
+    ) == (10, 5, 3, 7, 5)
+    assert amounts.null_count() == 1
+    assert amounts.cast(pk.Float64).dtype == pk.Float64
+
+    orders = pk.DataFrame([amounts, pk.Series("region", ["DE", "GB", "DE"])])
+    assert orders.get_column("amount").to_list() == [3, None, 7]
+    assert orders.to_dict()["amount"].to_list() == [3, None, 7]
+    assert orders.to_series(-1).name == "region"
+    assert [s.name for s in orders.iter_columns()] == ["amount", "region"]
+    assert orders.with_columns(discounted=amounts - 2)[
+        "discounted"
+    ].to_list() == [1, None, 5]
+    assert orders.select("region", amounts.alias("original")).rows() == [
+        ("DE", 3),
+        ("GB", None),
+        ("DE", 7),
+    ]
+    assert amounts.alias("new").to_frame().columns == ["new"]
+
+
+def test_frame_positional_and_named_indexing(pk):
+    frame = pk.DataFrame(
+        {
+            "n": [2, 5, 7],
+            "token": ["a", "b", "c"],
+            "valid": [True, False, None],
+        }
+    )
+    assert (frame.height, frame.width) == (3, 3)
+    assert frame.dtypes == [pk.Int64, pk.String, pk.Boolean]
+    assert frame[1, "token"] == "b"
+    assert frame.item(-1, -3) == 7
+    assert frame.row(-1, named=True) == {"n": 7, "token": "c", "valid": None}
+    assert frame[1].rows() == [(5, "b", False)]
+    assert frame[["token", "n"]].rows() == [("a", 2), ("b", 5), ("c", 7)]
+    assert frame[[2, 0, 2], 0].to_list() == [7, 2, 7]
+    assert frame[::-1, :2].rows() == [(7, "c"), (5, "b"), (2, "a")]
+    assert frame[:, [False, True, False]].columns == ["token"]
+    assert frame[[], ["token"]].shape == (0, 1)
+    assert frame.select("token")[pk.Series([2, 0])].rows() == [("c",), ("a",)]
+    assert frame[:, pk.Series(["token"])].columns == ["token"]
+
+
+def test_frame_and_series_arithmetic(pk):
+    frame = pk.DataFrame({"x": [2, None, 6], "y": [4, 8, 12]})
+    other = pk.DataFrame({"a": [1, 2, 3], "b": [2, 2, 4]})
+    assert (frame - other).rows() == [(1, 2), (None, 6), (3, 8)]
+    assert (frame * 2).rows() == [(4, 8), (None, 16), (12, 24)]
+    assert (10 + frame).rows() == [(12, 14), (None, 18), (16, 22)]
+    assert (frame / other).rows() == [(2.0, 2.0), (None, 4.0), (2.0, 3.0)]
+    assert (frame // 3).rows() == [(0, 1), (None, 2), (2, 4)]
+    assert (frame % 3).rows() == [(2, 1), (None, 2), (0, 0)]
+    bonus = pk.Series("bonus", [1, 2, 3])
+    assert (frame + bonus).rows() == [(3, 5), (None, 10), (9, 15)]
+    assert (frame["x"] + pk.Series([1])).to_list() == [3, None, 7]
+    assert (2 * bonus).to_list() == [2, 4, 6]
+
+
+def test_series_copies_list_exports_and_preserves_empty_schema(piko):
+    source = [[1, None], [], None]
+    series = piko.Series("items", source, dtype="List(Int64)")
+    source[0][0] = 9
+    exported = series[0]
+    exported[0] = 4
+    assert series.to_list() == [[1, None], [], None]
+    table = series.to_frame()
+    assert table[:0].to_dict()["items"].dtype == "List(Int64)"
+    assert "out of bounds" in error_message(
+        IndexError, lambda: table[4, "items"]
+    )
+    assert (10 - piko.DataFrame({"n": [2, None, 12]})).rows() == [
+        (8,),
+        (None,),
+        (-2,),
+    ]
+    assert "output height" in error_message(
+        ValueError, lambda: table.with_columns(series[:1])
+    )
+    assert "equal lengths" in error_message(
+        ValueError, lambda: series + series[:2]
+    )
+    empty = piko.Series("v", [], piko.Int64)
+    assert (empty + piko.Series([1])).dtype == piko.Int64
+    assert (empty + piko.Series([1])).to_list() == []
+
+
+def test_frame_division_by_zero(pk):
+    from math import isinf, isnan
+
+    values = pk.DataFrame({"v": [3, 0, -3, None]})
+    result = (values / 0.0)["v"].to_list()
+    assert isinf(result[0]) and result[0] > 0
+    assert isnan(result[1])
+    assert isinf(result[2]) and result[2] < 0
+    assert result[3] is None
+    assert (values // 0)["v"].to_list() == [None] * 4

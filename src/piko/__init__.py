@@ -23,6 +23,7 @@ from piko._schema import Int64 as Int64
 from piko._schema import Null as Null
 from piko._schema import Scalar as Scalar
 from piko._schema import String as String
+from piko._series import Series as Series
 from piko.selectors import all as all
 from piko.selectors import exclude as exclude
 
@@ -37,6 +38,7 @@ __all__ = [
     "GroupBy",
     "Int64",
     "Null",
+    "Series",
     "String",
     "all",
     "coalesce",

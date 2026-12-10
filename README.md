@@ -5,7 +5,7 @@
 [![Tests on main](https://github.com/jaheba/piko/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/jaheba/piko/actions/workflows/tests.yml?query=branch%3Amain)
 [![Documentation](https://img.shields.io/badge/docs-API_reference-blue)](https://jaheba.github.io/piko/api/)
 
-Piko is a zero-dependency pure-Python dataframe library. It mirrors the [Polars](https://docs.pola.rs/) API and targets sandboxed environments like [Monty](https://github.com/pydantic/monty).
+Piko is a zero-dependency pure-Python dataframe library. It implements a subset of the [Polars](https://docs.pola.rs/) eager API and targets sandboxed environments like [Monty](https://github.com/pydantic/monty).
 
 ## Example
 
@@ -40,7 +40,8 @@ assert revenue.to_dicts() == [
 
 - **Build and inspect tables.** Construct a frame from column lists or row
   dictionaries, or read CSV and JSON. Inspect column names, data types, and the frame’s shape.
-  Columns can contain scalars, lists of scalars, and nulls.
+  Use bracket indexing to access rows, cells, or typed Series. Columns can
+  contain scalars, lists of scalars, and nulls.
 - **Transform rows and columns.** Compute columns with `select()` and
   `with_columns()`, filter rows with expressions, and sort stably by one or
   more computed keys. Use expressions to clean strings, dates, lists, and missing values.
