@@ -842,3 +842,20 @@ def test_ordered_window_mapping_matches_polars(piko, polars):
         )
 
     assert map_groups(piko) == map_groups(polars)
+
+
+def test_equality_flags_match_polars(piko, polars):
+    def compare(api):
+        left = api.Series("left", [1, None, 2])
+        right = api.Series("right", [1.0, None, 2.0])
+        frame = api.DataFrame({"n": [3], "present": [True]})
+        return (
+            left.equals(right),
+            left.equals(right, check_dtypes=True),
+            left.equals(right, check_names=True),
+            left.equals(right, null_equal=False),
+            frame.equals(api.DataFrame({"n": [3.0], "present": [1]})),
+            frame.equals(api.DataFrame({"present": [True], "n": [3]})),
+        )
+
+    assert compare(piko) == compare(polars)

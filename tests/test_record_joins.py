@@ -946,3 +946,50 @@ def test_aligned_concat_requires_keys_and_unambiguous_output_columns(piko):
             [first, piko.DataFrame({"name": ["x"]})], how="align"
         ),
     )
+
+
+def test_frame_equality_respects_column_order_and_compares_nan(pk):
+    nan = float("nan")
+    first = pk.DataFrame(
+        {"n": [2, None, 4], "rate": [nan, 2.5, 5.0], "tags": [[1], [None], []]}
+    )
+    second = pk.DataFrame(
+        {
+            "n": [2.0, None, 4.0],
+            "rate": [nan, 2.5, 5.0],
+            "tags": [[1.0], [None], []],
+        }
+    )
+    assert first.equals(second)
+    assert not first.equals(second, null_equal=False)
+    assert not first.equals(second.select("rate", "n", "tags"))
+    assert not first.equals(second.reverse())
+    assert first.head(0).equals(second.head(0))
+    assert not pk.Series([], dtype=pk.Int64).equals(
+        pk.Series([], dtype=pk.String)
+    )
+
+
+def test_series_equality_compares_struct_fields_by_name(pk):
+    first = pk.Series(
+        "left", [{"value": 2, "tag": None}, {"value": 4, "tag": "x"}]
+    )
+    second = pk.Series(
+        "right", [{"tag": None, "value": 2.0}, {"tag": "x", "value": 4.0}]
+    )
+    assert first.equals(second)
+    assert first.equals(second, null_equal=False)
+    assert not first.equals(second, check_dtypes=True)
+    assert not first.equals(second, check_names=True)
+    assert first.equals(
+        first.rename("left"), check_names=True, check_dtypes=True
+    )
+
+
+def test_equality_keeps_temporal_units_and_large_integers_exact(piko):
+    assert not piko.Series([date(1970, 1, 2)]).equals(piko.Series([1]))
+    assert piko.Series([date(1970, 1, 2)]).equals(
+        piko.Series([datetime(1970, 1, 2)])
+    )
+    assert not piko.Series([2**53 + 1]).equals(piko.Series([float(2**53)]))
+    assert not piko.from_dicts([{}]).equals(piko.DataFrame({}))

@@ -3,6 +3,7 @@
 from itertools import repeat
 from typing import Iterator  # noqa: UP035
 
+from piko._equality import _equal_columns
 from piko._eval import _eager_column
 from piko._expr import _UNSET, Expr, _column
 from piko._positions import (
@@ -166,6 +167,30 @@ class Series:
 
     def alias(self, name: str) -> Series:
         return self.rename(name)
+
+    def equals(
+        self,
+        other: Series,
+        *,
+        check_dtypes: bool = False,
+        check_names: bool = False,
+        null_equal: bool = True,
+    ) -> bool:
+        """Check whether another Series holds the same values in order."""
+        if not isinstance(other, Series):
+            raise TypeError("Series.equals requires another Series")
+        if any(
+            type(flag) is not bool
+            for flag in (check_dtypes, check_names, null_equal)
+        ):
+            raise TypeError("Series.equals options must be booleans")
+        if check_dtypes and self.dtype != other.dtype:
+            return False
+        if check_names and self.name != other.name:
+            return False
+        return _equal_columns(
+            self._values, other._values, self.dtype, other.dtype, null_equal
+        )
 
     def _evaluate(self, op: str, *args):
         return self._evaluate_expr(Expr(op, _column("value"), *args))

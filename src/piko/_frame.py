@@ -8,6 +8,7 @@ from math import isnan
 from typing import Iterable, Iterator, Literal, cast  # noqa: UP035
 
 from piko import _reshape, _time
+from piko._equality import _equal_columns
 from piko._eval import (
     _compile_group,
     _eager_column,
@@ -756,6 +757,27 @@ class DataFrame:
 
     def null_count(self) -> DataFrame:
         return self._reduce_columns("null_count")
+
+    def equals(self, other: DataFrame, *, null_equal: bool = True) -> bool:
+        """Check column order and compare values row by row."""
+        if not isinstance(other, DataFrame):
+            raise TypeError("DataFrame.equals requires another DataFrame")
+        if not isinstance(null_equal, bool):
+            raise TypeError("null_equal must be a bool")
+        if self._height != other._height or tuple(self._columns) != tuple(
+            other._columns
+        ):
+            return False
+        return all(
+            _equal_columns(
+                values,
+                other._columns[name],
+                self._schema[name],
+                other._schema[name],
+                null_equal,
+            )
+            for name, values in self._columns.items()
+        )
 
     def is_empty(self) -> bool:
         return self._height == 0

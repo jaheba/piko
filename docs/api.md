@@ -67,6 +67,10 @@ dictionary. `item(row, column)` returns one cell. Omitting both indices
 requires a 1 by 1 frame. `height`, `width`, and `dtypes` expose frame
 metadata. On CPython, `len(df)` also returns the row count.
 
+`equals(other, null_equal=True)` checks the shape, column names and order,
+and row values. Compatible numeric dtypes can compare equal. NaNs compare
+equal. Set `null_equal=False` to make null cells unequal.
+
 ### Arithmetic
 
 Use `+`, `-`, `*`, `/`, `//`, and `%` between frames or with scalars
@@ -890,6 +894,12 @@ CPython and on Monty builds with support for user-defined iterators.
 
 Series also supports `sort()`, `arg_sort()`, `top_k()`, and `bottom_k()`
 with the same value and null ordering as the corresponding expressions.
+
+`equals(other, check_dtypes=False, check_names=False, null_equal=True)`
+compares Series values in order. Enable either check to require the same
+dtype or name. Struct fields compare by name, and nested nulls compare
+equal. Piko compares numeric values exactly across dtypes. A temporal value
+requires a compatible temporal value on the other side.
 
 A Series can be cast, renamed with `alias()` or `rename()`, or converted
 with `to_frame()`. Use a named Series in `select()` or `with_columns()`.
