@@ -163,6 +163,24 @@ class Series:
     def backward_fill(self, limit: int | None = None) -> Series:
         return self.fill_null(strategy="backward", limit=limit)
 
+    def interpolate(self, method: str = "linear") -> Series:
+        return self._transform(_column("value").interpolate(method))
+
+    def interpolate_by(self, by: Series) -> Series:
+        if not isinstance(by, Series):
+            raise TypeError("interpolate_by expects a Series of coordinates")
+        from piko._interpolate import _interpolate_values
+
+        return _series(
+            self.name,
+            *_interpolate_values(
+                self.dtype,
+                self._values,
+                coordinates=by._values,
+                coordinate_dtype=by.dtype,
+            ),
+        )
+
     def replace(self, old, new=_UNSET) -> Series:
         return self._transform(_column("value").replace(old, new))
 

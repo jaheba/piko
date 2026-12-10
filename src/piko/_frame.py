@@ -1457,6 +1457,60 @@ class DataFrame:
         key_data = [self._key_values(key) for key in keys]
         return GroupBy(self, names, key_data)
 
+    def upsample(
+        self,
+        time_column: str,
+        *,
+        every: str | timedelta,
+        group_by: str | list[str] | tuple[str, ...] | None = None,
+        maintain_order: bool = False,
+    ) -> DataFrame:
+        """Lay observations on a regular calendar, time, or integer grid."""
+        self._keys((time_column,))
+        if not isinstance(maintain_order, bool):
+            raise TypeError("maintain_order must be a bool")
+        dtype = self._schema[time_column]
+        if dtype not in ("Date", "Datetime", "Int64"):
+            raise TypeError(
+                "upsample requires a Date, Datetime, or Int64 index"
+            )
+        interval = _time._window_interval(
+            every, dtype, positive=True, stride=True
+        )
+        names = () if group_by is None else _join_keys(group_by)
+        if names:
+            self._keys(names)
+        axis = self._columns[time_column]
+        groups = _groups([self._columns[name] for name in names], self._height)
+        columns: Columns = {name: [] for name in self._columns}
+        height = 0
+        for rows in groups.values():
+            present = [row for row in rows if axis[row] is not None]
+            values = [axis[row] for row in present]
+            if not values:
+                raise ValueError(
+                    "cannot upsample a group with an all-null index"
+                )
+            _time._check_axis(values, dtype)
+            for key, index in _time._upsample_indices(values, interval):
+                row = None if index is None else present[index]
+                for name, source in self._columns.items():
+                    if name == time_column:
+                        value = key
+                    elif row is not None:
+                        value = source[row]
+                    elif name in names:
+                        value = source[rows[0]]
+                    else:
+                        value = None
+                    columns[name].append(value)
+                height += 1
+        return _frame(columns, self._schema, height)
+
+    def interpolate(self) -> DataFrame:
+        """Linearly fill gaps within columns, leaving endpoint nulls in place."""
+        return self.with_columns(all_columns().interpolate())
+
     def group_by_dynamic(
         self,
         index_column: _ColumnExpr,

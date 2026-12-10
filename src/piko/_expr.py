@@ -458,6 +458,18 @@ class Expr:
     ) -> Expr:
         return _replace_expr(self, old, new, True, default, return_dtype)
 
+    def interpolate(self, method: str = "linear") -> Expr:
+        """Fill gaps between observations using linear or nearest interpolation."""
+        if method not in ("linear", "nearest"):
+            raise ValueError(
+                "interpolate method must be 'linear' or 'nearest'"
+            )
+        return Expr("interpolate", self, method)
+
+    def interpolate_by(self, by: str | Expr) -> Expr:
+        """Interpolate numeric values on nonuniform coordinates."""
+        return Expr("interpolate_by", self, _into_expr(by))
+
     def fill_nan(self, value: Scalar | Expr) -> Expr:
         return Expr(
             "fill_nan", self, _into_expr(value, strings_as_columns=False)

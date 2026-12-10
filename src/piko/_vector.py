@@ -14,6 +14,7 @@ from piko._expr import (
     _output_name,
     lit,
 )
+from piko._interpolate import _interpolate_values
 from piko._order import _changes, _ordered, _sort_indices
 from piko._schema import (
     _cell_key,
@@ -60,7 +61,7 @@ def _special(expr):
             and _contains_op(expr._args[0], _REDUCTIONS)
         )
         or op in _DISTINCT_MASKS
-        or op == "value_counts"
+        or op in ("value_counts", "interpolate", "interpolate_by")
         or op in _ORDERED
         or op in _CHANGES
         or op in _ELEMENTWISE
@@ -191,6 +192,21 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         evaluate(child, columns, schema, height, schema_only=schema_only)
         for child in children
     ]
+    if op == "interpolate":
+        dtype, values, scalar = operands[0]
+        return (*_interpolate_values(dtype, values, method=args[1]), scalar)
+    if op == "interpolate_by":
+        dtype, values, scalar = operands[0]
+        coordinate_type, coordinates, _ = operands[1]
+        return (
+            *_interpolate_values(
+                dtype,
+                values,
+                coordinates=coordinates,
+                coordinate_dtype=coordinate_type,
+            ),
+            scalar,
+        )
     if op in _DISTINCT_MASKS:
         return (*_column_distinct_mask(operands[0][1], op), operands[0][2])
     if op == "value_counts":

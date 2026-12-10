@@ -326,3 +326,25 @@ def _rolling_plan(dtype, period, offset, closed):
         return result
 
     return windows
+
+
+def _upsample_indices(values, interval):
+    """Match the regular grid to original rows, including duplicate observations."""
+    if not values:
+        return []
+    first, last = values[0], values[-1]
+    result = []
+    row = 0
+    for step in range(interval.steps_to(first, last) + 1):
+        key = interval.shift(first, step)
+        if key > last:
+            break
+        while row < len(values) and values[row] < key:
+            row += 1
+        if row == len(values) or values[row] != key:
+            result.append((key, None))
+        else:
+            while row < len(values) and values[row] == key:
+                result.append((key, row))
+                row += 1
+    return result

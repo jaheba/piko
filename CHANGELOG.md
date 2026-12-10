@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upsample observations onto regular grids and fill interior gaps with interpolation.
 - Count value frequencies, identify duplicate rows, and split tables with `partition_by()`.
 - Match as-of joins on expressions and use fixed-duration string tolerances for temporal keys.
 - Join on computed or nested keys and control how key columns are coalesced.

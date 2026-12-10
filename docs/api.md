@@ -411,6 +411,20 @@ timestamps or a common fixed UTC offset. Set `closed` to `"left"`,
 `"right"`, `"both"`, or `"none"` to control endpoint inclusion. Piko emits
 groups in first-seen order and windows in index order within each group.
 
+`upsample(time_column, *, every, group_by=None, maintain_order=False)`
+builds a regular grid from the first to the last observed index in each
+group. Existing rows on the grid are kept, including ties. Added rows
+carry the group keys and contain nulls in the other columns. Observations
+off the grid are omitted. Use `interpolate()` to linearly fill gaps between
+values. Leading and trailing nulls remain null.
+
+On expressions and Series, `interpolate(method="nearest")` instead selects
+the closest observation, preferring the later one on a tie.
+`interpolate_by(by)` uses numeric or Date/Datetime coordinates and restores
+input order after interpolation. It requires equal lengths and non-null,
+finite coordinates. Linear interpolation promotes integer values to
+Float64 and preserves temporal types for positional interpolation.
+
 ### As-of and predicate joins
 
 `join_asof(other, *, on=..., by=None, strategy="backward", tolerance=None)`

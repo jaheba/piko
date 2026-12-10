@@ -721,3 +721,60 @@ def test_distinct_masks_and_partitions(pk):
     assert data.select("team").partition_by("team", include_key=False)[
         0
     ].shape == (3, 0)
+
+
+def test_resample_and_interpolate_month_end_values(pk):
+    from datetime import date
+
+    data = pk.DataFrame(
+        {
+            "team": ["a", "a", "b", "b"],
+            "day": [
+                date(2026, 1, 31),
+                date(2026, 4, 30),
+                date(2026, 1, 31),
+                date(2026, 3, 31),
+            ],
+            "value": [10, 40, 20, 40],
+        }
+    )
+    grid = data.upsample(
+        "day", every="1mo", group_by="team", maintain_order=True
+    )
+    smoothed = grid.with_columns(pk.col("value").interpolate().over("team"))
+    assert smoothed["value"].to_list() == [
+        10.0,
+        20.0,
+        30.0,
+        40.0,
+        20.0,
+        30.0,
+        40.0,
+    ]
+    assert smoothed.rows()[:3] == [
+        ("a", date(2026, 1, 31), 10.0),
+        ("a", date(2026, 2, 28), 20.0),
+        ("a", date(2026, 3, 31), 30.0),
+    ]
+
+
+def test_interpolate_nonuniform_coordinates_restores_input_order(pk):
+    data = pk.DataFrame({"n": [10, None, 40, None, 20], "t": [1, 3, 4, 0, 2]})
+    assert data.select(pk.col("n").interpolate_by("t")).rows() == [
+        (10.0,),
+        (30.0,),
+        (40.0,),
+        (None,),
+        (20.0,),
+    ]
+    assert data["n"].interpolate_by(data["t"]).to_list() == [
+        10.0,
+        30.0,
+        40.0,
+        None,
+        20.0,
+    ]
+    nearest = pk.Series("n", [None, 1, None, None, 7, None]).interpolate(
+        method="nearest"
+    )
+    assert nearest.to_list() == [None, 1, 1, 7, 7, None]

@@ -641,3 +641,33 @@ def test_nested_value_counts_and_distinct_masks_match_polars(piko, polars):
         ].is_unique().to_list()
 
     assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("every", ["1d", "3d", "2w", "1mo"])
+def test_upsample_and_time_interpolation_match_polars(piko, polars, every):
+    from datetime import date
+
+    def compute(api):
+        data = api.DataFrame(
+            {
+                "t": [
+                    date(2026, 1, 1),
+                    date(2026, 1, 1),
+                    date(2026, 1, 4),
+                    date(2026, 2, 1),
+                ],
+                "x": [1, 3, 7, 10],
+            }
+        )
+        result = data.upsample("t", every=every).with_columns(
+            x=api.col("x").interpolate_by("t")
+        )
+        return result.schema.keys(), result.rows()
+
+    piko_names, piko_rows = compute(piko)
+    polars_names, polars_rows = compute(polars)
+    assert list(piko_names) == list(polars_names)
+    assert len(piko_rows) == len(polars_rows)
+    for (a, x), (b, y) in zip(piko_rows, polars_rows):
+        assert a == b
+        assert x is None if y is None else x == pytest.approx(y)
