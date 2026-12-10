@@ -151,6 +151,10 @@ argument a distinct output name.
 
 ### `filter(predicate) → DataFrame`
 
+Pass a Boolean Series such as `orders["amount"].gt(0)`, or a list or tuple
+mask. A single mask value broadcasts. Otherwise, the mask length must match
+the frame height. False and null entries discard the row.
+
 Keep rows where a Boolean or Null expression evaluates to `True`, in their
 original order. A result of `False` or `None` drops the row.
 
@@ -553,6 +557,14 @@ before including it in a projection. `to_frame()` defaults to
 `null_count()` return scalar results. Arithmetic accepts either a scalar
 or another Series. Two Series align by position and must have equal
 lengths unless one has a single value to broadcast.
+
+Comparison methods `eq()`, `ne()`, `lt()`, `le()`, `gt()`, and `ge()`
+return a Boolean Series, preserving nulls. CPython also supports comparison
+operators such as `orders["amount"] > 0`. Use the named methods for ordered
+comparisons in Monty. Use `is_null()` or `is_not_null()`
+to test for null directly. Combine Boolean masks with `&`, `|`, and `~`.
+`Series.filter(mask)` keeps the true positions and follows the same mask
+rules as `DataFrame.filter()`.
 
 ## GroupBy
 

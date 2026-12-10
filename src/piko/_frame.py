@@ -64,6 +64,7 @@ from piko._series import (
     Series,
     _broadcast_arithmetic,
     _indices,
+    _mask_indices,
     _position,
     _series,
 )
@@ -648,10 +649,15 @@ class DataFrame:
         }
         return _frame(columns, self._schema, len(rows))
 
-    def filter(self, predicate: Expr) -> DataFrame:
-        """Keep rows where a Boolean or null expression evaluates to true."""
+    def filter(
+        self,
+        predicate: Expr | Series | list[bool | None] | tuple[bool | None, ...],
+    ) -> DataFrame:
+        """Keep rows where a Boolean expression or mask is true."""
+        if isinstance(predicate, (Series, list, tuple)):
+            return self._take(_mask_indices(predicate, self._height))
         if not isinstance(predicate, Expr):
-            raise TypeError("filter expects a Piko expression")
+            raise TypeError("filter expects a Piko expression or Boolean mask")
         if _special(predicate) or _contains_op(predicate, _REDUCTIONS):
             dtype, values, scalar = evaluate(
                 predicate, self._columns, self._schema, self._height

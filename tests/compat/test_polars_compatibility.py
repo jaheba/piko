@@ -252,3 +252,15 @@ def test_frame_arithmetic_result_schema(piko, polars, operation):
     assert list(actual.schema.items()) == [
         (name, str(dtype)) for name, dtype in expected.schema.items()
     ]
+
+
+@pytest.mark.parametrize("op", ["eq", "ne", "lt", "le", "gt", "ge"])
+def test_series_operator_filters_rows_with_nulls_and_nan(piko, polars, op):
+    def compute(api):
+        frame = api.DataFrame(
+            {"x": [float("nan"), 1.0, None, -1.0], "row": [0, 1, 2, 3]}
+        )
+        mask = getattr(frame["x"], "__" + op + "__")(api.Series([1.0]))
+        return mask.to_list(), frame.filter(mask)["row"].to_list()
+
+    assert compute(piko) == compute(polars)

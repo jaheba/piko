@@ -8,6 +8,7 @@ from piko._expr import Expr, col
 from piko._schema import (
     _DTYPES,
     _LIST_DTYPES,
+    Boolean,
     Cell,
     Scalar,
     Value,
@@ -175,7 +176,7 @@ class Series:
     def len(self) -> int:
         return len(self._values)
 
-    def _arith(self, op, other, *, reverse=False):
+    def _binary_op(self, op, other, *, reverse=False):
         if isinstance(other, Series):
             # Broadcasting a single value over an empty column yields an empty column.
             height = other.len() if self.len() == 1 else self.len()
@@ -199,41 +200,129 @@ class Series:
             )
         return _series(self.name, dtype, values)
 
+    def __bool__(self) -> bool:
+        raise TypeError("the truth value of a Series is ambiguous")
+
+    def __eq__(self, other: object) -> Series:  # ty: ignore[invalid-method-override]
+        return self.eq(other)
+
+    def __ne__(self, other: object) -> Series:  # ty: ignore[invalid-method-override]
+        return self.ne(other)
+
+    def __lt__(self, other: Series | Scalar) -> Series:
+        return self.lt(other)
+
+    def __le__(self, other: Series | Scalar) -> Series:
+        return self.le(other)
+
+    def __gt__(self, other: Series | Scalar) -> Series:
+        return self.gt(other)
+
+    def __ge__(self, other: Series | Scalar) -> Series:
+        return self.ge(other)
+
+    def eq(self, other: Series | Scalar) -> Series:
+        return self._binary_op("eq", other)
+
+    def ne(self, other: Series | Scalar) -> Series:
+        return self._binary_op("ne", other)
+
+    def lt(self, other: Series | Scalar) -> Series:
+        return self._binary_op("lt", other)
+
+    def le(self, other: Series | Scalar) -> Series:
+        return self._binary_op("le", other)
+
+    def gt(self, other: Series | Scalar) -> Series:
+        return self._binary_op("gt", other)
+
+    def ge(self, other: Series | Scalar) -> Series:
+        return self._binary_op("ge", other)
+
+    def __and__(self, other: Series | bool | None) -> Series:
+        return self._binary_op("and", other)
+
+    def __rand__(self, other: bool | None) -> Series:
+        return self._binary_op("and", other, reverse=True)
+
+    def __or__(self, other: Series | bool | None) -> Series:
+        return self._binary_op("or", other)
+
+    def __ror__(self, other: bool | None) -> Series:
+        return self._binary_op("or", other, reverse=True)
+
+    def __invert__(self) -> Series:
+        dtype, values, _ = self._evaluate("not")
+        return _series(self.name, dtype, values)
+
+    def is_null(self) -> Series:
+        dtype, values, _ = self._evaluate("is_null")
+        return _series(self.name, dtype, values)
+
+    def is_not_null(self) -> Series:
+        return ~self.is_null()
+
+    def filter(
+        self, predicate: Series | list[bool | None] | tuple[bool | None, ...]
+    ) -> Series:
+        """Keep values where the corresponding mask entry is true."""
+        return self.gather(_mask_indices(predicate, self.len()))
+
     def __add__(self, other):
-        return self._arith("add", other)
+        return self._binary_op("add", other)
 
     def __radd__(self, other):
-        return self._arith("add", other, reverse=True)
+        return self._binary_op("add", other, reverse=True)
 
     def __sub__(self, other):
-        return self._arith("sub", other)
+        return self._binary_op("sub", other)
 
     def __rsub__(self, other):
-        return self._arith("sub", other, reverse=True)
+        return self._binary_op("sub", other, reverse=True)
 
     def __mul__(self, other):
-        return self._arith("mul", other)
+        return self._binary_op("mul", other)
 
     def __rmul__(self, other):
-        return self._arith("mul", other, reverse=True)
+        return self._binary_op("mul", other, reverse=True)
 
     def __truediv__(self, other):
-        return self._arith("div", other)
+        return self._binary_op("div", other)
 
     def __rtruediv__(self, other):
-        return self._arith("div", other, reverse=True)
+        return self._binary_op("div", other, reverse=True)
 
     def __floordiv__(self, other):
-        return self._arith("floordiv", other)
+        return self._binary_op("floordiv", other)
 
     def __rfloordiv__(self, other):
-        return self._arith("floordiv", other, reverse=True)
+        return self._binary_op("floordiv", other, reverse=True)
 
     def __mod__(self, other):
-        return self._arith("mod", other)
+        return self._binary_op("mod", other)
 
     def __rmod__(self, other):
-        return self._arith("mod", other, reverse=True)
+        return self._binary_op("mod", other, reverse=True)
+
+
+def _mask_indices(predicate, height: int) -> list[int] | range:
+    if isinstance(predicate, Series):
+        if predicate.dtype != Boolean:
+            raise TypeError("filter expects a Boolean Series")
+        mask = predicate._values
+    elif isinstance(predicate, (list, tuple)) and all(
+        value is None or type(value) is bool for value in predicate
+    ):
+        mask = predicate
+    else:
+        raise TypeError("filter expects a Boolean mask")
+    if len(mask) == 1:
+        return range(height) if mask[0] is True else []
+    if len(mask) != height:
+        raise ValueError(
+            f"filter mask length {len(mask)} differs from input length {height}"
+        )
+    return [i for i, keep in enumerate(mask) if keep is True]
 
 
 def _broadcast_arithmetic(series: Series, height: int) -> list[Cell]:

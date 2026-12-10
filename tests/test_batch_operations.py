@@ -1123,3 +1123,35 @@ def test_frame_division_by_zero(pk):
     assert isinf(result[2]) and result[2] < 0
     assert result[3] is None
     assert (values // 0)["v"].to_list() == [None] * 4
+
+
+def test_series_comparisons_and_boolean_filters(pk):
+    orders = pk.DataFrame(
+        {"n": [1, None, 3, 5], "paid": [True, True, None, False]}
+    )
+    amounts = orders["n"]
+    mask = amounts.gt(1)
+    assert mask.dtype == pk.Boolean
+    assert mask.to_list() == [False, None, True, True]
+    assert orders.filter(mask).rows() == [(3, None), (5, False)]
+    assert orders.filter(mask & orders["paid"].is_not_null()).rows() == [
+        (5, False)
+    ]
+    assert amounts.filter(mask | amounts.is_null()).to_list() == [None, 3, 5]
+    assert orders.filter(~pk.Series([False])).rows() == orders.rows()
+    assert orders.filter((True, False, False, True)).rows() == [
+        (1, True),
+        (5, False),
+    ]
+    assert orders.head(0).filter(pk.Series([True])).schema == orders.schema
+    assert amounts.lt(pk.Series([3])).to_list() == [True, None, False, False]
+
+
+def test_filter_rejects_non_boolean_or_misaligned_series(piko):
+    frame = piko.DataFrame({"x": [1, 2, 3]})
+    assert "Boolean Series" in error_message(
+        TypeError, lambda: frame.filter(piko.Series([1, 0, 1]))
+    )
+    assert "filter mask length 2" in error_message(
+        ValueError, lambda: frame.filter(piko.Series([True, False]))
+    )

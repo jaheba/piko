@@ -201,6 +201,18 @@ def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
 
 
 def _eager_column(op, left, left_type, right, right_type):
+    if op in _COMPARISONS:
+        # Eager comparisons use the same total ordering and nulls as expressions.
+        if left_type not in _NUMERIC_TYPES or right_type not in _NUMERIC_TYPES:
+            _binary_type(op, left_type, right_type)
+        compare = _comparison(op, left_type, right_type)
+        return "Boolean", [
+            None if a is None or b is None else compare(a, b)
+            for a, b in zip(left, right)
+        ]
+    if op in ("and", "or"):
+        dtype = _binary_type(op, left_type, right_type)
+        return dtype, [_binary(op, a, b) for a, b in zip(left, right)]
     dtype = _eager_arithmetic_type(op, left_type, right_type)
     if dtype in ("Int64", "Float64") and op in ("add", "sub", "mul"):
         return dtype, _arithmetic_column(op, left, right, dtype)
