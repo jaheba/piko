@@ -34,12 +34,23 @@ Aggregations skip nulls. The sum of an all-null group is zero and its mean is nu
 
 ## Agent workflows
 
-[Ten runnable examples](examples/agent_workflows.py) cover invoice reconciliation, ticket triage, tool costs, model
-evaluations, latency regressions, stock reorders, missing evidence, failed runs, currency normalization, and search
-ranking. Each function starts with the columns returned by a tool and produces rows an agent can act on.
+Each example starts with sample columns returned by a tool and prints rows an agent can act on.
+
+- [Invoice reconciliation](examples/invoice_reconciliation.py)
+- [Ticket triage](examples/ticket_triage.py)
+- [Tool costs](examples/tool_costs.py)
+- [Model evaluations](examples/model_evals.py)
+- [Latency regressions](examples/latency_regressions.py)
+- [Stock reorders](examples/stock_reorders.py)
+- [Missing evidence](examples/missing_evidence.py)
+- [Failed runs](examples/failed_runs.py)
+- [Currency normalization](examples/normalized_expenses.py)
+- [Search ranking](examples/search_evidence.py)
+
+Run any example from the repository root.
 
 ```sh
-PYTHONPATH=src:. python -c 'from examples.agent_workflows import run_examples; from pprint import pprint; pprint(run_examples())'
+PYTHONPATH=src python examples/invoice_reconciliation.py
 ```
 
 ## Run the tests

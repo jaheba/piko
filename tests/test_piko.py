@@ -6,61 +6,63 @@ from pathlib import Path
 
 class FrameCases:
     def test_agent_workflows(self):
-        source = Path(__file__).resolve().parents[1] / 'examples' / 'agent_workflows.py'
-        self.assertEqual(
-            self.run_code(source.read_text(), 'run_examples()'),
-            {
-                'invoice_reconciliation': [
-                    {'invoice': 'B', 'delta_cents': 250},
-                    {'invoice': 'C', 'delta_cents': -100},
-                ],
-                'ticket_triage': [
-                    {'ticket': 'T5', 'severity': 4, 'age_hours': 36},
-                    {'ticket': 'T2', 'severity': 4, 'age_hours': 30},
-                    {'ticket': 'T1', 'severity': 2, 'age_hours': 48},
-                ],
-                'tool_costs': [
-                    {
-                        'tool': 'search',
-                        'cost_cents': 15,
-                        'calls': 5,
-                        'cents_per_call': 3.0,
-                    },
-                    {
-                        'tool': 'extract',
-                        'cost_cents': 4,
-                        'calls': 1,
-                        'cents_per_call': 4.0,
-                    },
-                ],
-                'model_evals': [
-                    {'model': 'large', 'mean_score': 1.0},
-                    {'model': 'small', 'mean_score': 0.75},
-                ],
-                'latency_regressions': [{'endpoint': '/search', 'latency_ratio': 1.6}],
-                'stock_reorders': [{'sku': 'cable', 'reorder_units': 7}],
-                'missing_evidence': [
-                    {'claim': 'B', 'source_url': None, 'quote': 'Excerpt B'},
-                    {
-                        'claim': 'C',
-                        'source_url': 'https://example.test/c',
-                        'quote': None,
-                    },
-                ],
-                'failed_runs': [
-                    {'workflow': 'extract', 'failed_seconds': 60},
-                    {'workflow': 'sync', 'failed_seconds': 35},
-                ],
-                'normalized_expenses': [
-                    {'category': 'compute', 'total_usd': 110.0},
-                    {'category': 'storage', 'total_usd': 10.0},
-                ],
-                'search_evidence': [
-                    {'document': 'doc-a', 'score': 0.875},
-                    {'document': 'doc-b', 'score': 0.8125},
-                ],
-            },
-        )
+        examples = Path(__file__).resolve().parents[1] / 'examples'
+        expected = {
+            'invoice_reconciliation': [
+                {'invoice': 'B', 'delta_cents': 250},
+                {'invoice': 'C', 'delta_cents': -100},
+            ],
+            'ticket_triage': [
+                {'ticket': 'T5', 'severity': 4, 'age_hours': 36},
+                {'ticket': 'T2', 'severity': 4, 'age_hours': 30},
+                {'ticket': 'T1', 'severity': 2, 'age_hours': 48},
+            ],
+            'tool_costs': [
+                {
+                    'tool': 'search',
+                    'cost_cents': 15,
+                    'calls': 5,
+                    'cents_per_call': 3.0,
+                },
+                {
+                    'tool': 'extract',
+                    'cost_cents': 4,
+                    'calls': 1,
+                    'cents_per_call': 4.0,
+                },
+            ],
+            'model_evals': [
+                {'model': 'large', 'mean_score': 1.0},
+                {'model': 'small', 'mean_score': 0.75},
+            ],
+            'latency_regressions': [{'endpoint': '/search', 'latency_ratio': 1.6}],
+            'stock_reorders': [{'sku': 'cable', 'reorder_units': 7}],
+            'missing_evidence': [
+                {'claim': 'B', 'source_url': None, 'quote': 'Excerpt B'},
+                {
+                    'claim': 'C',
+                    'source_url': 'https://example.test/c',
+                    'quote': None,
+                },
+            ],
+            'failed_runs': [
+                {'workflow': 'extract', 'failed_seconds': 60},
+                {'workflow': 'sync', 'failed_seconds': 35},
+            ],
+            'normalized_expenses': [
+                {'category': 'compute', 'total_usd': 110.0},
+                {'category': 'storage', 'total_usd': 10.0},
+            ],
+            'search_evidence': [
+                {'document': 'doc-a', 'score': 0.875},
+                {'document': 'doc-b', 'score': 0.8125},
+            ],
+        }
+
+        for name, rows in expected.items():
+            with self.subTest(example=name):
+                source = (examples / f'{name}.py').read_text()
+                self.assertEqual(self.run_code(source, 'result'), rows)
 
     def test_select_and_filter(self):
         actual = self.run_code(
