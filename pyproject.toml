@@ -4,7 +4,7 @@ version = "0.0.1"
 description = "A small dataframe library for CPython and Monty"
 readme = "README.md"
 authors = [{ name = "Jasper Zschiegner", email = "piko@jaheba.dev" }]
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 dependencies = []
 
 [dependency-groups]

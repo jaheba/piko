@@ -60,7 +60,7 @@ uv run python examples/invoice_reconciliation.py
 
 ## Run the tests
 
-Piko supports Python 3.10 and newer. The test suite runs on CPython and includes Polars comparisons.
+Piko supports Python 3.14 and newer. The test suite runs on CPython and includes Polars comparisons.
 
 ```sh
 uv run pytest

@@ -1,11 +1,13 @@
 """Eager dataframes and grouped operations."""
 
-from piko._eval import _compile
+from typing import cast
+
+from piko._eval import _compile, _Reader
 from piko._expr import Expr, _output_name, col
-from piko._schema import _name, _scalar_type
+from piko._schema import Columns, Scalar, _name, _scalar_type
 
 
-def _frame(columns, schema, height):
+def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     """Build a result with its computed schema, even when it has no rows."""
     frame = DataFrame({})
     frame._columns = columns
@@ -20,7 +22,7 @@ class DataFrame:
     Transformations return new frames and preserve the input frame.
     """
 
-    def __init__(self, data):
+    def __init__(self, data: dict[str, list[Scalar] | tuple[Scalar, ...]]) -> None:
         """Build a frame from a dictionary of names to equal-length lists or tuples.
 
         Each column accepts one type among bool, signed 64-bit int, float,
@@ -30,8 +32,8 @@ class DataFrame:
             raise TypeError(
                 'DataFrame expects a dict of column names to lists or tuples'
             )
-        self._columns = {}
-        self._schema = {}
+        self._columns: Columns = {}
+        self._schema: dict[str, str] = {}
         self._height = 0
         for name, values in data.items():
             _name(name)
@@ -50,7 +52,7 @@ class DataFrame:
             self._schema[name] = dtype
             self._columns[name] = list(values)
 
-    def _keys(self, columns):
+    def _keys(self, columns: tuple[str, ...]) -> None:
         """Require one or more exact column names present in the frame."""
         if not columns:
             raise ValueError('expected at least one column name')
@@ -61,11 +63,16 @@ class DataFrame:
                     f'unknown column {name!r}. Available columns: {list(self._schema)}'
                 )
 
-    def _project(self, expressions, columns, schema):
+    def _project(
+        self,
+        expressions: tuple[str | Expr, ...],
+        columns: Columns,
+        schema: dict[str, str],
+    ) -> DataFrame:
         """Evaluate expressions against the original frame and update the output columns."""
         if not expressions:
             raise ValueError('expected at least one column expression')
-        seen = set()
+        seen: set[str] = set()
         for expr in expressions:
             if isinstance(expr, str):
                 expr = col(expr)
@@ -80,7 +87,7 @@ class DataFrame:
             schema[name] = dtype
         return _frame(columns, schema, self._height)
 
-    def select(self, *columns):
+    def select(self, *columns: str | Expr) -> DataFrame:
         """Return the requested columns or expressions in the order given.
 
         Pass column names or expressions. Use `alias()` to give computed
@@ -88,21 +95,21 @@ class DataFrame:
         """
         return self._project(columns, {}, {})
 
-    def with_columns(self, *columns):
+    def with_columns(self, *columns: str | Expr) -> DataFrame:
         """Add or replace columns given by names or expressions.
 
         Every expression in a single call reads from the original frame.
         """
         return self._project(columns, self._columns.copy(), self._schema.copy())
 
-    def _take(self, rows):
+    def _take(self, rows: list[int] | range) -> DataFrame:
         """Gather rows in the given index order while retaining the schema."""
         columns = {
             name: [values[i] for i in rows] for name, values in self._columns.items()
         }
         return _frame(columns, self._schema, len(rows))
 
-    def filter(self, predicate):
+    def filter(self, predicate: Expr) -> DataFrame:
         """Keep rows where a Boolean or null expression evaluates to true."""
         if not isinstance(predicate, Expr):
             raise TypeError(
@@ -115,7 +122,7 @@ class DataFrame:
             [i for i in range(self._height) if read(self._columns, i) is True]
         )
 
-    def sort(self, *columns, descending=False):
+    def sort(self, *columns: str, descending: bool = False) -> DataFrame:
         """Sort by the given column names, with the first name as the primary key.
 
         The sort is stable and uses the same direction for every key.
@@ -129,32 +136,36 @@ class DataFrame:
             values = self._columns[name]
             present = [i for i in rows if values[i] is not None]
             missing = [i for i in rows if values[i] is None]
-            present.sort(key=lambda i: values[i], reverse=descending)
+            # Only the non-null rows participate in the sort.
+            present.sort(
+                key=lambda i: cast('bool | int | float | str', values[i]),
+                reverse=descending,
+            )
             rows = present + missing
         return self._take(rows)
 
-    def head(self, n=5):
+    def head(self, n: int = 5) -> DataFrame:
         """Return up to the first `n` rows, where `n` is a non-negative integer."""
         if type(n) is not int or n < 0:
             raise ValueError('head expects a non-negative integer')
         return self._take(range(min(n, self._height)))
 
-    def group_by(self, *columns):
+    def group_by(self, *columns: str) -> GroupBy:
         """Group rows by one or more distinct column names for aggregation."""
         self._keys(columns)
         if len(set(columns)) != len(columns):
             raise ValueError('group_by expects distinct column names')
         return GroupBy(self, columns)
 
-    def schema(self):
+    def schema(self) -> dict[str, str]:
         """Return a copy of the mapping from column names to type names."""
         return self._schema.copy()
 
-    def rows(self):
+    def rows(self) -> list[dict[str, Scalar]]:
         """Return every row as a dictionary, like `to_dicts()`."""
         return self.to_dicts()
 
-    def to_dicts(self):
+    def to_dicts(self) -> list[dict[str, Scalar]]:
         """Return all rows as dictionaries in frame order, with nulls as `None`."""
         return [
             {name: values[i] for name, values in self._columns.items()}
@@ -165,12 +176,12 @@ class DataFrame:
 class GroupBy:
     """A grouped dataframe created by `DataFrame.group_by()`."""
 
-    def __init__(self, frame, keys):
+    def __init__(self, frame: DataFrame, keys: tuple[str, ...]) -> None:
         """Store the input frame and its grouping keys for aggregation."""
         self._frame = frame
         self._keys = keys
 
-    def agg(self, **columns):
+    def agg(self, **columns: Expr) -> DataFrame:
         """Evaluate named expressions and return one row per group in first-seen order.
 
         The output starts with the grouping columns. Keyword names label
@@ -181,7 +192,7 @@ class GroupBy:
             raise ValueError('expected at least one named aggregation')
         frame = self._frame
         schema = {name: frame._schema[name] for name in self._keys}
-        readers = {}
+        readers: dict[str, _Reader] = {}
         for name, expr in columns.items():
             _name(name)
             if name in schema:
@@ -190,11 +201,11 @@ class GroupBy:
                 raise TypeError('agg expects a Piko expression')
             schema[name], readers[name] = _compile(expr, frame._schema, grouped=True)
 
-        groups = {}
+        groups: dict[tuple[Scalar, ...], list[int]] = {}
         for i in range(frame._height):
             key = tuple(frame._columns[name][i] for name in self._keys)
             groups.setdefault(key, []).append(i)
-        data = {name: [] for name in schema}
+        data: Columns = {name: [] for name in schema}
         for key, rows in groups.items():
             for name, value in zip(self._keys, key):
                 data[name].append(value)

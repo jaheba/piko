@@ -1,6 +1,13 @@
 """Compile expressions into typed readers for rows or groups."""
 
-from piko._schema import _check_int, _scalar_type
+# Monty exposes Callable through typing.
+from typing import Callable, cast  # noqa: UP035
+
+from piko._expr import Expr
+from piko._schema import Columns, Scalar, _check_int, _scalar_type
+
+_Reader = Callable[[Columns, int | list[int]], Scalar]
+_NumericReader = Callable[[Columns, int], int | float | None]
 
 _COMPARISONS = ('eq', 'ne', 'lt', 'le', 'gt', 'ge')
 
@@ -8,7 +15,7 @@ _COMPARISONS = ('eq', 'ne', 'lt', 'le', 'gt', 'ge')
 _NUMERIC = ('Int64', 'Float64', 'Null')
 
 
-def _binary_type(op, left, right):
+def _binary_type(op: str, left: str, right: str) -> str:
     """Resolve the result dtype or reject incompatible operand dtypes."""
     if op in ('and', 'or'):
         if left in ('Boolean', 'Null') and right in ('Boolean', 'Null'):
@@ -29,7 +36,7 @@ def _binary_type(op, left, right):
     raise TypeError(f'cannot apply {op} to {left} and {right}')
 
 
-def _binary(op, left, right):
+def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
     """Apply a validated binary operation to two scalar values."""
     # A decisive Boolean operand takes precedence over null propagation.
     if op == 'and' and (left is False or right is False):
@@ -39,26 +46,27 @@ def _binary(op, left, right):
     if left is None or right is None:
         return None
 
+    # Compilation validates the operand pair before these operators run.
     if op == 'add':
-        result = left + right
+        result = left + right  # type: ignore
     elif op == 'sub':
-        result = left - right
+        result = left - right  # type: ignore
     elif op == 'mul':
-        result = left * right
+        result = left * right  # type: ignore
     elif op == 'div':
-        return left / right
+        return left / right  # type: ignore
     elif op == 'eq':
         return left == right
     elif op == 'ne':
         return left != right
     elif op == 'lt':
-        return left < right
+        return left < right  # type: ignore
     elif op == 'le':
-        return left <= right
+        return left <= right  # type: ignore
     elif op == 'gt':
-        return left > right
+        return left > right  # type: ignore
     elif op == 'ge':
-        return left >= right
+        return left >= right  # type: ignore
     elif op == 'and':
         return left and right
     else:
@@ -69,7 +77,13 @@ def _binary(op, left, right):
     return result
 
 
-def _reduce(op, read, columns, rows, dtype):
+def _reduce(
+    op: str,
+    read: _NumericReader,
+    columns: Columns,
+    rows: list[int],
+    dtype: str,
+) -> int | float | None:
     """Reduce the non-null values read from the rows in a group."""
     total = 0.0 if dtype == 'Float64' else 0
     count = 0
@@ -85,7 +99,9 @@ def _reduce(op, read, columns, rows, dtype):
     return total
 
 
-def _compile(expr, schema, grouped=False):
+def _compile(
+    expr: Expr, schema: dict[str, str], grouped: bool = False
+) -> tuple[str, _Reader]:
     """Return the inferred dtype and a callable for a schema-checked expression.
 
     The callable takes the frame's column data and either a single row index
@@ -94,43 +110,53 @@ def _compile(expr, schema, grouped=False):
     op = expr._op
     args = expr._args
     if op == 'col':
-        name = args[0]
+        name = cast(str, args[0])
         if name not in schema:
             raise ValueError(
                 f'unknown column {name!r}. Available columns: {list(schema)}'
             )
         if grouped:
             raise ValueError(f'column {name!r} in agg() needs sum() or mean()')
-        return schema[name], lambda columns, row: columns[name][row]
+
+        def read_column(columns: Columns, row: int) -> Scalar:
+            return columns[name][row]
+
+        # A column reference can only be evaluated in row mode.
+        return schema[name], cast('_Reader', read_column)
     if op == 'lit':
-        value = args[0]
+        value = cast('Scalar', args[0])
         return _scalar_type(value), lambda columns, row: value
     if op == 'alias':
-        return _compile(args[0], schema, grouped)
+        return _compile(cast(Expr, args[0]), schema, grouped)
     if op in ('sum', 'mean'):
         if not grouped:
             raise ValueError(f'{op}() requires group_by().agg()')
-        dtype, read = _compile(args[0], schema)
+        dtype, read = _compile(cast(Expr, args[0]), schema)
         if dtype not in _NUMERIC:
             raise TypeError(f'{op}() requires a numeric expression')
         dtype = 'Float64' if op == 'mean' or dtype == 'Float64' else 'Int64'
-        return dtype, lambda columns, rows: _reduce(op, read, columns, rows, dtype)
+        read_number = cast('_NumericReader', read)
+
+        def read_group(columns: Columns, rows: list[int]) -> Scalar:
+            return _reduce(op, read_number, columns, rows, dtype)
+
+        return dtype, cast('_Reader', read_group)
     if op == 'not':
-        dtype, read = _compile(args[0], schema, grouped)
+        dtype, read = _compile(cast(Expr, args[0]), schema, grouped)
         if dtype not in ('Boolean', 'Null'):
             raise TypeError(f'cannot invert {dtype}')
         return 'Boolean', lambda columns, row: _invert(read(columns, row))
     if op == 'is_null':
-        _, read = _compile(args[0], schema, grouped)
+        _, read = _compile(cast(Expr, args[0]), schema, grouped)
         return 'Boolean', lambda columns, row: read(columns, row) is None
-    left_type, left = _compile(args[0], schema, grouped)
-    right_type, right = _compile(args[1], schema, grouped)
+    left_type, left = _compile(cast(Expr, args[0]), schema, grouped)
+    right_type, right = _compile(cast(Expr, args[1]), schema, grouped)
     dtype = _binary_type(op, left_type, right_type)
     return dtype, lambda columns, row: _binary(
         op, left(columns, row), right(columns, row)
     )
 
 
-def _invert(value):
+def _invert(value: Scalar) -> bool | None:
     """Negate a Boolean scalar while preserving null."""
     return None if value is None else not value
