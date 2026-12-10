@@ -56,7 +56,12 @@ as a row index sequence or a string Series as a column selector. On CPython,
 named column slices include the end column, as in `df[:, "region":"amount"]`.
 Monty requires integer or omitted slice boundaries.
 
-`gather(indices)` gathers rows and preserves duplicates and request order.
+`gather(indices, *, null_on_oob=False)` gathers rows in request order and
+preserves duplicates. Supply an integer, a sequence, an integer Series, or
+an expression that produces integer positions. A null index produces a
+row of nulls. Set `null_on_oob=True` to do the same for out-of-bounds indices.
+`gather_every(n, offset=0)` takes every nth row starting at a non-negative
+offset.
 `row(index, named=False)` returns one tuple or, with `named=True`, a
 dictionary. `item(row, column)` returns one cell. Omitting both indices
 requires a 1 by 1 frame. `height`, `width`, and `dtypes` expose frame
@@ -512,6 +517,10 @@ order, including `10 - x` and `100 / x`.
 | `expr.is_between(lower, upper, closed="both")` | Select a range. Other boundary modes are `left`, `right`, and `none`. |
 | `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. |
 
+Piko also accepts `when(predicate=expr)` as a single predicate for
+compatibility with earlier releases. Use a positional equality expression
+when matching a column named `predicate`.
+
 ### Filling and replacing values
 
 `fill_null(value=...)` takes a literal or expression. Use
@@ -612,6 +621,21 @@ pk.element().struct.field("quantity").gt(0))` retains positive-quantity
 items while preserving the original row count. A null list stays null.
 Ordinary transformations preserve an empty list, while reductions such as
 `sum()` can produce a single value even from an empty list.
+
+### Positional expressions
+
+`expr.gather(indices, *, null_on_oob=False)` takes positions as a column,
+preserving order and duplicates. Indices may be integers, integer
+sequences, an integer Series, or an integer expression. Negative indices
+count from the end. Null indices produce null values. Out-of-bounds
+positions raise an error unless `null_on_oob=True`.
+
+`expr.get(index, *, null_on_oob=False)` takes one position as a scalar.
+Use a single integer or a scalar expression such as `pk.col("index").first()`.
+`expr.gather_every(n, offset=0)` returns every nth value starting at
+`offset`. In a grouped aggregation, positions are relative to each group.
+Piko retains the source dtype inside the lists produced by an empty
+grouped gather, where Polars can infer `List(Null)`.
 
 ### Value frequencies
 
@@ -783,8 +807,10 @@ the same type inference as `DataFrame`. An explicit dtype casts values,
 and `strict=False` with an explicit dtype replaces failed casts with null.
 
 Use an integer index or `item(index)` for a single Python value. A slice
-or index sequence returns a Series. `gather(indices)` keeps the supplied
-positions in order. `to_list()` returns independent Python values,
+or index sequence returns a Series. `gather(indices, null_on_oob=False)`
+keeps the supplied positions in order and supports null indices and
+integer expressions. `gather_every(n, offset=0)` takes positions at a
+regular step. `to_list()` returns independent Python values,
 including copies of list cells. Use `series.len()` on CPython or Monty.
 CPython also supports `len(series)`. Direct iteration is available on
 CPython and on Monty builds with support for user-defined iterators.

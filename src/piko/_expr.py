@@ -2,6 +2,7 @@
 
 from typing import Literal, cast
 
+from piko._positions import _stride
 from piko._schema import Scalar, _name
 
 _EXTRA_REDUCTIONS = (
@@ -385,6 +386,28 @@ class Expr:
 
     def filter(self, predicate: Expr) -> Expr:
         return Expr("filter_values", self, predicate)
+
+    def gather(self, indices, *, null_on_oob: bool = False) -> Expr:
+        """Gather values by a sequence of positions or an index expression."""
+        from piko._series import Series
+
+        if isinstance(indices, Series):
+            if indices.dtype != "Int64":
+                raise TypeError("gather requires integer indices")
+            source = tuple(indices._values)
+        elif isinstance(indices, (list, tuple, range)):
+            source = tuple(indices)
+        else:
+            source = _into_expr(indices)
+        return Expr("gather", self, source, null_on_oob)
+
+    def get(self, index: int | Expr, *, null_on_oob: bool = False) -> Expr:
+        """Take one position as a scalar in each partition."""
+        return Expr("get", self, _into_expr(index), null_on_oob)
+
+    def gather_every(self, n: int, offset: int = 0) -> Expr:
+        """Take every nth value starting at offset."""
+        return Expr("gather_every", self, _stride(n, offset))
 
     def is_in(
         self, other: list | tuple | set | Expr, *, nulls_equal: bool = False

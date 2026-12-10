@@ -5,6 +5,12 @@ from typing import Iterator  # noqa: UP035
 
 from piko._eval import _eager_column
 from piko._expr import _UNSET, Expr, _column
+from piko._positions import (
+    _gather_positions,
+    _gather_values,
+    _position,
+    _stride,
+)
 from piko._schema import (
     Boolean,
     Cell,
@@ -18,14 +24,6 @@ from piko._schema import (
 )
 from piko._stats import _column_distinct_mask, _value_counts
 from piko._vector import evaluate
-
-
-def _position(index: int, size: int) -> int:
-    if type(index) is not int:
-        raise TypeError("indices must be integers")
-    if not -size <= index < size:
-        raise IndexError(f"index {index} is out of bounds for length {size}")
-    return index % size
 
 
 def _indices(
@@ -101,10 +99,25 @@ class Series:
             return _export_cell(self._values[_position(key, self.len())])
         return self.gather(key)
 
-    def gather(self, indices) -> Series:
+    def gather(self, indices, *, null_on_oob: bool = False) -> Series:
         """Return values selected by position, keeping the dtype."""
-        rows = _indices(indices, self.len())
-        return _series(self.name, self.dtype, [self._values[i] for i in rows])
+        if isinstance(indices, (Expr, str)):
+            return (
+                self.to_frame()
+                .gather(indices, null_on_oob=null_on_oob)
+                .to_series()
+                .alias(self.name)
+            )
+        if isinstance(indices, Series):
+            indices = indices._values
+        rows = _gather_positions(indices, self.len(), null_on_oob)
+        return _series(
+            self.name, self.dtype, _gather_values(self._values, rows)
+        )
+
+    def gather_every(self, n: int, offset: int = 0) -> Series:
+        """Take every nth value starting at offset."""
+        return _series(self.name, self.dtype, self._values[_stride(n, offset)])
 
     def item(self, index: int | None = None) -> Value:
         if index is None:

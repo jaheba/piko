@@ -41,6 +41,11 @@ from piko._join import (
     _join_keys,
 )
 from piko._order import _sort_indices
+from piko._positions import (
+    _gather_positions,
+    _gather_values,
+    _stride,
+)
 from piko._schema import (
     _DTYPES,
     _NUMERIC_TYPES,
@@ -71,7 +76,6 @@ from piko._series import (
     _broadcast_arithmetic,
     _indices,
     _mask_indices,
-    _position,
     _series,
 )
 from piko._stats import _distinct_mask
@@ -1665,9 +1669,33 @@ class DataFrame:
             list(self._columns)[_position(index, self.width)]
         )
 
-    def gather(self, indices) -> DataFrame:
+    def gather(self, indices, *, null_on_oob: bool = False) -> DataFrame:
         """Select rows by position, preserving duplicates and input order."""
-        return self._take(_indices(indices, self._height))
+        if isinstance(indices, (str, Expr)):
+            keys = _expand(_expression(indices), self._schema)
+            if len(keys) != 1:
+                raise ValueError("gather expects exactly one index expression")
+            dtype, indices, _ = evaluate(
+                keys[0], self._columns, self._schema, self._height
+            )
+            if dtype != Int64:
+                raise TypeError("gather requires integer indices")
+        elif isinstance(indices, Series):
+            indices = indices._values
+
+        rows = _gather_positions(indices, self._height, null_on_oob)
+        return _frame(
+            {
+                name: _gather_values(values, rows)
+                for name, values in self._columns.items()
+            },
+            self._schema,
+            len(rows),
+        )
+
+    def gather_every(self, n: int, offset: int = 0) -> DataFrame:
+        """Take every nth row starting at offset."""
+        return self._take(range(self._height)[_stride(n, offset)])
 
     def row(
         self, index: int, *, named: bool = False

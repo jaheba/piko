@@ -730,3 +730,24 @@ def test_conditional_chains_match_polars(piko, polars):
         ).rows()
 
     assert categorize(piko) == categorize(polars)
+
+
+def test_positional_selection_matches_polars(piko, polars):
+    def select(api):
+        frame = api.DataFrame(
+            {
+                "code": ["A", "B", "C", "D", "E"],
+                "index": [3, 0, None, -8, -1],
+            }
+        )
+        code = api.col("code")
+        return (
+            frame.gather("index", null_on_oob=True).rows(),
+            frame.gather(api.lit(-1)).rows(),
+            frame.select(code.get(api.col("index").first())).rows(),
+            frame.select(code.gather(api.Series([3, -1, 0]))).rows(),
+            frame.gather_every(3, 2).rows(),
+            frame["code"].gather([0, None, 12], null_on_oob=True).to_list(),
+        )
+
+    assert select(piko) == select(polars)

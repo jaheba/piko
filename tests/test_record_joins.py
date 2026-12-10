@@ -778,3 +778,70 @@ def test_interpolate_nonuniform_coordinates_restores_input_order(pk):
         method="nearest"
     )
     assert nearest.to_list() == [None, 1, 1, 7, 7, None]
+
+
+def test_gather_accepts_index_columns_nulls_and_strides(pk):
+    frame = pk.DataFrame(
+        {"name": ["a", "b", "c", "d"], "index": [-1, None, 7, 0]}
+    )
+    expected = [("d", 0), (None, None), (None, None), ("a", -1)]
+    assert frame.gather("index", null_on_oob=True).rows() == expected
+    assert frame.select(
+        pk.col("name").gather("index", null_on_oob=True)
+    ).to_series().to_list() == ["d", None, None, "a"]
+    assert frame["name"].gather(
+        [-1, 0, None, -5], null_on_oob=True
+    ).to_list() == [
+        "d",
+        "a",
+        None,
+        None,
+    ]
+
+    assert frame.gather_every(2, 1).rows() == [("b", None), ("d", 0)]
+    assert frame["name"].gather_every(3).to_list() == ["a", "d"]
+    assert frame.select(pk.col("name").gather_every(2, 1)).rows() == [
+        ("b",),
+        ("d",),
+    ]
+    assert frame.gather_every(4, 9).schema == frame.schema
+
+
+def test_gather_and_get_use_partition_relative_positions(pk):
+    frame = pk.DataFrame(
+        {"group": ["x", "y", "x", "x"], "n": [5, 6, 8, 3], "i": [1, 0, 0, -1]}
+    )
+    value = pk.col("n")
+    aggregations = [
+        value.gather([0, -1, None]).alias("ends"),
+        value.get(pk.col("i").first()).alias("picked"),
+        value.get(10, null_on_oob=True).alias("missing"),
+        value.gather_every(2).alias("every_other"),
+    ]
+    grouped = frame.group_by("group", maintain_order=True).agg(aggregations)
+    assert grouped.rows() == [
+        ("x", [5, 3, None], 8, None, [5, 3]),
+        ("y", [6, 6, None], 6, None, [6]),
+    ]
+    empty = frame.head(0).group_by("group").agg(aggregations)
+    assert empty.columns == grouped.columns
+    assert empty.rows() == []
+
+
+def test_gather_reports_invalid_indices_without_a_fallback(piko):
+    frame = piko.DataFrame({"n": [2, 4], "bad": ["a", "b"]})
+    empty = frame.head(0).group_by("bad").agg(piko.col("n").gather([0]))
+    assert empty.schema == {"bad": piko.String, "n": piko.List(piko.Int64)}
+
+    assert "out of bounds" in error_message(
+        IndexError, lambda: frame.gather([2])
+    )
+    assert "integer indices" in error_message(
+        TypeError, lambda: frame.select(piko.col("n").gather("bad"))
+    )
+    assert "scalar index" in error_message(
+        ValueError, lambda: frame.select(piko.col("n").get("n"))
+    )
+    assert "positive integer step" in error_message(
+        ValueError, lambda: frame.gather_every(0)
+    )

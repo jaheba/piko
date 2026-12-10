@@ -16,6 +16,7 @@ from piko._expr import (
 )
 from piko._interpolate import _interpolate_values
 from piko._order import _changes, _ordered, _sort_indices
+from piko._positions import _gather_positions, _gather_values
 from piko._schema import (
     _cell_key,
     _is_list,
@@ -33,6 +34,7 @@ _ORDERED = (
     "fill_strategy",
 )
 _CHANGES = ("diff", "pct_change")
+_GATHER = ("gather", "get", "gather_every")
 _ELEMENTWISE = (
     *_HORIZONTAL,
     "coalesce",
@@ -64,6 +66,7 @@ def _special(expr):
         or op in ("value_counts", "interpolate", "interpolate_by")
         or op in _ORDERED
         or op in _CHANGES
+        or op in _GATHER
         or op in _ELEMENTWISE
         or op in ("over", "filter_values", "replace")
         or op.startswith(("str_", "dt_", "list_"))
@@ -72,11 +75,13 @@ def _special(expr):
 
 
 def _scalar(expr):
-    if expr._op in _REDUCTIONS:
+    if expr._op in _REDUCTIONS or expr._op == "get":
         return True
     if expr._op in ("col", "over", "filter_values") or expr._op in (
         *_ORDERED,
         *_CHANGES,
+        "gather",
+        "gather_every",
     ):
         return False
     return all(_scalar(arg) for arg in expr._args if isinstance(arg, Expr))
@@ -192,6 +197,23 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         evaluate(child, columns, schema, height, schema_only=schema_only)
         for child in children
     ]
+    if op in _GATHER:
+        dtype, values, _ = operands[0]
+        if op == "gather_every":
+            return dtype, values[args[1]], False
+        indices = args[1]
+        scalar = op == "get"
+        if isinstance(indices, Expr):
+            index_type, indices, one_index = operands[1]
+            if index_type != "Int64":
+                raise TypeError("gather requires integer indices")
+            if scalar and not one_index:
+                raise ValueError("get requires a scalar index expression")
+
+        rows = _gather_positions(
+            [] if schema_only else indices, len(values), args[2]
+        )
+        return dtype, _gather_values(values, rows), scalar
     if op == "interpolate":
         dtype, values, scalar = operands[0]
         return (*_interpolate_values(dtype, values, method=args[1]), scalar)
