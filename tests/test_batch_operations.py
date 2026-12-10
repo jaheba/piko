@@ -1,6 +1,46 @@
 from tests._assertions import error_message
 
 
+def test_column_validation_checks_values_after_dtype_is_inferred(piko):
+    minimum = -(2**63)
+    maximum = 2**63 - 1
+    frame = piko.DataFrame(
+        {
+            "id": (None, minimum, None, maximum),
+            "active": [None, True, None, False],
+            "missing": [None] * 4,
+        }
+    )
+
+    assert frame.schema == {
+        "id": piko.Int64,
+        "active": piko.Boolean,
+        "missing": piko.Null,
+    }
+    assert frame.rows() == [
+        (None, None, None),
+        (minimum, True, None),
+        (None, None, None),
+        (maximum, False, None),
+    ]
+
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: piko.DataFrame({"id": [1, None, maximum + 1]})
+    )
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: piko.DataFrame({"ids": [[1, minimum - 1]]})
+    )
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: piko.DataFrame({"id": [1.0, maximum + 1]})
+    )
+    assert "mixed types" in error_message(
+        ValueError, lambda: piko.DataFrame({"id": [None, 1, None, True]})
+    )
+    assert "expected a bool, int, float, str, or None" in error_message(
+        TypeError, lambda: piko.DataFrame({"id": [1, {}]})
+    )
+
+
 def test_select_reuses_existing_columns(piko):
     frame = piko.DataFrame({"id": [1, 2], "tags": [["a"], None]})
     tags = piko.col("tags")

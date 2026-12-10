@@ -77,13 +77,20 @@ def _scalar_type(value: object) -> str:
 def _column_type(name: str, values: list[Scalar] | tuple[Scalar, ...]) -> str:
     """Infer a column type and reject mixed non-null values."""
     dtype = Null
+    expected_type = None
     for value in values:
-        current = _scalar_type(value)
-        if current == Null:
+        if value is None:
             continue
-        if dtype != Null and dtype != current:
-            raise ValueError(f"column {name!r} contains mixed types")
-        dtype = current
+
+        current_type = type(value)
+        if current_type is not expected_type:
+            # Validate an unfamiliar type before reporting a mixed column.
+            dtype = _scalar_type(value)
+            if expected_type is not None:
+                raise ValueError(f"column {name!r} contains mixed types")
+            expected_type = current_type
+        elif current_type is int and not _INT64_MIN <= value <= _INT64_MAX:
+            _check_int(value)
     return dtype
 
 
