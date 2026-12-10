@@ -7,6 +7,8 @@ from piko._expr import coalesce as coalesce
 from piko._expr import col as col
 from piko._expr import len as len
 from piko._expr import lit as lit
+from piko._expr import mean_horizontal as mean_horizontal
+from piko._expr import sum_horizontal as sum_horizontal
 from piko._expr import when as when
 from piko._frame import DataFrame as DataFrame
 from piko._frame import GroupBy as GroupBy
@@ -48,8 +50,10 @@ __all__ = [
     "from_dicts",
     "len",
     "lit",
+    "mean_horizontal",
     "read_csv",
     "read_json",
     "selectors",
+    "sum_horizontal",
     "when",
 ]

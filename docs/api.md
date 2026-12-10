@@ -104,8 +104,37 @@ also accepted as a keyword for the input iterable.
 | `"vertical"` (default) | Require identical ordered schemas. Leading schema-less empty frames let the first frame with a schema establish it. |
 | `"vertical_relaxed"` | Require identical ordered column names. A `Null` column takes the other type, and Boolean, integers, and floats promote in that order. The same rules apply to list elements. |
 | `"diagonal"` | Use the union of columns in first-seen order and fill missing values with nulls. Shared columns must have the same type. |
+| `"horizontal"` | Append columns from equal-height inputs in frame order. |
+| `"horizontal_extend"` | Append columns and pad shorter inputs with nulls up to the largest height. |
 
-An empty iterable or incompatible schemas raise `ValueError`.
+Horizontal modes require distinct column names. A frame with no rows or
+columns can be included in either horizontal mode. An empty iterable or
+incompatible schemas raise `ValueError`.
+
+### `hstack(columns) → DataFrame`
+
+Append columns from another DataFrame or a list or tuple of Series. Each added
+column must match the input height and have a distinct name.
+
+### `sum_horizontal(*, ignore_nulls=True)` and `mean_horizontal(*, ignore_nulls=True)`
+
+Compute one sum or mean per row, returning a Series named `sum` or `mean`.
+The corresponding expression functions accept column names, literals,
+expressions, and selectors as positional arguments or as a list or tuple.
+
+```python
+totals = orders.with_columns(
+    total=pk.sum_horizontal("subtotal", "tax"),
+    average=pk.mean_horizontal(pk.col("subtotal", "tax")),
+)
+```
+
+With `ignore_nulls=True`, numeric sums are zero for an all-null row and means
+are null. A sum of only Null-typed inputs keeps the Null dtype. With
+`ignore_nulls=False`, any null operand produces a null result. Numeric and
+Boolean values can be combined. Piko sums Booleans into Int64 and returns
+Float64 means. `sum_horizontal()` also concatenates strings and can sum
+Duration values. Supply at least one selected column or expression.
 
 ### `select(*columns, **named_columns) → DataFrame`
 

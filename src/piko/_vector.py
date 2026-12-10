@@ -3,6 +3,7 @@
 from piko._eval import _compile, _evaluate_column, _extra_reduce
 from piko._expr import (
     _EXTRA_REDUCTIONS,
+    _HORIZONTAL,
     _REDUCTIONS,
     Expr,
     _column,
@@ -19,6 +20,7 @@ from piko._values import _elementwise
 
 _ORDERED = ("shift", "cum_sum", "rolling_mean", "rank", "sort_values")
 _ELEMENTWISE = (
+    *_HORIZONTAL,
     "coalesce",
     "when",
     "cast",

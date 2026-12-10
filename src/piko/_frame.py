@@ -24,6 +24,8 @@ from piko._expr import (
     _quantile_args,
     _QuantileMethod,
     _Quantiles,
+    mean_horizontal,
+    sum_horizontal,
 )
 from piko._expr import len as row_count
 from piko._join import (
@@ -70,6 +72,7 @@ from piko._series import (
 )
 from piko._vector import _broadcast, _groups, _scalar, _special, evaluate
 from piko.selectors import _expand
+from piko.selectors import all as all_columns
 
 _DISPLAY_TYPES = {
     "Boolean": "bool",
@@ -217,7 +220,46 @@ def from_dicts(
     return _frame(columns, dtypes, len(records))
 
 
-_ConcatHow = Literal["vertical", "vertical_relaxed", "diagonal"]
+_ConcatHow = Literal[
+    "vertical",
+    "vertical_relaxed",
+    "diagonal",
+    "horizontal",
+    "horizontal_extend",
+]
+
+
+def _concat_horizontal(
+    items: Iterable[DataFrame], *, extend: bool
+) -> DataFrame:
+    columns: Columns = {}
+    schema: dict[str, str] = {}
+    height = None
+    seen = False
+    for frame in items:
+        if not isinstance(frame, DataFrame):
+            raise TypeError("concat expects DataFrames")
+        seen = True
+        if not frame._columns and frame._height == 0:
+            continue
+        if not extend and height is not None and height != frame._height:
+            raise ValueError("horizontal concat requires equal heights")
+        height = max(height or 0, frame._height)
+        for name, values in frame._columns.items():
+            if name in columns:
+                raise ValueError(
+                    f"duplicate column {name!r} in horizontal stack"
+                )
+            schema[name], columns[name] = frame._schema[name], values
+    if not seen:
+        raise ValueError("concat expects at least one DataFrame")
+
+    height = height or 0
+    if extend:
+        for name, values in columns.items():
+            if len(values) < height:
+                columns[name] = values + [None] * (height - len(values))
+    return _frame(columns, schema, height)
 
 
 def concat(
@@ -233,9 +275,11 @@ def concat(
         raise TypeError("concat accepts only one of items and frames")
     if items is None:
         raise TypeError("concat requires an iterable of DataFrames")
+    if how in ("horizontal", "horizontal_extend"):
+        return _concat_horizontal(items, extend=how == "horizontal_extend")
     if how not in ("vertical", "vertical_relaxed", "diagonal"):
         raise ValueError(
-            "DataFrame `how` must be one of 'vertical', 'vertical_relaxed', or 'diagonal'"
+            "DataFrame `how` must be one of 'vertical', 'vertical_relaxed', 'diagonal', 'horizontal', or 'horizontal_extend'"
         )
 
     batches: list[DataFrame] = []
@@ -601,6 +645,31 @@ class DataFrame:
 
     def mean(self) -> DataFrame:
         return self._numeric_summary("mean")
+
+    def sum_horizontal(self, *, ignore_nulls: bool = True) -> Series:
+        """Return the sum across each row as a Series named "sum"."""
+        return self.select(
+            sum=sum_horizontal(all_columns(), ignore_nulls=ignore_nulls)
+        ).to_series()
+
+    def mean_horizontal(self, *, ignore_nulls: bool = True) -> Series:
+        """Return the mean across each row as a Series named "mean"."""
+        return self.select(
+            mean=mean_horizontal(all_columns(), ignore_nulls=ignore_nulls)
+        ).to_series()
+
+    def hstack(
+        self, columns: DataFrame | list[Series] | tuple[Series, ...]
+    ) -> DataFrame:
+        """Append columns with the same height and distinct names."""
+        other = (
+            columns if isinstance(columns, DataFrame) else DataFrame(columns)
+        )
+        if not other._columns:
+            return _frame(self._columns, self._schema, self._height)
+        if other._height != self._height:
+            raise ValueError("hstack requires equal heights")
+        return _concat_horizontal((self, other), extend=False)
 
     def count(self) -> DataFrame:
         return self._reduce_columns("count")
@@ -1481,10 +1550,14 @@ class GroupBy:
             for source in _expressions(columns)
             for expr in _expand(source, value_schema)
         ]
-        named = [
-            (_name(name), _expression(expr))
-            for name, expr in named_columns.items()
-        ]
+        named = []
+        for name, value in named_columns.items():
+            expanded = _expand(_expression(value), value_schema)
+            if len(expanded) != 1:
+                raise ValueError(
+                    f"named aggregation {name!r} must select exactly one expression"
+                )
+            named.append((_name(name), expanded[0]))
         for name, expr in (*positional, *named):
             if name in schema:
                 raise ValueError(f"duplicate output column {name!r}")

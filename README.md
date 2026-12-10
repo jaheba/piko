@@ -43,9 +43,9 @@ assert revenue.to_dicts() == [
   Use bracket indexing to access rows, cells, or typed Series. Columns can
   contain scalars, lists of scalars, and nulls.
 - **Transform rows and columns.** Compute columns with `select()` and
-  `with_columns()`, filter rows with expressions, and sort stably by one or
+  `with_columns()`, filter rows with expressions or Boolean masks, and sort stably by one or
   more computed keys. Use expressions to clean strings, dates, lists, and missing values.
-- **Combine data.** Stack batches with `concat()`, match records with
+- **Combine data.** Stack batches or columns with `concat()`, match records with
   `join()` or `join_asof()`, and reshape with `pivot()`, `unpivot()`, and `explode()`.
 - **Summarize and export.** Aggregate over a whole frame or by group, then
   broadcast group results with `over()` or calculate ordered ranks and rolling means.

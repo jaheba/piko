@@ -1,6 +1,6 @@
 """Schema-aware column selections in frame order."""
 
-from piko._expr import Expr, _column, _unpack
+from piko._expr import _HORIZONTAL, Expr, _column, _unpack
 
 
 def all() -> Expr:
@@ -37,6 +37,18 @@ def _expand(expr, schema):
             for name, dtype in schema.items()
             if kind == "all" or dtype in values
         ]
+    if expr._op in _HORIZONTAL:
+        # A horizontal reduction consumes all selected columns as one expression.
+        inputs = [
+            column
+            for source in expr._args[:-1]
+            for column in _expand(source, schema)
+        ]
+        if not inputs:
+            raise ValueError(
+                f"{expr._op} requires at least one column or value"
+            )
+        return [Expr(expr._op, *inputs, expr._args[-1])]
     if expr._op == "exclude":
         source, *names = expr._args
         return [

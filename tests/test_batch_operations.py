@@ -1194,3 +1194,91 @@ def test_multiple_filters_read_original_frame(pk):
     ]
     assert orders.filter().rows() == orders.rows()
     assert orders.filter(False, x.gt(1)).height == 0
+
+
+def test_horizontal_reductions_with_selectors_and_nulls(pk):
+    data = pk.DataFrame(
+        {
+            "n": [2, None, 4, None],
+            "v": [10, 20, None, None],
+            "z": [4, 3, 2, None],
+        }
+    )
+    assert data.sum_horizontal().name == "sum"
+    assert data.sum_horizontal().to_list() == [16, 23, 6, 0]
+    assert data.mean_horizontal(ignore_nulls=False).to_list() == [
+        16 / 3,
+        None,
+        None,
+        None,
+    ]
+    projected = data.select(
+        total=pk.sum_horizontal(pk.col("n", "v"), 1),
+        mean=pk.mean_horizontal(pk.col("*")),
+    )
+    assert projected.rows() == [(13, 16 / 3), (21, 11.5), (5, 3.0), (1, None)]
+    assert data.head(0).mean_horizontal().dtype == pk.Float64
+    assert data.head(0).mean_horizontal().to_list() == []
+
+
+def test_horizontal_stack_and_padding(pk):
+    left = pk.DataFrame({"a": [1, 2]})
+    right = pk.DataFrame({"b": ["x", "y"]})
+    assert left.hstack(right.get_columns()).rows() == [(1, "x"), (2, "y")]
+    assert left.hstack(right).rows() == [(1, "x"), (2, "y")]
+    assert pk.concat([left, right], how="horizontal").columns == ["a", "b"]
+    assert pk.concat(
+        [right.head(1), left], how="horizontal_extend"
+    ).rows() == [("x", 1), (None, 2)]
+    assert (
+        pk.concat([pk.DataFrame({}), left], how="horizontal").rows()
+        == left.rows()
+    )
+
+
+def test_horizontal_stacking_and_reduction_errors(piko):
+    left = piko.DataFrame({"a": [1, 2]})
+    right = piko.DataFrame({"b": [3]})
+    assert "equal heights" in error_message(
+        ValueError, lambda: piko.concat([left, right], how="horizontal")
+    )
+    assert "equal heights" in error_message(
+        ValueError, lambda: left.hstack(right)
+    )
+    assert "duplicate column" in error_message(
+        ValueError, lambda: left.hstack(left)
+    )
+    assert "at least one" in error_message(
+        ValueError, lambda: piko.DataFrame({}).sum_horizontal()
+    )
+    big = piko.DataFrame({"a": [2**62], "b": [2**62]})
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: big.sum_horizontal()
+    )
+
+
+def test_horizontal_sum_of_strings_and_durations(pk):
+    from datetime import timedelta
+
+    text = pk.DataFrame({"first": ["a", None], "second": ["b", None]})
+    assert text.sum_horizontal().to_list() == ["ab", ""]
+    one_day = timedelta(days=1)
+    elapsed = pk.DataFrame(
+        {"first": [one_day, None], "second": [one_day, None]}
+    )
+    assert elapsed.sum_horizontal().to_list() == [2 * one_day, timedelta(0)]
+
+
+def test_horizontal_reductions_compose_with_aggregation(pk):
+    frame = pk.DataFrame(
+        {"g": ["a", "a", "b"], "n": [2, None, 4], "v": [10, 20, None]}
+    )
+    row_total = pk.sum_horizontal(pk.selectors.numeric())
+    result = frame.group_by("g", maintain_order=True).agg(
+        total=row_total.sum()
+    )
+    assert result.rows() == [("a", 32), ("b", 4)]
+    assert frame.filter(row_total.gt(10)).rows() == [
+        ("a", 2, 10),
+        ("a", None, 20),
+    ]

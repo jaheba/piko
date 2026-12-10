@@ -1,12 +1,14 @@
 """Typed element-wise cleaning, string, temporal, and list operations."""
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from math import isnan
 
+from piko._expr import _HORIZONTAL
 from piko._schema import (
     _DTYPES,
     _LIST_DTYPES,
+    _NUMERIC_TYPES,
     _cell_key,
     _check_int,
     _common,
@@ -45,9 +47,54 @@ def _cast(value, dtype):
     raise ValueError(f"cannot cast value to {dtype}")
 
 
+def _horizontal_values(op, types, arrays, ignore_nulls):
+    numeric = (*_NUMERIC_TYPES, "Null")
+    if op == "mean_horizontal":
+        if any(dtype not in numeric for dtype in types):
+            raise TypeError(
+                "mean_horizontal requires numeric or Boolean values"
+            )
+        output = "Float64"
+    elif "String" in types and all(
+        dtype in (*numeric, "String") for dtype in types
+    ):
+        output = "String"
+    elif "Duration" in types and all(
+        dtype in ("Duration", "Null") for dtype in types
+    ):
+        output = "Duration"
+    else:
+        if any(dtype not in numeric for dtype in types):
+            raise TypeError(
+                "sum_horizontal requires numeric, Boolean, String, or Duration values"
+            )
+        output = _common(types)
+        if output == "Boolean":
+            output = "Int64"
+
+    result = []
+    for row in zip(*arrays):
+        if output == "Null" or (not ignore_nulls and None in row):
+            value = None
+        else:
+            observed = [value for value in row if value is not None]
+            if op == "mean_horizontal":
+                value = sum(observed) / len(observed) if observed else None
+            elif output == "String":
+                value = "".join(_cast(value, output) for value in observed)
+            elif output == "Duration":
+                value = sum(observed, timedelta(0))
+            else:
+                value = _cast(sum(observed), output)
+        result.append(value)
+    return output, result
+
+
 def _elementwise(expr, operands, arrays):
     op, args = expr._op, expr._args
     types = [dtype for dtype, _, _ in operands]
+    if op in _HORIZONTAL:
+        return _horizontal_values(op, types, arrays, args[-1])
     dtype = types[0]
     values = arrays[0]
     if op in ("when", "coalesce", "fill_nan"):

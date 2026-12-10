@@ -2,10 +2,10 @@
 
 ## Unreleased
 
+- Sum or average values across rows and append columns with `hstack()` or horizontal `concat()`.
+
 - Select named groups of columns and wildcards with `col()`, and combine multiple predicates and equality constraints in `filter()`.
-
 - Compare Series and use Boolean masks to filter rows and column values.
-
 - Add a public `Series` for eager column operations. DataFrames now support row, cell, and column indexing, and arithmetic with other frames, Series, and scalars.
 
 ## 0.0.2

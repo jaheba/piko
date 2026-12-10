@@ -280,3 +280,41 @@ def test_selectors_and_mixed_filters_match_polars(piko, polars):
         return selected.columns, filtered.select(api.col("*")).rows()
 
     assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("ignore", [True, False])
+def test_horizontal_reductions_schema_and_values(piko, polars, ignore):
+    def compute(api):
+        data = api.DataFrame(
+            {
+                "first": [1, None, None, 5],
+                "second": [2.5, None, 3.5, None],
+                "flag": [True, None, True, False],
+            }
+        )
+        result = data.select(
+            total=api.sum_horizontal(api.col("*"), ignore_nulls=ignore),
+            mean=api.mean_horizontal(
+                ["first", "second", "flag"], ignore_nulls=ignore
+            ),
+        )
+        return [
+            (name, str(dtype)) for name, dtype in result.schema.items()
+        ], result.rows()
+
+    assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("how", ["horizontal", "horizontal_extend"])
+def test_horizontal_concat_matches_polars(piko, polars, how):
+    def compute(api):
+        frames = [
+            api.DataFrame({"a": [1, 2]}),
+            api.DataFrame({"b": [["x"], []]}),
+        ]
+        if how == "horizontal_extend":
+            frames[1] = frames[1].head(1)
+        result = api.concat(frames, how=how)
+        return result.columns, result.rows()
+
+    assert compute(piko) == compute(polars)

@@ -42,6 +42,8 @@ _REDUCTIONS = (
     *_EXTRA_REDUCTIONS,
 )
 
+_HORIZONTAL = ("sum_horizontal", "mean_horizontal")
+
 _QuantileMethod = Literal[
     "nearest", "higher", "lower", "midpoint", "linear", "equiprobable"
 ]
@@ -420,6 +422,27 @@ def coalesce(*exprs) -> Expr:
     if not args:
         raise ValueError("coalesce requires at least one expression")
     return Expr("coalesce", *(_into_expr(arg) for arg in args))
+
+
+def _horizontal(op: str, exprs, ignore_nulls: bool) -> Expr:
+    args = _unpack(exprs)
+    if not args:
+        raise ValueError(f"{op} requires at least one expression")
+    return Expr(
+        op,
+        *(_into_expr(arg) for arg in args),
+        _ignore_nulls_flag(ignore_nulls),
+    )
+
+
+def sum_horizontal(*exprs, ignore_nulls: bool = True) -> Expr:
+    """Add the selected values in each row."""
+    return _horizontal("sum_horizontal", exprs, ignore_nulls)
+
+
+def mean_horizontal(*exprs, ignore_nulls: bool = True) -> Expr:
+    """Average the selected numeric values in each row."""
+    return _horizontal("mean_horizontal", exprs, ignore_nulls)
 
 
 class _When:
