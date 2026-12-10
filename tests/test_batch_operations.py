@@ -150,6 +150,42 @@ def test_filter_comparisons_handle_nulls_in_either_operand(pk):
         assert frame.filter(predicate).rows() == expected
 
 
+def test_filter_binds_a_column_and_literal_in_either_order(pk):
+    frame = pk.DataFrame(
+        {
+            "value": [None, 4, 1, 3, 2, None],
+            "label": [None, "d", "a", "c", "b", None],
+        }
+    )
+    value = pk.col("value")
+    empty = frame.head(0)
+    cases = (
+        (value.ge(2.5).alias("keep"), [(4, "d"), (3, "c")]),
+        (pk.lit(2.5).ge(value), [(1, "a"), (2, "b")]),
+        (pk.col("label").ne("a"), [(4, "d"), (3, "c"), (2, "b")]),
+    )
+
+    for predicate, expected in cases:
+        assert frame.filter(predicate).rows() == expected
+        result = empty.filter(predicate)
+        assert result.schema == frame.schema
+        assert result.rows() == []
+
+
+def test_filter_validates_simple_comparisons_before_scanning(piko):
+    frame = piko.DataFrame({"value": [None, 1]})
+    value = piko.col("value")
+
+    assert frame.filter(value.eq(None)).rows() == []
+    assert frame.filter(piko.lit(None).ne(value)).rows() == []
+    assert "unknown column 'missing'" in error_message(
+        ValueError, lambda: frame.filter(piko.col("missing").eq(None))
+    )
+    assert "cannot apply ge" in error_message(
+        TypeError, lambda: frame.head(0).filter(value.ge("x"))
+    )
+
+
 def test_comparison_evaluates_both_operands_when_one_is_null(piko):
     frame = piko.DataFrame({"value": [1]})
     predicate = piko.lit(None).eq(piko.col("value") / 0)

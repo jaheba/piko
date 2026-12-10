@@ -266,6 +266,42 @@ def _invert(value: Scalar) -> bool | None:
     return None if value is None else not value
 
 
+def _filter_indices(
+    predicate: Expr, columns: Columns, schema: dict[str, str], height: int
+) -> list[int]:
+    """Return the indices of rows whose predicate evaluates to true."""
+    while predicate._op == "alias":
+        predicate = cast(Expr, predicate._args[0])
+    dtype, read = _compile(predicate, schema)
+    if dtype not in ("Boolean", "Null"):
+        raise TypeError("filter expects a Boolean expression")
+
+    comparison = _COMPARISONS.get(predicate._op)
+    if comparison is not None:
+        left, right = cast("tuple[Expr, Expr]", predicate._args)
+        literal_first = left._op == "lit"
+        column, literal = (right, left) if literal_first else (left, right)
+        if column._op == "col" and literal._op == "lit":
+            # Compilation validates both operands before the direct scan.
+            target = cast("Scalar", literal._args[0])
+            if target is None:
+                return []
+            values = columns[cast(str, column._args[0])]
+            if literal_first:
+                return [
+                    i
+                    for i, value in enumerate(values)
+                    if value is not None and comparison(target, value)
+                ]
+            return [
+                i
+                for i, value in enumerate(values)
+                if value is not None and comparison(value, target)
+            ]
+
+    return [i for i in range(height) if read(columns, i) is True]
+
+
 def _numeric_operand(
     expr: Expr, columns: Columns, height: int
 ) -> Iterable[int | float | None]:

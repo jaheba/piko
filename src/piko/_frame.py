@@ -3,7 +3,13 @@
 # Monty exposes Iterable through typing.
 from typing import Iterable, Literal, cast  # noqa: UP035
 
-from piko._eval import _compile, _compile_group, _evaluate_column, _Reader
+from piko._eval import (
+    _compile,
+    _compile_group,
+    _evaluate_column,
+    _filter_indices,
+    _Reader,
+)
 from piko._expr import (
     _REDUCTIONS,
     Expr,
@@ -457,11 +463,10 @@ class DataFrame:
         """Keep rows where a Boolean or null expression evaluates to true."""
         if not isinstance(predicate, Expr):
             raise TypeError("filter expects a Piko expression")
-        dtype, read = _compile(predicate, self._schema)
-        if dtype not in (Boolean, Null):
-            raise TypeError("filter expects a Boolean expression")
         return self._take(
-            [i for i in range(self._height) if read(self._columns, i) is True]
+            _filter_indices(
+                predicate, self._columns, self._schema, self._height
+            )
         )
 
     def sort(
