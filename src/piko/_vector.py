@@ -16,9 +16,16 @@ from piko._schema import (
     _cell_key,
     _row_key,
 )
-from piko._values import _elementwise
+from piko._values import _elementwise, _replace_values, _replacement_sequence
 
-_ORDERED = ("shift", "cum_sum", "rolling_mean", "rank", "sort_values")
+_ORDERED = (
+    "shift",
+    "cum_sum",
+    "rolling_mean",
+    "rank",
+    "sort_values",
+    "fill_strategy",
+)
 _ELEMENTWISE = (
     *_HORIZONTAL,
     "coalesce",
@@ -46,7 +53,7 @@ def _special(expr):
         )
         or op in _ORDERED
         or op in _ELEMENTWISE
-        or op in ("over", "filter_values")
+        or op in ("over", "filter_values", "replace")
         or op.startswith(("str_", "dt_", "list_"))
         or any(_special(arg) for arg in expr._args if isinstance(arg, Expr))
     )
@@ -85,6 +92,8 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         return evaluate(
             args[0], columns, schema, height, schema_only=schema_only
         )
+    if op == "replace_sequence":
+        return (*_replacement_sequence(args[0]), False)
     if op == "col":
         dtype, _ = _compile(expr, schema)
         return dtype, columns[args[0]], False
@@ -139,6 +148,26 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         evaluate(child, columns, schema, height, schema_only=schema_only)
         for child in children
     ]
+    if op == "replace":
+        source, old, new, default = operands
+        # The replacement table has its own length. Only the source and fallback align by row.
+        scalar = source[2] and default[2]
+        size = len(default[1]) if source[2] else len(source[1])
+        values = _broadcast(source[1], source[2], size)
+        fallbacks = _broadcast(default[1], default[2], size)
+        return (
+            *_replace_values(
+                source[0],
+                values,
+                old,
+                new,
+                default[0],
+                fallbacks,
+                *args[4:],
+                schema_only=schema_only,
+            ),
+            scalar,
+        )
     if op == "is_in_column" and operands[1][0] not in _LIST_DTYPES:
         # A flat right column is a single membership set for every left row.
         _, values, scalar = operands[0]

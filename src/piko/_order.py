@@ -1,9 +1,11 @@
 """Stable ordering of row indices for frames, expressions, and windows."""
 
+from datetime import date, datetime, timedelta
 from typing import Callable, cast  # noqa: UP035
 
 from piko._schema import (
     _LIST_DTYPES,
+    _NUMERIC_TYPES,
     Cell,
     Float64,
     Scalar,
@@ -74,10 +76,80 @@ def _sort_indices(rows, sort_keys, descending=False, nulls_last=False):
     return rows
 
 
+def _fill_strategy(dtype, values, strategy, limit):
+    if strategy in ("forward", "backward"):
+        result = values.copy()
+        indices = range(len(values))
+        if strategy == "backward":
+            indices = reversed(indices)
+        previous = None
+        missing = 0
+        for i in indices:
+            value = values[i]
+            if value is not None:
+                previous, missing = value, 0
+            else:
+                missing += 1
+                if limit is None or missing <= limit:
+                    result[i] = previous
+        return dtype, result
+
+    if strategy in ("zero", "one"):
+        unit = int(strategy == "one")
+        if dtype in _NUMERIC_TYPES:
+            from piko._values import _cast
+
+            fill = _cast(unit, dtype)
+        elif dtype == "String" and unit == 0:
+            fill = ""
+        elif dtype == "Date":
+            fill = date(1970, 1, 1) + timedelta(days=unit)
+        elif dtype == "Datetime":
+            fill = datetime(1970, 1, 1) + timedelta(microseconds=unit)
+        elif dtype == "Duration":
+            fill = timedelta(microseconds=unit)
+        else:
+            raise TypeError(
+                f"fill_null strategy {strategy!r} does not accept {dtype}"
+            )
+    else:
+        if dtype in _LIST_DTYPES or (
+            strategy == "mean" and dtype not in ("Int64", "Float64", "Null")
+        ):
+            raise TypeError(
+                f"fill_null strategy {strategy!r} does not accept {dtype}"
+            )
+        # Like min()/max(), skip NaNs if any ordinary values are present.
+        from math import isnan
+
+        present = [value for value in values if value is not None]
+        fill = None
+        if present:
+            if strategy == "mean":
+                if dtype == "Int64":
+                    total = sum(present)
+                    fill = (abs(total) // len(present)) * (
+                        -1 if total < 0 else 1
+                    )
+                else:
+                    fill = sum(present) / len(present)
+            else:
+                ordered = [
+                    v
+                    for v in present
+                    if not isinstance(v, float) or not isnan(v)
+                ]
+                choose = min if strategy == "min" else max
+                fill = choose(ordered or present, key=_order_key)
+    return dtype, [fill if value is None else value for value in values]
+
+
 def _ordered(expr, operands, arrays):
     dtype = operands[0][0]
     op, args = expr._op, expr._args
     values = arrays[0]
+    if op == "fill_strategy":
+        return _fill_strategy(dtype, values, *args[1:])
     if op == "sort_values":
         sort_keys = [
             (dtype, keys)

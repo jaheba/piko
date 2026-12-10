@@ -47,6 +47,84 @@ def _cast(value, dtype):
     raise ValueError(f"cannot cast value to {dtype}")
 
 
+def _replacement_sequence(values):
+    dtype = _common([_scalar_type(value) for value in values])
+    return dtype, [_promote_cell(value, dtype) for value in values]
+
+
+def _replace_values(
+    dtype,
+    values,
+    old,
+    new,
+    default_type,
+    fallbacks,
+    strict,
+    has_default,
+    return_dtype,
+    *,
+    schema_only=False,
+):
+    _, keys, _ = old
+    new_type, replacements, _ = new
+    output = dtype
+    if strict:
+        if return_dtype is not None:
+            if (
+                return_dtype not in _DTYPES
+                and return_dtype not in _LIST_DTYPES
+            ):
+                raise ValueError(f"unknown dtype {return_dtype!r}")
+            output = return_dtype
+        elif has_default:
+            # As with Polars, a text fallback promotes scalar replacements to text.
+            if (
+                "String" in (new_type, default_type)
+                and new_type in _DTYPES
+                and default_type in _DTYPES
+            ):
+                output = "String"
+            else:
+                output = _common((new_type, default_type))
+        else:
+            output = new_type
+
+    if schema_only:
+        return output, []
+    if not keys and strict and not has_default:
+        raise ValueError(
+            "replace_strict requires at least one key or a default"
+        )
+    if len(replacements) not in (1, len(keys)):
+        raise ValueError(
+            "replacement values must match the number of keys or have length one"
+        )
+
+    mapping = {}
+    if len(replacements) == 1:
+        replacements = replacements * len(keys)
+    for key, value in zip(keys, replacements):
+        key = _cell_key(_cast(key, dtype))
+        if key in mapping:
+            raise ValueError("replacement keys must be distinct")
+        mapping[key] = _cast(value, output)
+
+    result = []
+    for value, fallback in zip(values, fallbacks):
+        key = _cell_key(value)
+        if key in mapping:
+            result.append(mapping[key])
+        elif not strict:
+            result.append(value)
+        elif has_default:
+            result.append(_cast(fallback, output))
+        elif value is None:
+            result.append(None)
+        else:
+            raise ValueError("incomplete mapping for replace_strict")
+    return output, result
+
+
 def _horizontal_values(op, types, arrays, ignore_nulls):
     numeric = (*_NUMERIC_TYPES, "Null")
     if op == "mean_horizontal":

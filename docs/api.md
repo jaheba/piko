@@ -378,6 +378,29 @@ order, including `10 - x` and `100 / x`.
 | `expr.is_between(lower, upper, closed="both")` | Select a range. Other boundary modes are `left`, `right`, and `none`. |
 | `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. |
 
+### Filling and replacing values
+
+`fill_null(value=...)` takes a literal or expression. Use
+`fill_null(strategy="forward", limit=None)` or `forward_fill(limit=None)`
+to propagate the last non-null value. Use `strategy="backward"` or
+`backward_fill()` to propagate the next value. The optional limit applies to
+each consecutive run of nulls. Use `over(..., order_by=...)` to fill within
+each group in a specified order.
+
+Other strategies are `min`, `max`, `mean`, `zero`, and `one`. Piko supports
+`mean` for integer and floating-point values, truncating integer means toward
+zero. Zero and one support numeric, Boolean, and temporal columns. Zero also
+fills strings with the empty string.
+
+`replace(old, new)` accepts a mapping, scalar pair, or parallel sequences of
+scalar values. A single replacement broadcasts to all keys. Matched values
+cast to the source dtype and unmatched values keep their original values.
+`replace_strict(old, new, default=..., return_dtype=...)` can change the dtype
+and raises for unmatched non-null values unless a default is supplied. Include
+a `None` key to replace nulls explicitly. Both methods expect distinct keys.
+
+The same methods are available on Series.
+
 ### Windows and ordered expressions
 
 `expr.over(partition_by, *more, order_by=None, descending=False, nulls_last=False)`

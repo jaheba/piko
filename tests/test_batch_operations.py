@@ -1282,3 +1282,91 @@ def test_horizontal_reductions_compose_with_aggregation(pk):
         ("a", 2, 10),
         ("a", None, 20),
     ]
+
+
+def test_null_fill_strategies_follow_partition_order(pk):
+    data = pk.DataFrame(
+        {
+            "team": ["a", "b", "a", "a", "b", "a", "b", "a"],
+            "t": [3, 1, 1, 2, 3, 5, 2, 4],
+            "x": [None, 5, -5, None, None, 2, None, None],
+        }
+    )
+    x = pk.col("x")
+    result = data.select(
+        forward=x.forward_fill(limit=2).over("team", order_by="t"),
+        backward=x.backward_fill(limit=1).over("team", order_by="t"),
+        average=x.fill_null(strategy="mean").over("team"),
+    )
+    assert result.rows() == [
+        (-5, None, -1),
+        (5, 5, 5),
+        (-5, -5, -5),
+        (-5, None, -1),
+        (5, None, 5),
+        (2, 2, 2),
+        (5, None, 5),
+        (None, 2, -1),
+    ]
+    assert pk.Series("s", ["a", None, None, "b"]).forward_fill(
+        1
+    ).to_list() == ["a", "a", None, "b"]
+    assert pk.Series("s", ["a", None, None, "b"]).backward_fill(
+        1
+    ).to_list() == ["a", None, "b", "b"]
+
+
+def test_replacement_maps_preserve_or_change_dtype(pk):
+    data = pk.DataFrame({"n": [1, 2, 3, None], "fallback": [9, 8, 7, 6]})
+    n = pk.col("n")
+    result = data.select(
+        plain=n.replace({1: 5.5, None: 4}),
+        strict=n.replace_strict([1, 2], ["one", "two"], default="other"),
+        fallback=n.replace_strict(
+            1, 10, default=pk.col("fallback"), return_dtype=pk.Int64
+        ),
+        repeated=n.replace([1, 3], [4]),
+    )
+    assert result.rows() == [
+        (5, "one", 10, 4),
+        (2, "two", 8, 2),
+        (3, "other", 7, 4),
+        (4, "other", 6, None),
+    ]
+    assert result.schema["plain"] == pk.Int64
+    assert result.schema["strict"] == pk.String
+    assert data["n"].replace({None: 0}).to_list() == [1, 2, 3, 0]
+    assert data["n"].replace_strict({1: 4}, default=None).to_list() == [
+        4,
+        None,
+        None,
+        None,
+    ]
+
+
+def test_fill_and_replace_validate_arguments(piko):
+    x = piko.col("x")
+    frame = piko.DataFrame({"x": [1, 2, None]})
+    assert "either" in error_message(
+        ValueError, lambda: x.fill_null(0, strategy="forward")
+    )
+    assert "non-negative" in error_message(
+        ValueError, lambda: x.forward_fill(-1)
+    )
+    assert "distinct" in error_message(
+        ValueError, lambda: frame.select(x.replace([1, 1], [4, 5]))
+    )
+    assert "incomplete mapping" in error_message(
+        ValueError, lambda: frame.select(x.replace_strict({1: 4}))
+    )
+    assert frame.select(x.replace_strict({1: 4, 2: 8})).rows() == [
+        (4,),
+        (8,),
+        (None,),
+    ]
+
+
+def test_empty_group_preserves_replacement_schema(pk):
+    data = pk.DataFrame({"team": ["a"], "x": [1]}).head(0)
+    label = pk.col("x").replace_strict(1, "one")
+    assert data.group_by("team").agg(label.first()).schema["x"] == pk.String

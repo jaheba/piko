@@ -64,6 +64,13 @@ def _ddof_arg(ddof: int) -> int:
     return ddof
 
 
+class _Unset:
+    """Distinguish omitted replacement arguments from a null value."""
+
+
+_UNSET = _Unset()
+
+
 class Expr:
     """A column expression evaluated by a dataframe operation.
 
@@ -347,10 +354,63 @@ class Expr:
         )
         return lower & upper
 
-    def fill_null(self, value: Scalar | Expr) -> Expr:
-        return Expr(
-            "coalesce", self, _into_expr(value, strings_as_columns=False)
-        )
+    def fill_null(
+        self,
+        value: Scalar | Expr | _Unset = _UNSET,
+        strategy: str | None = None,
+        limit: int | None = None,
+    ) -> Expr:
+        if strategy is None:
+            if value is _UNSET:
+                raise ValueError("fill_null requires a value or a strategy")
+            if limit is not None:
+                raise ValueError(
+                    "fill_null limit requires a forward or backward strategy"
+                )
+            return Expr(
+                "coalesce", self, _into_expr(value, strings_as_columns=False)
+            )
+        if value is not _UNSET and value is not None:
+            raise ValueError("fill_null takes either a value or a strategy")
+        if strategy not in (
+            "forward",
+            "backward",
+            "min",
+            "max",
+            "mean",
+            "zero",
+            "one",
+        ):
+            raise ValueError(f"unknown fill_null strategy {strategy!r}")
+        if limit is not None:
+            if strategy not in ("forward", "backward"):
+                raise ValueError(
+                    "fill_null limit requires a forward or backward strategy"
+                )
+            if type(limit) is not int or limit < 0:
+                raise ValueError(
+                    "fill_null limit must be a non-negative integer"
+                )
+        return Expr("fill_strategy", self, strategy, limit)
+
+    def forward_fill(self, limit: int | None = None) -> Expr:
+        return self.fill_null(strategy="forward", limit=limit)
+
+    def backward_fill(self, limit: int | None = None) -> Expr:
+        return self.fill_null(strategy="backward", limit=limit)
+
+    def replace(self, old, new=_UNSET) -> Expr:
+        return _replace_expr(self, old, new, False, _UNSET, None)
+
+    def replace_strict(
+        self,
+        old,
+        new=_UNSET,
+        *,
+        default=_UNSET,
+        return_dtype: str | None = None,
+    ) -> Expr:
+        return _replace_expr(self, old, new, True, default, return_dtype)
 
     def fill_nan(self, value: Scalar | Expr) -> Expr:
         return Expr(
@@ -415,6 +475,37 @@ def _into_expr(value, *, strings_as_columns=True) -> Expr:
     if isinstance(value, str) and strings_as_columns:
         return _column(value)
     return lit(value)
+
+
+def _replacement_operand(value) -> Expr:
+    if isinstance(value, (list, tuple)):
+        return Expr("replace_sequence", tuple(value))
+    return _into_expr(value, strings_as_columns=False)
+
+
+def _replace_expr(source, old, new, strict, default, return_dtype) -> Expr:
+    if isinstance(old, dict):
+        if new is not _UNSET:
+            raise TypeError(
+                "replace takes either a mapping or old and new values"
+            )
+        old, new = tuple(old), tuple(old.values())
+    elif new is _UNSET:
+        raise TypeError(
+            "replace requires new values when old is not a mapping"
+        )
+    return Expr(
+        "replace",
+        source,
+        _replacement_operand(old),
+        _replacement_operand(new),
+        _into_expr(
+            None if default is _UNSET else default, strings_as_columns=False
+        ),
+        strict,
+        default is not _UNSET,
+        return_dtype,
+    )
 
 
 def coalesce(*exprs) -> Expr:

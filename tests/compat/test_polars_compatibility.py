@@ -318,3 +318,29 @@ def test_horizontal_concat_matches_polars(piko, polars, how):
         return result.columns, result.rows()
 
     assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize(
+    "strategy", ["forward", "backward", "min", "max", "mean", "zero", "one"]
+)
+def test_fill_strategies_match_polars(piko, polars, strategy):
+    def compute(api):
+        data = api.DataFrame({"x": [None, -4, None, None, 1, None]})
+        result = data.select(api.col("x").fill_null(strategy=strategy))
+        return result.rows(), str(result.schema["x"])
+
+    assert compute(piko) == compute(polars)
+
+
+def test_replace_matches_polars_for_nan_and_null_keys(piko, polars):
+    def compute(api):
+        data = api.DataFrame({"x": [float("nan"), None, 1.0, 4.0]})
+        result = data.select(
+            clean=api.col("x").replace({float("nan"): 0.0, None: -1.0}),
+            label=api.col("x").replace_strict(
+                {1.0: "one", float("nan"): "missing"}, default="other"
+            ),
+        )
+        return result.rows(), [str(dtype) for dtype in result.schema.values()]
+
+    assert compute(piko) == compute(polars)

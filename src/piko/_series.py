@@ -4,7 +4,7 @@ from itertools import repeat
 from typing import Iterator  # noqa: UP035
 
 from piko._eval import _eager_column
-from piko._expr import Expr, _column
+from piko._expr import _UNSET, Expr, _column
 from piko._schema import (
     _DTYPES,
     _LIST_DTYPES,
@@ -137,11 +137,51 @@ class Series:
         return self.rename(name)
 
     def _evaluate(self, op: str, *args):
+        return self._evaluate_expr(Expr(op, _column("value"), *args))
+
+    def _evaluate_expr(self, expr):
         return evaluate(
-            Expr(op, _column("value"), *args),
+            expr,
             {"value": self._values},
             {"value": self.dtype},
             self.len(),
+        )
+
+    def _transform(self, expr) -> Series:
+        dtype, values, _ = self._evaluate_expr(expr)
+        return _series(self.name, dtype, values)
+
+    def fill_null(
+        self,
+        value=_UNSET,
+        strategy: str | None = None,
+        limit: int | None = None,
+    ) -> Series:
+        return self._transform(
+            _column("value").fill_null(value, strategy, limit)
+        )
+
+    def forward_fill(self, limit: int | None = None) -> Series:
+        return self.fill_null(strategy="forward", limit=limit)
+
+    def backward_fill(self, limit: int | None = None) -> Series:
+        return self.fill_null(strategy="backward", limit=limit)
+
+    def replace(self, old, new=_UNSET) -> Series:
+        return self._transform(_column("value").replace(old, new))
+
+    def replace_strict(
+        self,
+        old,
+        new=_UNSET,
+        *,
+        default=_UNSET,
+        return_dtype: str | None = None,
+    ) -> Series:
+        return self._transform(
+            _column("value").replace_strict(
+                old, new, default=default, return_dtype=return_dtype
+            )
         )
 
     def cast(self, dtype: str, *, strict: bool = True) -> Series:
