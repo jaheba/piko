@@ -14,5 +14,9 @@ dev = ["polars", "pytest", "ruff"]
 requires = ["uv_build>=0.11.12,<0.12.0"]
 build-backend = "uv_build"
 
+[tool.ruff]
+line-length = 79
+
 [tool.ruff.format]
-quote-style = "single"
+quote-style = "double"
+docstring-code-format = true
