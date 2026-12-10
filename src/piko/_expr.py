@@ -4,7 +4,7 @@ from typing import cast
 
 from piko._schema import Scalar, _name
 
-_REDUCTIONS = ("sum", "mean", "count", "len")
+_REDUCTIONS = ("sum", "mean", "count", "len", "min", "max")
 
 
 class Expr:
@@ -117,6 +117,14 @@ class Expr:
     def mean(self) -> Expr:
         """Build a grouped mean that skips nulls and returns null for all-null groups."""
         return Expr("mean", self)
+
+    def min(self) -> Expr:
+        """Return the smallest value, skipping nulls."""
+        return Expr("min", self)
+
+    def max(self) -> Expr:
+        """Return the largest value, skipping nulls."""
+        return Expr("max", self)
 
     def count(self) -> Expr:
         """Count the non-null values in this expression."""

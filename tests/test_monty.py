@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import test_batch_operations, test_record_joins
+from tests import test_aggregations, test_batch_operations, test_record_joins
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,7 +33,11 @@ def monty():
     ("module", "name"),
     [
         pytest.param(module.__name__, name, id=name)
-        for module in (test_batch_operations, test_record_joins)
+        for module in (
+            test_aggregations,
+            test_batch_operations,
+            test_record_joins,
+        )
         for name, check in vars(module).items()
         if name.startswith("test_") and callable(check)
     ],

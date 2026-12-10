@@ -403,6 +403,18 @@ class DataFrame:
         reduce = any(_contains_op(expr, _REDUCTIONS) for expr in expressions)
         return self._project(expressions, {}, {}, reduce=reduce)
 
+    def _reduce_columns(self, op: str) -> DataFrame:
+        expressions = [Expr(op, col(name)) for name in self._columns]
+        return self.select(*expressions) if expressions else _frame({}, {}, 1)
+
+    def min(self) -> DataFrame:
+        """Return one row with the smallest value in each column."""
+        return self._reduce_columns("min")
+
+    def max(self) -> DataFrame:
+        """Return one row with the largest value in each column."""
+        return self._reduce_columns("max")
+
     def with_columns(
         self, *columns: str | Expr, **named_columns: Expr | Scalar
     ) -> DataFrame:
@@ -785,15 +797,26 @@ class GroupBy:
                 data[name].append(read(frame._columns, rows))
         return _frame(data, schema, len(groups))
 
-    def mean(self) -> DataFrame:
-        """Return the mean of each non-key column for every group."""
+    def _reduce_columns(self, op: str) -> DataFrame:
         return self.agg(
             *(
-                col(name).mean()
+                Expr(op, col(name))
                 for name in self._frame._columns
                 if name not in self._keys
             )
         )
+
+    def mean(self) -> DataFrame:
+        """Return the mean of each non-key column for every group."""
+        return self._reduce_columns("mean")
+
+    def min(self) -> DataFrame:
+        """Return the smallest value in each non-key column for every group."""
+        return self._reduce_columns("min")
+
+    def max(self) -> DataFrame:
+        """Return the largest value in each non-key column for every group."""
+        return self._reduce_columns("max")
 
     def len(self, name: str | None = None) -> DataFrame:
         """Return the number of rows in each group."""

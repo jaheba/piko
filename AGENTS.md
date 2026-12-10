@@ -14,7 +14,7 @@ Monty. It has no runtime dependencies.
 
 ## Tests and compatibility
 
-- Preserve the same public behavior on CPython and Monty. Write regression cases as Python test functions in the existing feature-level tests. Use `pk` for checks that should pass with Piko and Polars, and `piko` for Piko-specific checks. Monty imports and runs the record, join, and batch checks from their test modules.
+- Preserve the same public behavior on CPython and Monty. Write regression cases as Python test functions in the existing feature-level tests. Use `pk` for checks that should pass with Piko and Polars, and `piko` for Piko-specific checks. Monty imports and runs the aggregation, record, join, and batch checks from their test modules.
 - Add comparisons under `tests/compat/` for behavior intended to match Polars. For copied upstream cases, pin the source and preserve the original assertions.
 - Run `uv run --locked pytest` to match CI. For affected shared tests, also run `uv run --with pydantic-monty pytest` with the relevant test paths.
 

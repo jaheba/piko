@@ -1,5 +1,7 @@
 """Compile expressions into typed readers for rows or groups."""
 
+from math import isnan
+
 # Monty exposes Callable through typing.
 from typing import Callable, cast  # noqa: UP035
 
@@ -16,6 +18,7 @@ from piko._schema import (
 _Rows = list[int] | range
 _Reader = Callable[[Columns, int | _Rows], Cell]
 _NumericReader = Callable[[Columns, int], int | float | None]
+_ListOrderKey = tuple[tuple[int, Scalar], ...]
 
 _COMPARISONS = ("eq", "ne", "lt", "le", "gt", "ge")
 
@@ -113,6 +116,40 @@ def _reduce(
     return total
 
 
+def _list_order_key(value: tuple[Scalar, ...]) -> _ListOrderKey:
+    # Lists compare lexicographically with nulls first and NaNs last.
+    key: list[tuple[int, Scalar]] = []
+    for item in value:
+        if item is None:
+            key.append((0, None))
+        elif isinstance(item, float) and isnan(item):
+            key.append((2, None))
+        else:
+            key.append((1, item))
+    return tuple(key)
+
+
+def _extremum(op: str, read: _Reader, columns: Columns, rows: _Rows) -> Cell:
+    best: Cell = None
+    best_key: Scalar | _ListOrderKey = None
+    for row in rows:
+        value = read(columns, row)
+        if value is None:
+            continue
+        if isinstance(value, float) and isnan(value):
+            # A scalar NaN is a fallback when all non-null values are NaN.
+            if best is None:
+                best = value
+            continue
+        key = _list_order_key(value) if isinstance(value, tuple) else value
+        # The input expression has one type, so the non-null keys are comparable.
+        if best_key is None or (
+            key < best_key if op == "min" else key > best_key  # ty: ignore[unsupported-operator]
+        ):
+            best, best_key = value, key
+    return best
+
+
 def _compile(
     expr: Expr, schema: dict[str, str], grouped: bool = False
 ) -> tuple[str, _Reader]:
@@ -151,6 +188,10 @@ def _compile(
         if op == "count":
             return "Int64", lambda columns, rows: sum(
                 read(columns, row) is not None for row in cast("_Rows", rows)
+            )
+        if op in ("min", "max"):
+            return dtype, lambda columns, rows: _extremum(
+                op, read, columns, cast("_Rows", rows)
             )
         if dtype not in _NUMERIC and not (op == "mean" and dtype == "Boolean"):
             raise TypeError(f"{op}() requires a numeric expression")

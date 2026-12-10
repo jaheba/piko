@@ -25,6 +25,10 @@ These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-r
 - [`test_unique_with_null`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/unique/test_unique.py#L183-L194)
 - [`test_unique_keep_none_24260`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/unique/test_unique.py#L344-L347) (runs `unique` eagerly)
 
+- [`Expr.min` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3698-L3707)
+- [`Expr.max` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3633-L3642)
+- [`test_nan_inf_aggregation`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/aggregation/test_aggregations.py#L1431-L1469) (column dictionaries and Python floats)
+
 The unit tests keep the upstream assertions. A local `assert_frame_equal`
 helper compares column order, schema, and rows when running under either library.
 

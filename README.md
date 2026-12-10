@@ -115,7 +115,7 @@ Piko should cover small, eager, in-memory workflows that turn tool results into 
 | Stack batches | [`pk.concat(items, how="vertical")`](docs/api.md#dataframe) stacks frames in order. Use `"vertical_relaxed"` for numeric type promotion or `"diagonal"` to fill missing columns with nulls. |
 | Match tables | Add a coalescing option for full joins that combines the two key columns. |
 | Deduplicate rows | `unique(subset=None, keep="first")` compares all columns by default. It can keep the first or last occurrence, or keep only keys that appear once with `keep="none"`. Retained rows stay in input order. |
-| Summarize | Add `Expr.min()` and `Expr.max()` for grouped and whole-frame reductions. Both skip nulls and return null when no values remain. |
+| Summarize | Use `Expr.min()` and `Expr.max()` for grouped and whole-frame reductions. Both skip nulls and return null when no values remain. |
 
 The [invoice reconciliation example](examples/invoice_reconciliation.py) joins
 independently fetched invoices and payments and reports invoices that need
@@ -143,8 +143,8 @@ uv run pytest
 GitHub Actions runs the same tests on pull requests and pushes to `main`.
 
 Shared dataframe tests use the `pk` fixture to run with Piko and Polars.
-The Monty suite imports the record-loading, join, and batch tests and runs
-them with Piko in Monty.
+The Monty suite imports the aggregation, record-loading, join, and batch
+tests and runs them with Piko in Monty.
 
 ```sh
 uv run --with pydantic-monty pytest tests/test_monty.py

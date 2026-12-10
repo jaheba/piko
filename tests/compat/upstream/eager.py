@@ -6,6 +6,8 @@
 [{'foo': 1, 'bar': 4}, {'foo': 2, 'bar': 5}, {'foo': 3, 'bar': 6}]
 """
 
+from math import isnan
+
 import polars as pl
 import pytest
 
@@ -14,7 +16,14 @@ def assert_frame_equal(actual: pl.DataFrame, expected: pl.DataFrame) -> None:
     # Compare exact frames when the alias runner has no polars.testing module.
     assert actual.columns == expected.columns
     assert actual.schema == expected.schema
-    assert actual.rows() == expected.rows()
+    for actual_row, expected_row in zip(
+        actual.rows(), expected.rows(), strict=True
+    ):
+        for value, reference in zip(actual_row, expected_row, strict=True):
+            if isinstance(reference, float) and isnan(reference):
+                assert isinstance(value, float) and isnan(value)
+            else:
+                assert value == reference
 
 
 def test_rows() -> None:
@@ -368,3 +377,81 @@ def test_unique_keep_none_24260() -> None:
     data = pl.DataFrame({"a": [1, 3, 2], "b": [4, 4, 6]})
     out = data.unique(subset="b", keep="none")
     assert_frame_equal(out, pl.DataFrame({"a": [2], "b": [6]}))
+
+
+def expr_min_example() -> None:
+    """
+    >>> df = pl.DataFrame({"a": [-1.0, float("nan"), 1.0]})
+    >>> df.select(pl.col("a").min())
+    shape: (1, 1)
+    ┌──────┐
+    │ a    │
+    │ ---  │
+    │ f64  │
+    ╞══════╡
+    │ -1.0 │
+    └──────┘
+    """
+
+
+def expr_max_example() -> None:
+    """
+    >>> df = pl.DataFrame({"a": [-1.0, float("nan"), 1.0]})
+    >>> df.select(pl.col("a").max())
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 1.0 │
+    └─────┘
+    """
+
+
+def test_nan_inf_aggregation() -> None:
+    nan = float("nan")
+    inf = float("inf")
+    groups = [
+        "both nan",
+        "nan and 5",
+        "nan and null",
+        "both none",
+        "both inf",
+        "inf and null",
+    ]
+    df = pl.DataFrame(
+        {
+            "group": [group for group in groups for _ in range(2)],
+            "value": [
+                nan,
+                nan,
+                nan,
+                5.0,
+                nan,
+                None,
+                None,
+                None,
+                inf,
+                inf,
+                inf,
+                None,
+            ],
+        }
+    )
+
+    assert_frame_equal(
+        df.group_by("group", maintain_order=True).agg(
+            min=pl.col("value").min(),
+            max=pl.col("value").max(),
+            mean=pl.col("value").mean(),
+        ),
+        pl.DataFrame(
+            {
+                "group": groups,
+                "min": [nan, 5.0, nan, None, inf, inf],
+                "max": [nan, 5.0, nan, None, inf, inf],
+                "mean": [nan, nan, nan, None, inf, inf],
+            }
+        ),
+    )

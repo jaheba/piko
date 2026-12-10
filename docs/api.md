@@ -65,6 +65,12 @@ returns a frame with shape `(0, 0)`.
 A reduction-only selection, including any literal expressions, returns one
 summary row even for an empty frame.
 
+### `min() → DataFrame` and `max() → DataFrame`
+
+Return one row with the smallest or largest value for each column. The
+result keeps the column names and types and follows the rules for
+`Expr.min()` and `Expr.max()`.
+
 ### `with_columns(*columns, **named_columns) → DataFrame`
 
 Add or replace columns using exact names or expressions. Matching output names
@@ -245,6 +251,16 @@ Float64 for Float64 inputs or Int64 for Int64 and Null inputs. `mean()` accepts
 numeric and Boolean expressions, returns Float64, and yields null when there
 are no non-null values. `count()` counts non-null values and returns Int64.
 
+### `Expr.min() → Expr` and `Expr.max() → Expr`
+
+Return the smallest or largest value in a group or the entire frame,
+preserving the expression's type. Nulls are skipped. Empty and all-null
+inputs return null. Float NaNs are skipped when other numbers are present,
+and NaN is returned when every non-null value is NaN.
+
+Lists compare element by element, with null elements before other values
+and NaN elements after numbers.
+
 ### `len() → Expr`
 
 Count all rows in a group or the entire frame, including rows with nulls. The
@@ -283,6 +299,10 @@ assert result.to_dicts() == [
 
 Return the mean of each non-key column per group using the same rules as
 `Expr.mean()`.
+
+### `min() → DataFrame` and `max() → DataFrame`
+
+Return each group's smallest or largest value for every non-key column.
 
 ### `len(name=None) → DataFrame`
 
