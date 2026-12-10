@@ -78,3 +78,21 @@ def test_polars_full_and_empty_exports(piko, polars):
 
     assert actual.to_dicts() == expected.to_dicts()
     assert actual.head(0).to_dicts() == expected.head(0).to_dicts()
+
+
+def test_polars_select_existing_columns_and_aliases(piko, polars):
+    def project(api, height):
+        frame = api.DataFrame({"id": [1, 2], "tags": [["a"], None]})
+        tags = api.col("tags")
+        result = frame.head(height).select(
+            tags.alias("labels"), "id", tags, (api.col("id") + 1).alias("next")
+        )
+        return list(result.schema.items()), result.rows()
+
+    for height in (0, 2):
+        piko_schema, piko_rows = project(piko, height)
+        polars_schema, polars_rows = project(polars, height)
+        assert piko_schema == [
+            (name, str(dtype)) for name, dtype in polars_schema
+        ]
+        assert piko_rows == polars_rows

@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 WORKLOADS = {
     "construct": "construct.py",
     "filter": "filter_rows.py",
+    "projection": "project_columns.py",
     "select": "select_columns.py",
     "sort": "sort_rows.py",
     "group_by": "group_totals.py",

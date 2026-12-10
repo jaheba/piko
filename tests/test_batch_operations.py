@@ -1,6 +1,48 @@
 from tests._assertions import error_message
 
 
+def test_select_reuses_existing_columns(piko):
+    frame = piko.DataFrame({"id": [1, 2], "tags": [["a"], None]})
+    tags = piko.col("tags")
+    selected = frame.select(
+        tags.alias("intermediate").alias("labels"), "id", tags
+    )
+
+    assert selected.columns == ["labels", "id", "tags"]
+    assert selected.schema == {
+        "labels": "List(String)",
+        "id": piko.Int64,
+        "tags": "List(String)",
+    }
+    assert selected._columns["id"] is frame._columns["id"]
+    assert selected._columns["labels"] is frame._columns["tags"]
+    assert selected._columns["tags"] is frame._columns["tags"]
+
+    exported = selected.to_dict(as_series=False)
+    exported["id"][0] = 0
+    exported["labels"][0].append("b")
+    updated = selected.with_columns((piko.col("id") + 1).alias("id"))
+
+    assert updated.rows() == [(["a"], 2, ["a"]), (None, 3, None)]
+    assert selected.rows() == [(["a"], 1, ["a"]), (None, 2, None)]
+    assert frame.rows() == [(1, ["a"]), (2, None)]
+
+
+def test_select_validates_aliased_columns(piko):
+    frame = piko.DataFrame({"id": [1, 2]})
+    alias = piko.col("id").alias("alias")
+
+    assert "unknown column 'missing'" in error_message(
+        ValueError, lambda: frame.select(piko.col("missing").alias("id"))
+    )
+    assert "duplicate output column 'alias'" in error_message(
+        ValueError, lambda: frame.select(alias, alias)
+    )
+    assert "column 'id' must be inside a reduction" in error_message(
+        ValueError, lambda: frame.select(alias, piko.len())
+    )
+
+
 def test_concat_preserves_batch_order_and_typed_empty_frames(pk):
     first = pk.DataFrame({"id": [3, 1], "label": ["c", None]})
     empty = first.head(0)

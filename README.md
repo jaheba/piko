@@ -76,6 +76,7 @@ builds side by side.
 
 ```sh
 uv run --locked python benchmarks/compare_polars.py
+uv run --locked python benchmarks/project_columns.py --monty --sizes 100 10000
 uv run --locked python benchmarks/group_totals.py --monty --sizes 100 10000
 uv run --locked python benchmarks/compare_polars.py --memory
 uv run --locked python benchmarks/invoice_review.py --memory --monty /path/to/monty
@@ -89,11 +90,11 @@ Use `--workload` to select cases when invoking the shared runner.
 
 All backends use the same seeded invoice data. Timing checks schemas and row
 values on samples of up to 1,000 rows and checks output row counts at the requested
-size. Imports and data generation finish before timing starts. Filtering, computed
-selection, stable sorting, grouped sums, and dictionary export use prebuilt frames
-and expressions. Invoice review also times frame construction and export to Python
-row dictionaries. Monty times calls inside the interpreter without crossing the
-Python client boundary.
+size. Imports and data generation finish before timing starts. Filtering, plain
+projection, computed selection, stable sorting, grouped sums, and dictionary
+export use prebuilt frames and expressions. Invoice review also times frame
+construction and export to Python row dictionaries. Monty times calls inside the
+interpreter without crossing the Python client boundary.
 
 Memory mode runs on macOS and Linux and defaults to 100,000 and 1,000,000 rows.
 The runner measures import, setup, and workload peaks in separate fresh processes.

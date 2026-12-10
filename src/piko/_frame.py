@@ -369,6 +369,18 @@ class DataFrame:
             if name in seen:
                 raise ValueError(f"duplicate output column {name!r}")
             seen.add(name)
+
+            while expr._op == "alias":
+                expr = cast(Expr, expr._args[0])
+            if not reduce and expr._op == "col":
+                source = cast(str, expr._args[0])
+                dtype = self._schema.get(source)
+                if dtype is not None:
+                    # Frames share columns safely because exports copy mutable values.
+                    columns[name] = self._columns[source]
+                    schema[name] = dtype
+                    continue
+
             dtype, read = _compile(expr, self._schema, grouped=reduce)
             if reduce:
                 columns[name] = [read(self._columns, range(self._height))]
