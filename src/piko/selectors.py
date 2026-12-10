@@ -40,6 +40,7 @@ def _expand(expr, schema):
     if expr._op in (
         *_HORIZONTAL,
         "coalesce",
+        "concat_list",
         "struct_pack",
         "sort_keys",
         "window_keys",

@@ -7,6 +7,7 @@ from piko._expr import all_horizontal as all_horizontal
 from piko._expr import any_horizontal as any_horizontal
 from piko._expr import coalesce as coalesce
 from piko._expr import col as col
+from piko._expr import concat_list as concat_list
 from piko._expr import concat_str as concat_str
 from piko._expr import element as element
 from piko._expr import len as len
@@ -60,6 +61,7 @@ __all__ = [
     "coalesce",
     "col",
     "concat",
+    "concat_list",
     "concat_str",
     "element",
     "exclude",

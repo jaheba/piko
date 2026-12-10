@@ -666,7 +666,7 @@ Int64 and raise on overflow. These methods are also available on Series.
 | --- | --- |
 | `expr.str` | `to_lowercase`, `to_uppercase`, `strip_chars`, `len_chars`, `starts_with`, `ends_with`, `contains`, `replace_all`, `split`, `to_date`, `to_datetime`. Matching and replacement use Python regular expressions or literal text with `literal=True`. |
 | `expr.dt` | `year`, `month`, `day`, `weekday` (Monday is 1), `hour`, `minute`, `second`, `date`, and `truncate(every)`. Time components require a Datetime. |
-| `expr.list` | `len`, `contains`, `get`, `first`, `last`, `sum`, `min`, `max`, `eval`, and `filter`. Negative indices count from the end. `get(index, null_on_oob=True)` returns null for an out-of-range index. |
+| `expr.list` | `len`, `contains`, `get`, `first`, `last`, `slice`, `head`, `tail`, `concat`, `sum`, `min`, `max`, `eval`, and `filter`. |
 
 Date parsing accepts ISO input or an explicit Python format string.
 List min and max skip nulls and prefer observed numbers over NaNs. Nested
@@ -687,6 +687,18 @@ pk.element().struct.field("quantity").gt(0))` retains positive-quantity
 items while preserving the original row count. A null list stays null.
 Ordinary transformations preserve an empty list, while reductions such as
 `sum()` can produce a single value even from an empty list.
+
+`list.get(index, null_on_oob=False)` takes an integer or integer expression.
+Negative positions count from the end. A null index produces null. Use
+`null_on_oob=True` to return null for indices outside the list. Offsets and
+lengths in `slice()`, `head()`, and `tail()` can read per-row values. For
+`contains()`, strings are literal search values. Supply an expression to
+search for values from a column.
+
+`pk.concat_list(*exprs)` combines columns, selectors, and literals as lists.
+Selectors expand in frame order. The result promotes compatible element
+types, treats each scalar as one element, and propagates null lists. Use
+`expr.list.concat(other)` to append values to an existing list column.
 
 ### Positional expressions
 
@@ -744,11 +756,11 @@ Multiple names select in the requested order. `col("*")` selects all columns
 in frame order. Use `frame.select("*")` or `frame["*"]` to access a column
 literally named `*`. Other name patterns are literal.
 
-### `lit(value) → Expr`
+### `lit(value, dtype=None) → Expr`
 
-Create an expression from a supported scalar, including `None` for a null.
-In `with_columns()`, the value broadcasts to every row. The default column
-name is `literal`.
+Create an expression from a scalar, list, or struct value. Supply `dtype`
+to cast the value or to type a null or empty list. In `with_columns()`, the
+value broadcasts to every row. The default column name is `literal`.
 
 ### Arithmetic and comparisons
 

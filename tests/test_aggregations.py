@@ -975,3 +975,66 @@ def test_over_expands_partition_selectors_and_preserves_empty_schema(piko):
     assert "output height" in error_message(
         ValueError, lambda: table.select(n.top_k(1).over(keys))
     )
+
+
+def test_nested_literals_work_in_projections_filters_and_concatenation(pk):
+    data = pk.DataFrame({"n": [2, None, 4], "values": [[2, 3], [], None]})
+    values = pk.col("values")
+    codes = pk.lit([2, 3], dtype=pk.List(pk.Int64))
+    cols = data.select(
+        pk.lit(None, dtype=pk.Int64).alias("missing"),
+        pk.concat_list("n", "values", codes).alias("expanded"),
+        values.list.concat([8, 9]).alias("extra"),
+    )
+    assert cols.schema == {
+        "missing": pk.Int64,
+        "expanded": pk.List(pk.Int64),
+        "extra": pk.List(pk.Int64),
+    }
+    assert cols.rows() == [
+        (None, [2, 2, 3, 2, 3], [2, 3, 8, 9]),
+        (None, [None, 2, 3], [8, 9]),
+        (None, None, None),
+    ]
+    assert data.filter(values.eq(codes)).rows() == [(2, [2, 3])]
+
+
+def test_list_positions_and_membership_use_current_row_arguments(pk):
+    data = pk.DataFrame(
+        {
+            "items": [[1, None, 3], [2, 4], None, [None], []],
+            "index": [-1, 0, 0, None, 4],
+            "length": [2, 1, None, 0, 5],
+            "needle": [3, 4, 1, None, 2],
+        }
+    )
+    items = pk.col("items")
+    selected = data.select(
+        item=items.list.get("index", null_on_oob=True),
+        slice=items.list.slice("index", "length"),
+        suffix=items.list.tail("length"),
+        member=items.list.contains(pk.col("needle")),
+    )
+    assert selected.rows() == [
+        (3, [3], [None, 3], True),
+        (2, [2], [4], True),
+        (None, None, None, None),
+        (None, None, [], True),
+        (None, [], [], False),
+    ]
+
+
+def test_nested_literals_own_values_and_preserve_typed_empty_collections(piko):
+    source = {"values": [1, 2], "name": "a"}
+    literal = piko.lit(source)
+    source["values"].append(3)
+
+    typed = piko.lit([], dtype=piko.List(piko.Float64))
+    result = piko.DataFrame({}).select(record=literal, empty=typed)
+    assert result.schema == {
+        "record": piko.Struct(
+            {"values": piko.List(piko.Int64), "name": piko.String}
+        ),
+        "empty": piko.List(piko.Float64),
+    }
+    assert result.rows() == [({"values": [1, 2], "name": "a"}, [])]

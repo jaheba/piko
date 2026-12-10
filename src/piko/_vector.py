@@ -44,6 +44,7 @@ _FILTERED = ("filter_values", "drop_nulls", "drop_nans")
 _ELEMENTWISE = (
     *_HORIZONTAL,
     "coalesce",
+    "concat_list",
     "struct_pack",
     "struct_field",
     "when",

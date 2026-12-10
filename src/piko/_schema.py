@@ -394,10 +394,10 @@ def _promote_cell(value: Cell, dtype: str) -> Cell:
     return value
 
 
-def _common(types):
+def _common(types, *, widen_scalars=False):
     dtype = "Null"
     for other in types:
-        common = _relaxed_type(dtype, other)
+        common = _relaxed_type(dtype, other, widen_scalars=widen_scalars)
         if common is None:
             raise TypeError(
                 f"incompatible expression types {dtype} and {other}"

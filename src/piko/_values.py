@@ -252,11 +252,91 @@ def _struct_field(dtype, values, field):
     ]
 
 
+def _concat_list_values(types, arrays):
+    lists = [_is_list(dtype) for dtype in types]
+    inner = _common(
+        [
+            dtype[5:-1] if is_list else dtype
+            for dtype, is_list in zip(types, lists)
+        ],
+        widen_scalars=True,
+    )
+    result = []
+    for row in zip(*arrays):
+        # A null list is unknown. A null scalar is a known element of a list.
+        if any(
+            is_list and value is None for is_list, value in zip(lists, row)
+        ):
+            result.append(None)
+            continue
+        items = []
+        for value, is_list in zip(row, lists):
+            values = value if is_list else (value,)
+            items.extend(_promote_cell(item, inner) for item in values)
+        result.append(tuple(items))
+    return f"List({inner})", result
+
+
+def _slice_list(value, offset, length):
+    if value is None or offset is None:
+        return None
+    start = offset if offset >= 0 else len(value) + offset
+    stop = len(value) if length is None or length < 0 else start + length
+    # Clamp both ends so an offset before the list doesn't wrap the stop index.
+    return value[max(0, start) : max(0, stop)]
+
+
+def _list_transform(op, types, arrays, option):
+    dtype = types[0]
+    if not _is_list(dtype):
+        raise TypeError(f"{op} requires list values")
+    inner = dtype[5:-1]
+    if op == "list_contains":
+        operand = types[1]
+        if inner != operand and "Null" not in (inner, operand):
+            raise TypeError(
+                f"list.contains cannot check {operand} values in {dtype}"
+            )
+        result = []
+        for value, item in zip(*arrays):
+            if value is None or (item is None and not option):
+                result.append(None)
+            else:
+                target = _cell_key(item)
+                result.append(
+                    any(_cell_key(current) == target for current in value)
+                )
+        return "Boolean", result
+    if any(operand not in ("Int64", "Null") for operand in types[1:]):
+        raise TypeError(f"{op} requires integer positions and lengths")
+    if op == "list_slice":
+        return dtype, [
+            _slice_list(value, offset, length)
+            for value, offset, length in zip(*arrays)
+        ]
+
+    result = []
+    for value, index in zip(*arrays):
+        if value is None or index is None:
+            result.append(None)
+        elif -len(value) <= index < len(value):
+            result.append(value[index])
+        elif option:
+            result.append(None)
+        else:
+            raise IndexError("list index out of bounds")
+    return inner, result
+
+
 def _elementwise(expr, operands, arrays):
     op, args = expr._op, expr._args
     types = [dtype for dtype, _, _ in operands]
     if op in _HORIZONTAL:
         return _horizontal_values(op, types, arrays, args[-1])
+    if op == "concat_list":
+        return _concat_list_values(types, arrays)
+    if op in ("list_contains", "list_get", "list_slice"):
+        return _list_transform(op, types, arrays, args[-1])
     dtype = types[0]
     values = arrays[0]
     if op == "struct_pack":
@@ -370,13 +450,7 @@ def _namespace(op, args, dtype, values):
     else:
         if not _is_list(dtype):
             raise TypeError(f"{op} requires list values")
-        output = (
-            "Boolean"
-            if op == "list_contains"
-            else "Int64"
-            if op == "list_len"
-            else dtype[5:-1]
-        )
+        output = "Int64" if op == "list_len" else dtype[5:-1]
     if op == "list_sum":
         if output not in ("Int64", "Float64", "Null", "Boolean"):
             raise TypeError("list.sum requires numeric or Boolean elements")
@@ -432,26 +506,9 @@ def _namespace(op, args, dtype, values):
             item = getattr(value, op[3:])
         elif op == "list_len":
             item = len(value)
-        elif op == "list_contains":
-            item = (
-                None
-                if args[0] is None and not args[1]
-                else _cell_key(args[0]) in [_cell_key(v) for v in value]
-            )
-        elif op in ("list_first", "list_last", "list_get"):
-            index = (
-                args[0]
-                if op == "list_get"
-                else 0
-                if op == "list_first"
-                else -1
-            )
-            if -len(value) <= index < len(value):
-                item = value[index]
-            elif op == "list_get" and not args[1]:
-                raise IndexError("list index out of bounds")
-            else:
-                item = None
+        elif op in ("list_first", "list_last"):
+            index = 0 if op == "list_first" else -1
+            item = value[index] if value else None
         else:
             present = [v for v in value if v is not None]
             if op == "list_sum":

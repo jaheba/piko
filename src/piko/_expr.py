@@ -3,7 +3,7 @@
 from typing import Literal, cast
 
 from piko._positions import _stride
-from piko._schema import Scalar, _name
+from piko._schema import Scalar, Value, _input_column, _name, _valid_dtype
 
 _EXTRA_REDUCTIONS = (
     "approx_n_unique",
@@ -729,6 +729,14 @@ def coalesce(*exprs) -> Expr:
     return Expr("coalesce", *(_into_expr(arg) for arg in args))
 
 
+def concat_list(*exprs) -> Expr:
+    """Concatenate lists and scalar values into a list per row."""
+    args = _unpack(exprs)
+    if not args:
+        raise ValueError("concat_list requires at least one expression")
+    return Expr("concat_list", *(_into_expr(arg) for arg in args))
+
+
 def _horizontal(op: str, exprs, options=None) -> Expr:
     args = _unpack(exprs)
     if not args:
@@ -946,10 +954,39 @@ class _Lists(_Namespace):
         return Expr("list_len", self._operand())
 
     def contains(self, item, *, nulls_equal=True) -> Expr:
-        return Expr("list_contains", self._operand(), item, nulls_equal)
+        return Expr(
+            "list_contains",
+            self._operand(),
+            _into_expr(item, strings_as_columns=False),
+            nulls_equal,
+        )
 
     def get(self, index, *, null_on_oob=False) -> Expr:
-        return Expr("list_get", self._operand(), index, null_on_oob)
+        return Expr(
+            "list_get", self._operand(), _into_expr(index), null_on_oob
+        )
+
+    def concat(self, other) -> Expr:
+        if isinstance(other, (list, tuple)) and all(
+            isinstance(value, (str, Expr)) for value in other
+        ):
+            return concat_list(self._operand(), *other)
+        return concat_list(self._operand(), other)
+
+    def slice(self, offset, length=None) -> Expr:
+        return Expr(
+            "list_slice",
+            self._operand(),
+            _into_expr(offset),
+            _into_expr(length),
+        )
+
+    def head(self, n=5) -> Expr:
+        return self.slice(0, n)
+
+    def tail(self, n=5) -> Expr:
+        length = _into_expr(n)
+        return self.slice(lit(0) - length, length)
 
     def first(self) -> Expr:
         return Expr("list_first", self._operand())
@@ -989,9 +1026,19 @@ def element() -> Expr:
     return _column(_ELEMENT_COLUMN)
 
 
-def lit(value: Scalar) -> Expr:
-    """Build a scalar expression, including `None` for a null literal."""
-    return Expr("lit", value)
+def lit(value: Value, dtype: str | None = None) -> Expr:
+    """Build a literal expression with an optional scalar or nested dtype."""
+    if dtype is None:
+        if not isinstance(value, (list, tuple, dict)):
+            return Expr("lit", value)
+        dtype, values = _input_column("literal", [value])
+        return Expr("lit", values[0], dtype)
+
+    if not _valid_dtype(dtype):
+        raise ValueError(f"unknown dtype {dtype!r}")
+    from piko._values import _cast
+
+    return Expr("lit", _cast(value, dtype), dtype)
 
 
 def _quantile_fraction(value: object) -> float | None:

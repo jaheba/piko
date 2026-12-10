@@ -859,3 +859,23 @@ def test_equality_flags_match_polars(piko, polars):
         )
 
     assert compare(piko) == compare(polars)
+
+
+def test_concat_list_and_dynamic_list_access_match_polars(piko, polars):
+    def collect(api):
+        data = api.DataFrame(
+            {
+                "text": ["a", "b", "c"],
+                "codes": [[2, 3], [], None],
+                "offset": [1, -3, 0],
+            }
+        )
+        codes = api.col("codes")
+        return data.select(
+            combined=api.concat_list(api.all().exclude("offset")),
+            extended=codes.list.concat(api.lit([4, 5])),
+            picked=codes.list.get("offset", null_on_oob=True),
+            sliced=codes.list.slice("offset", 1),
+        ).rows()
+
+    assert collect(piko) == collect(polars)

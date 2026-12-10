@@ -490,8 +490,9 @@ def _compile(
         # A column reference can only be evaluated in row mode.
         return schema[name], cast("_Reader", read_column)
     if op == "lit":
-        value = cast("Scalar", args[0])
-        return _scalar_type(value), lambda columns, row: value
+        value = cast("Cell", args[0])
+        dtype = cast(str, args[1]) if args[1:] else _scalar_type(value)
+        return dtype, lambda columns, row: value
     if op == "alias":
         return _compile(cast(Expr, args[0]), schema, grouped)
     if op in _REDUCTIONS:
@@ -680,7 +681,9 @@ def _filter_indices(
             name = cast(str, column._args[0])
             values = columns[name]
             op = predicate._op
-            target_type = _scalar_type(target)
+            target_type = (
+                literal._args[1] if literal._args[1:] else _scalar_type(target)
+            )
             if schema[name] == target_type == "Int64":
                 if literal_first:
                     op = _REVERSED_ORDER.get(op, op)
@@ -758,7 +761,7 @@ def _evaluate_column(
     dtype, read = _compile(expr, schema)
     op = expr._op
     if op == "lit":
-        return dtype, [cast(Scalar, expr._args[0])] * height
+        return dtype, [cast("Cell", expr._args[0])] * height
     if op in _ARITHMETIC:
         left, right = cast("tuple[Expr, Expr]", expr._args)
         if left._op in ("col", "lit") and right._op in ("col", "lit"):
