@@ -95,6 +95,69 @@ def test_polars_full_and_empty_exports(piko, polars):
     assert actual.head(0).to_dicts() == expected.head(0).to_dicts()
 
 
+def test_float_predicates_match_polars_for_every_pair(piko, polars):
+    domain = [
+        None,
+        float("-inf"),
+        -1.5,
+        -0.0,
+        0.0,
+        1.5,
+        float("inf"),
+        float("nan"),
+    ]
+    pairs = [(left, right) for left in domain for right in domain]
+
+    def predicates(api):
+        frame = api.DataFrame(
+            {
+                "left": [left for left, _ in pairs],
+                "right": [right for _, right in pairs],
+            }
+        )
+        left, right = api.col("left"), api.col("right")
+        return frame.select(
+            [
+                getattr(left, op)(right).alias(op)
+                for op in ("eq", "ne", "lt", "le", "gt", "ge")
+            ]
+        ).to_dicts()
+
+    assert predicates(piko) == predicates(polars)
+
+
+@pytest.mark.parametrize("how", ["inner", "left", "full"])
+@pytest.mark.parametrize("order", ["left_right", "right_left"])
+@pytest.mark.parametrize("nulls_equal", [False, True])
+def test_ordered_many_to_many_composite_join(
+    piko, polars, how, order, nulls_equal
+):
+    def joined(api):
+        left = api.DataFrame(
+            {
+                "key": [1, None, 1, 2, 1],
+                "part": ["a", "b", "a", None, "c"],
+                "left_id": list(range(5)),
+            }
+        )
+        right = api.DataFrame(
+            {
+                "key": [2, 1, None, 1, 3],
+                "part": [None, "a", "b", "a", "c"],
+                "right_id": list(range(5)),
+            }
+        )
+        return left.join(
+            right,
+            on=["key", "part"],
+            how=how,
+            maintain_order=order,
+            nulls_equal=nulls_equal,
+        ).to_dicts()
+
+    assert joined(piko) == joined(polars)
+
+
 def test_polars_select_existing_columns_and_aliases(piko, polars):
     def project(api, height):
         frame = api.DataFrame({"id": [1, 2], "tags": [["a"], None]})

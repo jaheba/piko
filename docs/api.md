@@ -65,8 +65,9 @@ expressions individually or as a single list or tuple. Use `alias(name)` to
 name a computed output or avoid duplicate output names. An empty selection
 returns a frame with shape `(0, 0)`.
 
-A reduction-only selection, including any literal expressions, returns one
-summary row even for an empty frame. A reduction over a literal or a
+A selection containing only literals, literal-only expressions, or reductions
+returns one row even for an empty frame. When selected alongside a row-level
+column, literals broadcast to that column's height. A reduction over a literal or a
 literal-only expression has one input value per frame or group. For example,
 `pk.lit(2).sum()` returns `2` and `pk.lit(2).count()` returns `1`.
 
@@ -233,8 +234,11 @@ compatible scalar.
 | `eq(other)`, `ne(other)` | Compare for equality or inequality and produce Boolean. |
 | `lt(other)`, `le(other)`, `gt(other)`, `ge(other)` | Compare order and produce Boolean. |
 
-Comparisons accept matching operand types, mixed Int64 and Float64 operands,
-or a Null operand. Arithmetic and comparison values are null whenever either
+Scalar comparisons accept matching operand types, mixed Int64 and Float64
+operands, or a Null operand. NaNs compare equal to each other and greater
+than every other number. Equality and inequality also accept matching list
+types, comparing elements in order with equal null elements and equal NaNs.
+Arithmetic and comparison values are null whenever either
 operand value is null. On CPython, the operators `==`, `!=`, `<`, `<=`, `>`, and
 `>=` also build expressions. Use a named method such as `pk.col("score").ge(80)`
 for queries that run in Monty. Integer results outside the Int64 range raise
@@ -255,7 +259,8 @@ combining it with other operators.
 ### `Expr.alias(name) → Expr`
 
 Set the output name used by `select()` or `with_columns()`. Without an alias,
-expressions inherit their output name from the leftmost column reference.
+expressions inherit their output name from the leftmost operand. For example,
+`pk.lit(2) - pk.col("score")` has the default name `literal`.
 `GroupBy.agg()` uses its keyword names for output names.
 
 ### `Expr.is_null() → Expr`

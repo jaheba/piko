@@ -18,6 +18,7 @@ from piko._schema import (
     _check_int,
     _list_order_key,
     _ListOrderKey,
+    _scalar_order_key,
     _scalar_type,
 )
 
@@ -42,16 +43,18 @@ _NUMERIC = ("Int64", "Float64", "Null")
 
 def _binary_type(op: str, left: str, right: str) -> str:
     """Resolve the result dtype or reject incompatible operand dtypes."""
-    if left not in _DTYPES or right not in _DTYPES:
-        raise TypeError(f"cannot apply {op} to {left} and {right}")
     if op in ("and", "or"):
         if left in ("Boolean", "Null") and right in ("Boolean", "Null"):
             return "Boolean"
     elif op in _COMPARISONS:
-        if (
+        compatible = (
             left == right
             or "Null" in (left, right)
             or (left in _NUMERIC and right in _NUMERIC)
+        )
+        # Ordering predicates operate on scalars. Lists support equality.
+        if compatible and (
+            op in ("eq", "ne") or (left in _DTYPES and right in _DTYPES)
         ):
             return "Boolean"
     elif op in _ARITHMETIC and left in _NUMERIC and right in _NUMERIC:
@@ -61,6 +64,27 @@ def _binary_type(op: str, left: str, right: str) -> str:
             return "Int64"
         return "Null"
     raise TypeError(f"cannot apply {op} to {left} and {right}")
+
+
+def _comparison(
+    op: str, left_type: str, right_type: str
+) -> Callable[[Cell, Cell], bool]:
+    compare = _COMPARISONS[op]
+    if "Float64" in (left_type, right_type):
+
+        def compare_numbers(left: Cell, right: Cell) -> bool:
+            # Use sort's total ordering for NaNs in both operand positions.
+            return compare(
+                _scalar_order_key(cast("Scalar", left)),
+                _scalar_order_key(cast("Scalar", right)),
+            )
+
+        return compare_numbers
+
+    if "List(Float64)" in (left_type, right_type):
+        # Match NaNs within lists using the same keys as unique().
+        return lambda left, right: compare(_cell_key(left), _cell_key(right))
+    return compare
 
 
 def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
@@ -422,8 +446,8 @@ def _compile(
     left_type, left = _compile(cast(Expr, args[0]), schema, grouped)
     right_type, right = _compile(cast(Expr, args[1]), schema, grouped)
     dtype = _binary_type(op, left_type, right_type)
-    comparison = _COMPARISONS.get(op)
-    if comparison is not None:
+    if op in _COMPARISONS:
+        comparison = _comparison(op, left_type, right_type)
 
         def compare(columns: Columns, row: int | _Rows) -> bool | None:
             # Evaluate both operands so nulls do not suppress operand errors.
@@ -457,8 +481,7 @@ def _filter_indices(
     if dtype not in ("Boolean", "Null"):
         raise TypeError("filter expects a Boolean expression")
 
-    comparison = _COMPARISONS.get(predicate._op)
-    if comparison is not None:
+    if predicate._op in _COMPARISONS:
         left, right = cast("tuple[Expr, Expr]", predicate._args)
         literal_first = left._op == "lit"
         column, literal = (right, left) if literal_first else (left, right)
@@ -467,7 +490,11 @@ def _filter_indices(
             target = cast("Scalar", literal._args[0])
             if target is None:
                 return []
-            values = columns[cast(str, column._args[0])]
+            name = cast(str, column._args[0])
+            values = columns[name]
+            comparison = _comparison(
+                predicate._op, schema[name], _scalar_type(target)
+            )
             if literal_first:
                 return [
                     i

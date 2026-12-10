@@ -106,6 +106,20 @@ def test_to_dicts_preserves_column_order_and_copies_list_cells(pk):
     assert frame.head(0).to_dicts() == []
 
 
+def test_scalar_projection_and_broadcasting(pk):
+    frame = pk.DataFrame({"value": [10, 20, 30]})
+    expr = (pk.lit(2) + 1).alias("three")
+    for source in (frame, frame.head(0), pk.DataFrame({})):
+        assert source.select(expr, pk.lit(None).alias("missing")).rows() == [
+            (3, None)
+        ]
+
+    assert frame.select(expr, "value").rows() == [(3, 10), (3, 20), (3, 30)]
+    assert frame.head(0).select(expr, "value").rows() == []
+    assert frame.with_columns(expr)["three"].to_list() == [3, 3, 3]
+    assert frame.head(0).with_columns(expr).shape == (0, 2)
+
+
 def test_select_arithmetic_columns_and_literals(pk):
     frame = pk.DataFrame({"a": [12, None, 5], "b": [4, 2, None]})
     a, b = pk.col("a"), pk.col("b")
@@ -137,6 +151,13 @@ def test_select_arithmetic_columns_and_literals(pk):
     }
     assert empty.schema == selected.schema
     assert empty.shape == (0, 7)
+
+
+def test_computed_output_names_follow_left_operand(pk):
+    frame = pk.DataFrame({"value": [3]})
+    result = frame.select(pk.lit(2) - pk.col("value"), pk.col("value") - 2)
+    assert result.columns == ["literal", "value"]
+    assert result.rows() == [(-1, 1)]
 
 
 def test_select_arithmetic_checks_overflow_and_zero_division(piko):
@@ -171,6 +192,64 @@ def test_filter_comparisons_handle_nulls_in_either_operand(pk):
 
     for predicate, expected in cases:
         assert frame.filter(predicate).rows() == expected
+
+
+def test_nan_comparisons_in_projections_and_filters(pk):
+    nan = float("nan")
+    frame = pk.DataFrame(
+        {"x": [None, -1.0, float("inf"), nan], "id": [0, 1, 2, 3]}
+    )
+    x = pk.col("x")
+    for predicate, expected in (
+        (x.eq(nan), [3]),
+        (x.ne(nan), [1, 2]),
+        (x.lt(nan), [1, 2]),
+        (x.le(nan), [1, 2, 3]),
+        (x.gt(nan), []),
+        (x.ge(nan), [3]),
+        (pk.lit(nan).gt(x), [1, 2]),
+        ((x + 0).eq(x), [1, 2, 3]),
+    ):
+        projected = frame.select(predicate.alias("match"))["match"].to_list()
+        assert projected == [None] + [i in expected for i in (1, 2, 3)]
+        assert frame.filter(predicate)["id"].to_list() == expected
+
+
+def test_list_equality_compares_elements_and_propagates_outer_nulls(pk):
+    frame = pk.DataFrame(
+        {
+            "a": [[float("nan"), None], [None], [], [0.0], None, None],
+            "b": [[float("nan"), None], [], [], [-0.0], [], None],
+            "id": list(range(6)),
+        }
+    )
+    a, b = pk.col("a"), pk.col("b")
+    predicates = frame.select(a.eq(b).alias("eq"), a.ne(b).alias("ne"))
+    assert predicates.rows() == [
+        (True, False),
+        (False, True),
+        (True, False),
+        (True, False),
+        (None, None),
+        (None, None),
+    ]
+    assert frame.filter(a.eq(b))["id"].to_list() == [0, 2, 3]
+    assert frame.head(0).select(a.ne(b)).schema == {"a": pk.Boolean}
+
+
+def test_list_comparisons_validate_types_even_on_empty_frames(piko):
+    frame = piko.DataFrame(
+        {"a": [["x"], [None]], "b": [["x"], []], "c": [[1], [2]]}
+    )
+    a, b = piko.col("a"), piko.col("b")
+    assert frame.select(a.eq(b), a.eq(None).alias("missing")).rows() == [
+        (True, None),
+        (False, None),
+    ]
+    for expr in (a.lt(b), a.eq(piko.col("c")), a + b):
+        assert "cannot apply" in error_message(
+            TypeError, lambda expr=expr: frame.head(0).select(expr)
+        )
 
 
 def test_filter_binds_a_column_and_literal_in_either_order(pk):

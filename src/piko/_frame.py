@@ -443,6 +443,11 @@ class DataFrame:
         if not expressions:
             return DataFrame({})
         reduce = any(_contains_op(expr, _REDUCTIONS) for expr in expressions)
+        if not reduce:
+            # Scalar-only projections have one row even when the frame is empty.
+            reduce = not any(
+                _contains_op(expr, ("col",)) for expr in expressions
+            )
         return self._project(expressions, {}, {}, reduce=reduce)
 
     def _reduce_columns(self, op: str) -> DataFrame:

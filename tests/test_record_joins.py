@@ -234,6 +234,28 @@ def test_left_join_rejects_invalid_inputs(piko):
     )
 
 
+def test_composite_join_validation_respects_nulls_equal(piko):
+    keys = ["store", "id"]
+    left = piko.DataFrame({"store": ["a", "a", "b"], "id": [None, None, 1]})
+    right = piko.DataFrame({"store": ["a", "b"], "id": [None, 1]})
+    result = left.join(right, on=keys, validate="1:1")
+    assert result.rows() == [("b", 1)]
+
+    for validation in ("1:m", "1:1"):
+        assert "duplicate left join key" in error_message(
+            ValueError,
+            lambda validation=validation: left.join(
+                right, on=keys, validate=validation, nulls_equal=True
+            ),
+        )
+    assert "duplicate right join key" in error_message(
+        ValueError,
+        lambda: right.join(left, on=keys, validate="m:1", nulls_equal=True),
+    )
+    matches = left.join(right, on=keys, validate="m:1", nulls_equal=True)
+    assert matches.rows() == [("a", None), ("a", None), ("b", 1)]
+
+
 def test_invoice_reconciliation_reports_amounts_and_missing_payments(piko):
     from examples.invoice_reconciliation import reconcile_invoices, result
 
