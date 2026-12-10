@@ -384,6 +384,47 @@ class Expr:
             nulls_last,
         )
 
+    def sort(
+        self, *, descending: bool = False, nulls_last: bool = False
+    ) -> Expr:
+        """Sort this expression's values."""
+        return Expr("sort", self, descending, nulls_last)
+
+    def arg_sort(
+        self, *, descending: bool = False, nulls_last: bool = False
+    ) -> Expr:
+        """Return the positions that would sort this expression."""
+        return Expr("arg_sort", self, descending, nulls_last)
+
+    def top_k(self, k: int | str | Expr = 5) -> Expr:
+        """Select up to k largest values."""
+        return Expr("extreme_values", self, _into_expr(k), True)
+
+    def bottom_k(self, k: int | str | Expr = 5) -> Expr:
+        """Select up to k smallest values."""
+        return Expr("extreme_values", self, _into_expr(k), False)
+
+    def _k_by(self, by, k, top, reverse) -> Expr:
+        keys = _unpack((by,))
+        return Expr(
+            "extreme_by",
+            self,
+            _into_expr(k),
+            Expr("sort_keys", *(_into_expr(key) for key in keys)),
+            top,
+            reverse,
+        )
+
+    def top_k_by(self, by, k: int | str | Expr = 5, *, reverse=False) -> Expr:
+        """Select values by the k largest sort keys."""
+        return self._k_by(by, k, True, reverse)
+
+    def bottom_k_by(
+        self, by, k: int | str | Expr = 5, *, reverse=False
+    ) -> Expr:
+        """Select values by the k smallest sort keys."""
+        return self._k_by(by, k, False, reverse)
+
     def filter(self, predicate: Expr) -> Expr:
         return Expr("filter_values", self, predicate)
 

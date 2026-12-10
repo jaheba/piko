@@ -15,7 +15,7 @@ from piko._expr import (
     lit,
 )
 from piko._interpolate import _interpolate_values
-from piko._order import _changes, _ordered, _sort_indices
+from piko._order import _changes, _extreme_indices, _ordered, _sort_indices
 from piko._positions import _gather_positions, _gather_values
 from piko._schema import (
     _cell_key,
@@ -30,11 +30,14 @@ _ORDERED = (
     "cum_sum",
     *_ROLLING,
     "rank",
+    "sort",
+    "arg_sort",
     "sort_values",
     "fill_strategy",
 )
 _CHANGES = ("diff", "pct_change")
 _GATHER = ("gather", "get", "gather_every")
+_EXTREME = ("extreme_values", "extreme_by")
 _ELEMENTWISE = (
     *_HORIZONTAL,
     "coalesce",
@@ -67,6 +70,7 @@ def _special(expr):
         or op in _ORDERED
         or op in _CHANGES
         or op in _GATHER
+        or op in _EXTREME
         or op in _ELEMENTWISE
         or op in ("over", "filter_values", "replace")
         or op.startswith(("str_", "dt_", "list_"))
@@ -80,6 +84,7 @@ def _scalar(expr):
     if expr._op in ("col", "over", "filter_values") or expr._op in (
         *_ORDERED,
         *_CHANGES,
+        *_EXTREME,
         "gather",
         "gather_every",
     ):
@@ -193,10 +198,33 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         for arg in args
         if isinstance(arg, Expr) and arg._op != "quantile_list"
     ]
+    if op == "extreme_by":
+        children = [args[0], args[1], *args[2]._args]
     operands = [
         evaluate(child, columns, schema, height, schema_only=schema_only)
         for child in children
     ]
+    if op in _EXTREME:
+        dtype, values, _ = operands[0]
+        size_type, sizes, scalar = operands[1]
+        if size_type != "Int64" or not scalar:
+            raise TypeError("top_k and bottom_k require a scalar integer k")
+        if schema_only:
+            return dtype, [], False
+
+        if op == "extreme_by":
+            keys = [(key_type, key) for key_type, key, _ in operands[2:]]
+            if any(len(key) != len(values) for _, key in keys):
+                raise ValueError(
+                    "sort keys must have the same length as the source"
+                )
+            top, reverse = args[3:]
+        else:
+            keys = [(dtype, values)]
+            top, reverse = args[2], False
+
+        rows = _extreme_indices(len(values), keys, sizes[0], top, reverse)
+        return dtype, [values[i] for i in rows], False
     if op in _GATHER:
         dtype, values, _ = operands[0]
         if op == "gather_every":

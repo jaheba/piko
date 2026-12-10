@@ -751,3 +751,21 @@ def test_positional_selection_matches_polars(piko, polars):
         )
 
     assert select(piko) == select(polars)
+
+
+def test_ranked_selection_matches_polars(piko, polars):
+    def rank(api):
+        frame = api.DataFrame(
+            {"task": ["a", "b", "c", "d"], "score": [4.5, None, 0.5, 8.0]}
+        )
+        score = api.col("score")
+        return (
+            frame.top_k(8, by="score").rows(),
+            frame.bottom_k(8, by="score").rows(),
+            frame.select(api.col("task").top_k_by("score", 2)).rows(),
+            frame.select(score.top_k(2).sort()).rows(),
+            frame.select(score.bottom_k(2).sort()).rows(),
+            frame.select(score.arg_sort(nulls_last=True)).rows(),
+        )
+
+    assert rank(piko) == rank(polars)

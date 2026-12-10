@@ -231,6 +231,14 @@ NaNs sort after numbers in ascending order and before them in descending order.
 List keys compare element by element, with null elements first in ascending
 order. The `nulls_last` flag controls the placement of whole null cells.
 
+### `top_k(k, *, by, reverse=False)` and `bottom_k(k, *, by, reverse=False)`
+
+Select up to `k` rows by the largest or smallest keys. Pass column names,
+expressions, or selectors as sort keys. `reverse` flips a key's direction
+and accepts a Boolean or one Boolean per key. Non-null keys take precedence
+over nulls for either method. Piko returns rows in key order and preserves
+input order for equal keys.
+
 ### `head(n=5) → DataFrame`
 
 Return up to the first `n` rows, where `n` is a non-negative integer.
@@ -637,6 +645,17 @@ Use a single integer or a scalar expression such as `pk.col("index").first()`.
 Piko retains the source dtype inside the lists produced by an empty
 grouped gather, where Polars can infer `List(Null)`.
 
+`expr.sort(descending=False, nulls_last=False)` sorts values.
+`expr.arg_sort(descending=False, nulls_last=False)` returns the positions
+that would sort them as Int64. To rank a subset, use `expr.top_k(k=5)` or
+`expr.bottom_k(k=5)`. `top_k_by(by, k=5, reverse=False)` and
+`bottom_k_by(by, k=5, reverse=False)` select the expression's values by
+separate sort keys. In expressions, `k` can be a non-negative integer
+or a scalar integer expression evaluated per group. Piko sorts the result
+and keeps ties in input order. Polars need not return Series or expression
+results in sorted order. Piko treats a selector as a list of sort keys and
+accepts one direction flag per expanded key.
+
 ### Value frequencies
 
 `is_duplicated()`, `is_unique()`, `is_first_distinct()`, and
@@ -814,6 +833,9 @@ regular step. `to_list()` returns independent Python values,
 including copies of list cells. Use `series.len()` on CPython or Monty.
 CPython also supports `len(series)`. Direct iteration is available on
 CPython and on Monty builds with support for user-defined iterators.
+
+Series also supports `sort()`, `arg_sort()`, `top_k()`, and `bottom_k()`
+with the same value and null ordering as the corresponding expressions.
 
 A Series can be cast, renamed with `alias()` or `rename()`, or converted
 with `to_frame()`. Use a named Series in `select()` or `with_columns()`.

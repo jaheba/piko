@@ -75,6 +75,20 @@ def _sort_indices(rows, sort_keys, descending=False, nulls_last=False):
     return rows
 
 
+def _extreme_indices(size, keys, k, top, reverse=False):
+    if type(k) is not int or k < 0:
+        raise ValueError("top_k and bottom_k require a non-negative integer k")
+    if not keys:
+        raise ValueError("at least one sort key is required")
+    flags = _sort_flags("reverse", reverse, len(keys))
+    if not k or not size:
+        return []
+
+    # Null keys are least preferred on both ends. Stable sorting resolves ties.
+    descending = tuple(top != flag for flag in flags)
+    return _sort_indices(list(range(size)), keys, descending, True)[:k]
+
+
 def _fill_strategy(dtype, values, strategy, limit):
     if strategy in ("forward", "backward"):
         result = values.copy()
@@ -264,6 +278,18 @@ def _ordered(expr, operands, arrays):
         return _rolling_values(op, dtype, values, *args[1:])
     if op == "fill_strategy":
         return _fill_strategy(dtype, values, *args[1:])
+    if op in ("sort", "arg_sort"):
+        rows = _sort_indices(
+            list(range(len(values))), [(dtype, values)], args[1], args[2]
+        )
+        return (
+            ("Int64", rows)
+            if op == "arg_sort"
+            else (
+                dtype,
+                [values[i] for i in rows],
+            )
+        )
     if op == "sort_values":
         sort_keys = [
             (dtype, keys)

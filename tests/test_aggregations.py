@@ -752,3 +752,99 @@ def test_value_counts_composes_with_struct_unnest_and_grouping(pk):
         [{"item": "x", "count": 2}],
         [{"item": "y", "count": 2}, {"item": None, "count": 1}],
     ]
+
+
+def test_top_and_bottom_rows_match_multi_key_order(pk):
+    frame = pk.DataFrame(
+        {
+            "id": ["a", "b", "c", "d", "e"],
+            "score": [3, None, 2, 1, 3],
+            "cost": [2, 5, 1, 4, 6],
+        }
+    )
+    keys = [pk.col("score") * 2, "cost"]
+    assert frame.top_k(3, by=keys, reverse=[False, True])["id"].to_list() == [
+        "a",
+        "e",
+        "c",
+    ]
+    assert frame.bottom_k(3, by=keys, reverse=[False, True])[
+        "id"
+    ].to_list() == ["d", "c", "e"]
+    assert frame.top_k(0, by="score").schema == frame.schema
+    assert frame.bottom_k(8, by="score").height == 5
+
+
+def test_ranked_selection_within_groups_uses_scalar_k(pk):
+    frame = pk.DataFrame(
+        {
+            "region": ["x", "y", "x", "x", "y"],
+            "id": ["a", "b", "c", "d", "e"],
+            "score": [8, 1, 4, 8, 3],
+            "cost": [3, 5, 5, 2, 3],
+        }
+    )
+    item = pk.col("id")
+    score = pk.col("score")
+    selection = [
+        item.top_k_by(["score", "cost"], 2, reverse=[False, True]).alias(
+            "top"
+        ),
+        item.bottom_k_by(["score", "cost"], pk.len()).alias("bottom"),
+        score.top_k(1).alias("max"),
+    ]
+    result = frame.group_by("region", maintain_order=True).agg(selection)
+    assert result.rows() == [
+        ("x", ["d", "a"], ["c", "d", "a"], [8]),
+        ("y", ["e", "b"], ["b", "e"], [3]),
+    ]
+    assert (
+        frame.head(0).group_by("region").agg(selection).schema == result.schema
+    )
+
+
+def test_sort_positions_can_gather_values_and_keep_nulls_at_the_end(pk):
+    frame = pk.DataFrame(
+        {"n": [5, None, 8, 3, 5], "id": ["a", "b", "c", "d", "e"]}
+    )
+    values = frame["n"]
+    indices = values.arg_sort(descending=True, nulls_last=True)
+    assert indices.to_list() == [2, 0, 4, 3, 1]
+    assert values.gather(indices).to_list() == [8, 5, 5, 3, None]
+    assert values.sort(nulls_last=True).to_list() == [3, 5, 5, 8, None]
+
+    n = pk.col("n")
+    result = frame.select(
+        order=n.arg_sort(nulls_last=True),
+        ids=pk.col("id").gather(n.arg_sort(nulls_last=True)),
+        sorted=n.sort(nulls_last=True),
+    )
+    assert result.rows() == [
+        (3, "d", 3),
+        (0, "a", 5),
+        (4, "e", 5),
+        (2, "c", 8),
+        (1, "b", None),
+    ]
+    assert values.top_k(3).sort().to_list() == [5, 5, 8]
+    assert values.bottom_k(3).sort().to_list() == [3, 5, 5]
+
+
+def test_top_k_preserves_tie_order_and_validates_key_directions(piko):
+    frame = piko.DataFrame(
+        {"n": [None, 1, 1, None], "id": ["a", "b", "c", "d"]}
+    )
+    assert frame.top_k(1, by="n")["id"].to_list() == ["b"]
+    assert frame.bottom_k(3, by="n")["id"].to_list() == ["b", "c", "a"]
+    assert frame.select(
+        piko.col("id").top_k_by(piko.all(), 2, reverse=[False, True])
+    ).rows() == [("b",), ("c",)]
+    assert "reverse must have one value" in error_message(
+        ValueError, lambda: frame.top_k(1, by="n", reverse=[False, True])
+    )
+    assert "scalar integer k" in error_message(
+        TypeError, lambda: frame.select(piko.col("n").top_k(piko.col("n")))
+    )
+    assert "non-negative integer" in error_message(
+        ValueError, lambda: frame.select(piko.col("n").bottom_k(-1))
+    )

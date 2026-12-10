@@ -119,6 +119,28 @@ class Series:
         """Take every nth value starting at offset."""
         return _series(self.name, self.dtype, self._values[_stride(n, offset)])
 
+    def sort(
+        self, *, descending: bool = False, nulls_last: bool = False
+    ) -> Series:
+        return self._transform(
+            _column("value").sort(descending=descending, nulls_last=nulls_last)
+        )
+
+    def arg_sort(
+        self, *, descending: bool = False, nulls_last: bool = False
+    ) -> Series:
+        return self._transform(
+            _column("value").arg_sort(
+                descending=descending, nulls_last=nulls_last
+            )
+        )
+
+    def top_k(self, k: int = 5) -> Series:
+        return self._transform(_column("value").top_k(k))
+
+    def bottom_k(self, k: int = 5) -> Series:
+        return self._transform(_column("value").bottom_k(k))
+
     def item(self, index: int | None = None) -> Value:
         if index is None:
             if self.len() != 1:

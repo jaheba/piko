@@ -37,7 +37,7 @@ def _expand(expr, schema):
             for name, dtype in schema.items()
             if kind == "all" or dtype in values
         ]
-    if expr._op in (*_HORIZONTAL, "coalesce", "struct_pack"):
+    if expr._op in (*_HORIZONTAL, "coalesce", "struct_pack", "sort_keys"):
         # These operations combine all the selected columns into one output.
         sources = expr._args[:-1] if expr._op in _HORIZONTAL else expr._args
         inputs = [

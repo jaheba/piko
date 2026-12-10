@@ -40,10 +40,11 @@ from piko._join import (
     _join_indices,
     _join_keys,
 )
-from piko._order import _sort_indices
+from piko._order import _extreme_indices, _sort_indices
 from piko._positions import (
     _gather_positions,
     _gather_values,
+    _position,
     _stride,
 )
 from piko._schema import (
@@ -791,6 +792,13 @@ class DataFrame:
         )
         return dtype, _broadcast(values, scalar, self._height)
 
+    def _sort_keys(self, columns):
+        return [
+            self._key_values(expr)
+            for source in _expressions(columns)
+            for expr in _expand(source, self._schema)
+        ]
+
     def sort(
         self,
         by: _ExpressionArg,
@@ -813,16 +821,31 @@ class DataFrame:
             columns = tuple(by)
         else:
             columns = (by, *more_by)
-        columns = [
-            expr
-            for source in _expressions(columns)
-            for expr in _expand(source, self._schema)
-        ]
-        sort_keys = [self._key_values(key) for key in columns]
         rows = _sort_indices(
-            list(range(self._height)), sort_keys, descending, nulls_last
+            list(range(self._height)),
+            self._sort_keys(columns),
+            descending,
+            nulls_last,
         )
         return self._take(rows)
+
+    def top_k(self, k: int, *, by: _ExpressionArg, reverse=False) -> DataFrame:
+        """Return up to k rows with the largest sort keys."""
+        return self._take(
+            _extreme_indices(
+                self._height, self._sort_keys((by,)), k, True, reverse
+            )
+        )
+
+    def bottom_k(
+        self, k: int, *, by: _ExpressionArg, reverse=False
+    ) -> DataFrame:
+        """Return up to k rows with the smallest sort keys."""
+        return self._take(
+            _extreme_indices(
+                self._height, self._sort_keys((by,)), k, False, reverse
+            )
+        )
 
     def head(self, n: int = 5) -> DataFrame:
         """Return up to the first `n` rows, where `n` is a non-negative integer."""
