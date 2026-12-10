@@ -25,7 +25,9 @@ from piko._expr import (
     _quantile_args,
     _QuantileMethod,
     _Quantiles,
+    max_horizontal,
     mean_horizontal,
+    min_horizontal,
     sum_horizontal,
 )
 from piko._expr import len as row_count
@@ -653,6 +655,14 @@ class DataFrame:
         return self.select(
             mean=mean_horizontal(all_columns(), ignore_nulls=ignore_nulls)
         ).to_series()
+
+    def min_horizontal(self) -> Series:
+        """Return the smallest value in each row as a Series named "min"."""
+        return self.select(min=min_horizontal(all_columns())).to_series()
+
+    def max_horizontal(self) -> Series:
+        """Return the largest value in each row as a Series named "max"."""
+        return self.select(max=max_horizontal(all_columns())).to_series()
 
     def hstack(
         self, columns: DataFrame | list[Series] | tuple[Series, ...]

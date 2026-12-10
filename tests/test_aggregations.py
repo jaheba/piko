@@ -1,6 +1,87 @@
+from datetime import datetime
 from math import copysign, isnan, sqrt
 
 from tests._assertions import error_message
+
+
+def test_horizontal_extrema_coalesce_and_boolean_flags(pk):
+    frame = pk.DataFrame(
+        {
+            "number": [None, 2, None, 4],
+            "fallback": [3, 5, None, 1],
+            "valid": [True, None, None, False],
+        }
+    )
+    numbers = pk.all().exclude("valid")
+    result = frame.select(
+        first=pk.coalesce(numbers),
+        low=pk.min_horizontal(numbers),
+        high=pk.max_horizontal(numbers),
+        complete=pk.all_horizontal("valid", pk.col("number").is_not_null()),
+        flagged=pk.any_horizontal("valid", pk.col("fallback").gt(4)),
+    )
+    assert result.rows() == [
+        (3, 3, 3, False, True),
+        (2, 2, 5, None, True),
+        (None, None, None, False, None),
+        (4, 1, 4, False, False),
+    ]
+    assert frame.select(numbers).min_horizontal().name == "min"
+    assert frame.select(numbers).max_horizontal().to_list() == [3, 5, None, 4]
+    assert frame.head(0).select(
+        pk.coalesce(numbers), pk.max_horizontal(numbers).alias("max")
+    ).schema == {"number": pk.Int64, "max": pk.Int64}
+
+
+def test_conditional_chains_and_text_composition(pk):
+    frame = pk.DataFrame(
+        {
+            "number": [4, 1, 1, None],
+            "name": ["x", "x", "y", "x"],
+            "active": [True, False, None, None],
+        }
+    )
+    number = pk.col("number")
+    bucket = (
+        pk.when(number.gt(3), name="x")
+        .then(pk.lit("high"))
+        .when([number.gt(0), pk.col("name").eq("x")])
+        .then(number)
+    )
+    assert frame.select(
+        bucket=bucket,
+        final=bucket.otherwise(pk.lit("other")),
+        key=pk.concat_str(pk.all(), separator=":", ignore_nulls=True),
+    ).rows() == [
+        ("high", "high", "4:x:true"),
+        ("1", "1", "1:x:false"),
+        (None, "other", "1:y"),
+        (None, "other", "x"),
+    ]
+
+
+def test_concat_str_formats_numeric_and_temporal_values(pk):
+    frame = pk.DataFrame(
+        {
+            "number": [1.5, -1.2e-5, 1e-6, float("nan")],
+            "time": [datetime(2025, 1, 1), None, None, None],
+        }
+    )
+    labels = frame.select(
+        pk.concat_str(pk.all(), separator="|", ignore_nulls=True)
+    )
+    assert labels.to_series().to_list() == [
+        "1.5|2025-01-01 00:00:00.000000",
+        "-0.000012",
+        "1e-6",
+        "NaN",
+    ]
+
+
+def test_when_accepts_legacy_predicate_keyword(piko):
+    frame = piko.DataFrame({"n": [2, 0]})
+    expr = piko.when(predicate=piko.col("n").gt(0)).then("n")
+    assert frame.select(expr).rows() == [(2,), (None,)]
 
 
 def test_existing_reductions_handle_nulls_and_empty_inputs(pk):

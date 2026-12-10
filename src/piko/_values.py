@@ -141,7 +141,94 @@ def _replace_values(
     return output, result
 
 
-def _horizontal_values(op, types, arrays, ignore_nulls):
+def _text_value(value):
+    if isinstance(value, datetime):
+        return value.isoformat(" ", "microseconds")
+    if isinstance(value, float):
+        if isnan(value):
+            return "NaN"
+        mantissa, marker, exponent = str(value).partition("e")
+        # Match the exponent spelling used when Polars casts a float to text.
+        if marker:
+            if int(exponent) == -5:
+                sign = "-" if mantissa.startswith("-") else ""
+                return sign + "0.0000" + mantissa.lstrip("-").replace(".", "")
+            return (
+                mantissa
+                + "e"
+                + ("+" if exponent.startswith("+") else "")
+                + str(int(exponent))
+            )
+    return _cast(value, "String")
+
+
+_TEXT_TYPES = (
+    "Boolean",
+    "Int64",
+    "Float64",
+    "String",
+    "Date",
+    "Datetime",
+    "Null",
+)
+
+
+def _horizontal_boolean(op, types, arrays):
+    if any(dtype not in (*_NUMERIC_TYPES, "Null") for dtype in types):
+        raise TypeError(f"{op} requires Boolean or numeric values")
+
+    decisive = op == "any_horizontal"
+    result = []
+    for row in zip(*arrays):
+        # A true value resolves OR and a false value resolves AND, even with nulls.
+        if any(value is not None and bool(value) == decisive for value in row):
+            result.append(decisive)
+        else:
+            result.append(None if None in row else not decisive)
+    return "Boolean", result
+
+
+def _horizontal_extreme(op, types, arrays):
+    if any(dtype not in _DTYPES for dtype in types):
+        raise TypeError(f"{op} requires compatible scalar values")
+    output = _common(types)
+    choose = min if op == "min_horizontal" else max
+
+    result = []
+    for row in zip(*arrays):
+        observed = [
+            _promote_cell(value, output) for value in row if value is not None
+        ]
+        if output == "Float64":
+            # Keep NaN only when no ordered value is available.
+            observed = [
+                value for value in observed if not isnan(value)
+            ] or observed
+        result.append(choose(observed, default=None))
+    return output, result
+
+
+def _horizontal_values(op, types, arrays, options):
+    if op in ("all_horizontal", "any_horizontal"):
+        return _horizontal_boolean(op, types, arrays)
+    if op in ("min_horizontal", "max_horizontal"):
+        return _horizontal_extreme(op, types, arrays)
+    if op == "concat_str":
+        if any(dtype not in _TEXT_TYPES for dtype in types):
+            raise TypeError(
+                "concat_str requires text-compatible scalar values"
+            )
+        separator, ignore_nulls = options
+        return "String", [
+            None
+            if not ignore_nulls and None in row
+            else separator.join(
+                _text_value(value) for value in row if value is not None
+            )
+            for row in zip(*arrays)
+        ]
+
+    ignore_nulls = options
     numeric = (*_NUMERIC_TYPES, "Null")
     if op == "mean_horizontal":
         if any(dtype not in numeric for dtype in types):
@@ -216,7 +303,15 @@ def _elementwise(expr, operands, arrays):
             raise TypeError("when requires a Boolean predicate")
         if op == "fill_nan" and dtype not in ("Float64", "Int64", "Null"):
             raise TypeError("fill_nan requires a numeric expression")
-        output = _common(types[1:] if op == "when" else types)
+        outputs = types[1:] if op == "when" else types
+        if (
+            op != "fill_nan"
+            and "String" in outputs
+            and all(dtype in _TEXT_TYPES for dtype in outputs)
+        ):
+            output = "String"
+        else:
+            output = _common(outputs)
         result = []
         for row in zip(*arrays):
             if op == "when":
@@ -233,6 +328,8 @@ def _elementwise(expr, operands, arrays):
                     if candidate is not None:
                         value = candidate
                         break
+            if output == "String" and value is not None:
+                value = _text_value(value)
             result.append(_promote_cell(value, output))
         return output, result
     if op == "cast":

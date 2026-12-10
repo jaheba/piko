@@ -144,6 +144,24 @@ Boolean values can be combined. Piko sums Booleans into Int64 and returns
 Float64 means. `sum_horizontal()` also concatenates strings and can sum
 Duration values. Supply at least one selected column or expression.
 
+### `min_horizontal()` and `max_horizontal()`
+
+Return the smallest or largest non-null value per row as a Series named
+`min` or `max`. The top-level expression functions accept names,
+expressions, and selectors. Compatible scalar columns share a common dtype.
+An all-null row returns null. A float row returns NaN only when all its
+non-null values are NaN.
+
+Use `pk.all_horizontal(*exprs)` and `pk.any_horizontal(*exprs)` for row-wise
+Boolean tests. They accept Boolean columns and numeric columns, where zero is
+false. A false input resolves `all_horizontal` to false, and a true input
+resolves `any_horizontal` to true. A remaining null makes the result null.
+
+Use `pk.concat_str(*exprs, separator="", ignore_nulls=False)` to combine
+scalar values as text. It accepts strings, numbers, Booleans, dates, and
+datetimes. Nulls propagate by default. With `ignore_nulls=True`, null
+values are skipped and an all-null row becomes the empty string.
+
 ### `select(*columns, **named_columns) → DataFrame`
 
 Return the requested columns in the given order. Supply exact column names or
@@ -486,9 +504,9 @@ order, including `10 - x` and `100 / x`.
 
 | Operation | Behavior |
 | --- | --- |
-| `expr.fill_null(value)`, `pk.coalesce(*exprs)` | Use a fallback, or take the first non-null value across compatible columns. |
+| `expr.fill_null(value)`, `pk.coalesce(*exprs)` | Use a fallback, or take the first non-null value across compatible columns. Selectors inside `coalesce` expand in frame order. |
 | `expr.fill_nan(value)`, `is_nan()`, `is_not_null()` | Replace NaNs, test for NaN, or test whether a cell has a value. |
-| `pk.when(predicate).then(value).otherwise(fallback)` | Choose a value per row. False or null takes the fallback, which defaults to null. Bare strings in branches and in `coalesce` refer to columns. Use `lit` for text. |
+| `pk.when(*predicates, **constraints).then(value).otherwise(fallback)` | Choose a value per row. Predicates and equality constraints are combined with AND. Repeat `when(...).then(...)` to use the first matching branch. The fallback defaults to null. Bare strings in branches and in `coalesce` refer to columns. Use `lit` for text. |
 | `expr.cast(dtype, strict=True)` | Convert values, preserving nulls. With `strict=False` failed conversions yield null. |
 | `expr.is_in(values, nulls_equal=False)` | Check membership in a collection, or in a list-valued expression for each row. |
 | `expr.is_between(lower, upper, closed="both")` | Select a range. Other boundary modes are `left`, `right`, and `none`. |

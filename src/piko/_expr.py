@@ -59,7 +59,15 @@ _DISTINCT_MASKS = (
 
 _ELEMENT_COLUMN = "$element"
 
-_HORIZONTAL = ("sum_horizontal", "mean_horizontal")
+_HORIZONTAL = (
+    "sum_horizontal",
+    "mean_horizontal",
+    "min_horizontal",
+    "max_horizontal",
+    "all_horizontal",
+    "any_horizontal",
+    "concat_str",
+)
 
 _QuantileMethod = Literal[
     "nearest", "higher", "lower", "midpoint", "linear", "equiprobable"
@@ -641,25 +649,60 @@ def coalesce(*exprs) -> Expr:
     return Expr("coalesce", *(_into_expr(arg) for arg in args))
 
 
-def _horizontal(op: str, exprs, ignore_nulls: bool) -> Expr:
+def _horizontal(op: str, exprs, options=None) -> Expr:
     args = _unpack(exprs)
     if not args:
         raise ValueError(f"{op} requires at least one expression")
     return Expr(
         op,
         *(_into_expr(arg) for arg in args),
-        _ignore_nulls_flag(ignore_nulls),
+        options,
     )
 
 
 def sum_horizontal(*exprs, ignore_nulls: bool = True) -> Expr:
     """Add the selected values in each row."""
-    return _horizontal("sum_horizontal", exprs, ignore_nulls)
+    return _horizontal(
+        "sum_horizontal", exprs, _ignore_nulls_flag(ignore_nulls)
+    )
 
 
 def mean_horizontal(*exprs, ignore_nulls: bool = True) -> Expr:
     """Average the selected numeric values in each row."""
-    return _horizontal("mean_horizontal", exprs, ignore_nulls)
+    return _horizontal(
+        "mean_horizontal", exprs, _ignore_nulls_flag(ignore_nulls)
+    )
+
+
+def min_horizontal(*exprs) -> Expr:
+    """Take the smallest non-null value in each row."""
+    return _horizontal("min_horizontal", exprs)
+
+
+def max_horizontal(*exprs) -> Expr:
+    """Take the largest non-null value in each row."""
+    return _horizontal("max_horizontal", exprs)
+
+
+def all_horizontal(*exprs) -> Expr:
+    """Test whether all selected values in a row are true."""
+    return _horizontal("all_horizontal", exprs)
+
+
+def any_horizontal(*exprs) -> Expr:
+    """Test whether any selected value in a row is true."""
+    return _horizontal("any_horizontal", exprs)
+
+
+def concat_str(
+    *exprs, separator: str = "", ignore_nulls: bool = False
+) -> Expr:
+    """Cast selected values to strings and join them in each row."""
+    if not isinstance(separator, str):
+        raise TypeError("separator must be a string")
+    return _horizontal(
+        "concat_str", exprs, (separator, _ignore_nulls_flag(ignore_nulls))
+    )
 
 
 def struct(*exprs, **named_exprs) -> Expr:
@@ -673,24 +716,56 @@ def struct(*exprs, **named_exprs) -> Expr:
     return Expr("struct_pack", *args)
 
 
+def _when_predicate(predicates, constraints) -> Expr:
+    tests = [_into_expr(value) for value in _unpack(predicates)]
+    tests.extend(
+        _column(name).eq(_into_expr(value, strings_as_columns=False))
+        for name, value in constraints.items()
+    )
+    if not tests:
+        raise ValueError("when requires at least one predicate")
+
+    combined = tests[0]
+    for test in tests[1:]:
+        combined = Expr("and", combined, test)
+    return combined
+
+
+def _conditional(branches, fallback: Expr) -> Expr:
+    # Nest the branches so that the first matching predicate supplies the value.
+    for predicate, value in reversed(branches):
+        fallback = Expr("when", predicate, value, fallback)
+    return fallback
+
+
 class _When:
-    def __init__(self, predicate):
-        self.predicate = predicate
+    def __init__(self, branches, predicate):
+        self._branches = branches
+        self._predicate = predicate
 
     def then(self, value):
-        return _Then(self.predicate, _into_expr(value))
+        return _Then((*self._branches, (self._predicate, _into_expr(value))))
 
 
 class _Then(Expr):
-    def __init__(self, predicate, value):
-        Expr.__init__(self, "when", predicate, value, lit(None))
+    def __init__(self, branches):
+        self._branches = branches
+        expr = _conditional(branches, lit(None))
+        Expr.__init__(self, expr._op, *expr._args)
+
+    def when(self, *predicates, **constraints):
+        return _When(self._branches, _when_predicate(predicates, constraints))
 
     def otherwise(self, value):
-        return Expr("when", self._args[0], self._args[1], _into_expr(value))
+        return _conditional(self._branches, _into_expr(value))
 
 
-def when(predicate: Expr) -> _When:
-    return _When(_into_expr(predicate))
+def when(*predicates, **constraints) -> _When:
+    """Start a conditional expression with predicates combined by AND."""
+    if not predicates and tuple(constraints) == ("predicate",):
+        # Older Piko callers could pass the single predicate by keyword.
+        predicates = (constraints.pop("predicate"),)
+    return _When((), _when_predicate(predicates, constraints))
 
 
 class _Namespace:

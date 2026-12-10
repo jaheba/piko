@@ -3,12 +3,17 @@
 # Monty 1.7 needs absolute imports when loading Piko from a mounted directory.
 from piko import selectors as selectors
 from piko._expr import Expr as Expr
+from piko._expr import all_horizontal as all_horizontal
+from piko._expr import any_horizontal as any_horizontal
 from piko._expr import coalesce as coalesce
 from piko._expr import col as col
+from piko._expr import concat_str as concat_str
 from piko._expr import element as element
 from piko._expr import len as len
 from piko._expr import lit as lit
+from piko._expr import max_horizontal as max_horizontal
 from piko._expr import mean_horizontal as mean_horizontal
+from piko._expr import min_horizontal as min_horizontal
 from piko._expr import struct as struct
 from piko._expr import sum_horizontal as sum_horizontal
 from piko._expr import when as when
@@ -50,15 +55,20 @@ __all__ = [
     "String",
     "Struct",
     "all",
+    "all_horizontal",
+    "any_horizontal",
     "coalesce",
     "col",
     "concat",
+    "concat_str",
     "element",
     "exclude",
     "from_dicts",
     "len",
     "lit",
+    "max_horizontal",
     "mean_horizontal",
+    "min_horizontal",
     "read_csv",
     "read_json",
     "read_ndjson",

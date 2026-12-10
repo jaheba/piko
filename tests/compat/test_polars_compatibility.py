@@ -671,3 +671,62 @@ def test_upsample_and_time_interpolation_match_polars(piko, polars, every):
     for (a, x), (b, y) in zip(piko_rows, polars_rows):
         assert a == b
         assert x is None if y is None else x == pytest.approx(y)
+
+
+def test_horizontal_composition_matches_polars(piko, polars):
+    def compose(api):
+        frame = api.DataFrame(
+            {
+                "primary": [1.5, None, float("nan"), None, -1.2e-5, 1e-6],
+                "backup": [float("nan"), 2.0, None, None, None, 1.0],
+                "flag": [True, None, False, None, True, False],
+            }
+        )
+        numbers = api.all().exclude("flag")
+        result = frame.select(
+            first=api.coalesce(numbers),
+            low=api.min_horizontal(numbers),
+            high=api.max_horizontal(numbers),
+            ready=api.all_horizontal("flag", "primary"),
+            pending=api.any_horizontal("flag", "backup"),
+            joined=api.concat_str(api.all(), separator="|", ignore_nulls=True),
+            nullable=api.concat_str(api.all(), separator="|"),
+        )
+
+        def normalize(value):
+            if isinstance(value, float) and isnan(value):
+                return "NaN"
+            return value
+
+        return result.columns, [
+            tuple(normalize(value) for value in row) for row in result.rows()
+        ]
+
+    assert compose(piko) == compose(polars)
+
+
+def test_conditional_chains_match_polars(piko, polars):
+    def categorize(api):
+        frame = api.DataFrame(
+            {
+                "score": [85, 65, 50, None, 0],
+                "grade": ["a", "a", "b", "b", "a"],
+                "submitted": [True, True, True, False, None],
+            }
+        )
+        score = api.col("score")
+        category = (
+            api.when(score > 60, grade="a")
+            .then(api.lit("admit"))
+            .when("submitted", score > 0)
+            .then(score)
+            .when(score == 0)
+            .then(api.lit("zero"))
+        )
+        return frame.select(
+            category,
+            fallback=category.otherwise(api.lit("missing")),
+            mixed=api.coalesce("score", "grade"),
+        ).rows()
+
+    assert categorize(piko) == categorize(polars)
