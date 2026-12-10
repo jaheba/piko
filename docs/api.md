@@ -405,9 +405,17 @@ groups in first-seen order and windows in index order within each group.
 matches each left row to a right key in the same partition. Both inputs must
 be sorted by the as-of key within each partition. Use `strategy="backward"`
 for the latest preceding record, `"forward"` for the next, or `"nearest"` for
-the closest. Numeric distances and Python timedeltas are accepted as tolerances.
-`allow_exact_matches=False` skips equal keys. `left_on` and `right_on`, or
-`by_left` and `by_right`, support distinct key names.
+the closest. Use a numeric distance, `timedelta`, or a fixed-duration string
+such as `"36h"` for temporal tolerances. Date tolerances expressed as numbers
+are in days. Datetime and Duration tolerances are in microseconds. The
+absolute tolerance applies in either direction. String keys support
+backward and forward matching without a distance limit.
+
+`allow_exact_matches=False` skips equal keys. `left_on` and `right_on`
+accept distinct column names or expressions. Partition names can differ
+with `by_left` and `by_right`. By default, matching named as-of keys with
+the same name appear once. Set `coalesce=False` to retain both columns.
+NaN is invalid as an as-of key.
 
 `join_where(other, *predicates, suffix="_right")` keeps pairs that satisfy all
 predicates. Piko evaluates the cross product eagerly. Ordinary equality joins

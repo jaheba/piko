@@ -598,3 +598,26 @@ def test_join_computed_composite_keys_match_polars(piko, polars, how):
         return result.columns, result.rows()
 
     assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("strategy", ["backward", "forward", "nearest"])
+@pytest.mark.parametrize("tolerance", ["36h", "-2d", 3])
+def test_asof_temporal_windows_match_polars(piko, polars, strategy, tolerance):
+    from datetime import date
+
+    def compute(api):
+        left = api.DataFrame(
+            {"date": [date(2025, 1, d) for d in (1, 2, 6, 8, 12)]}
+        )
+        right = api.DataFrame(
+            {"date": [date(2025, 1, d) for d in (2, 4, 9)], "v": [1, 3, 6]}
+        )
+        return left.join_asof(
+            right,
+            on="date",
+            strategy=strategy,
+            tolerance=tolerance,
+            coalesce=False,
+        ).rows()
+
+    assert compute(piko) == compute(polars)

@@ -644,3 +644,39 @@ def test_join_rejects_repeated_keys_and_aliases(piko):
     assert "alias is not allowed" in error_message(
         ValueError, lambda: frame.join(frame, on=piko.col("id").alias("key"))
     )
+
+
+def test_asof_durations_and_unmerged_expression_keys(pk):
+    from datetime import date
+
+    left = pk.DataFrame({"day": [date(2025, 1, n) for n in (1, 2, 4, 8)]})
+    right = pk.DataFrame(
+        {"day": [date(2025, 1, n) for n in (1, 3, 5)], "v": [10, 30, 50]}
+    )
+    result = left.join_asof(right, on="day", tolerance="2d", coalesce=False)
+    assert result.rows() == [
+        (date(2025, 1, 1), date(2025, 1, 1), 10),
+        (date(2025, 1, 2), date(2025, 1, 1), 10),
+        (date(2025, 1, 4), date(2025, 1, 3), 30),
+        (date(2025, 1, 8), None, None),
+    ]
+    n = pk.DataFrame({"t": [1, 2, 4]})
+    m = pk.DataFrame({"t": [1, 3], "v": [2, 4]})
+    expr_result = n.join_asof(
+        m, left_on=pk.col("t") + 1, right_on="t", tolerance=1, coalesce=False
+    )
+    assert expr_result.rows() == [(1, 1, 2), (2, 3, 4), (4, None, None)]
+
+
+def test_asof_rejects_unsupported_distances_and_nan(piko):
+    frame = piko.DataFrame({"x": ["a", "b"]})
+    assert "nearest" in error_message(
+        TypeError, lambda: frame.join_asof(frame, on="x", strategy="nearest")
+    )
+    assert "invalid as-of tolerance" in error_message(
+        TypeError, lambda: frame.join_asof(frame, on="x", tolerance=1)
+    )
+    numeric = piko.DataFrame({"x": [1.0, float("nan")]})
+    assert "NaN" in error_message(
+        ValueError, lambda: numeric.join_asof(numeric, on="x")
+    )

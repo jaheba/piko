@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Match as-of joins on expressions and use fixed-duration string tolerances for temporal keys.
 - Join on computed or nested keys and control how key columns are coalesced.
 - Evaluate and filter elements inside each list with `list.eval()`, `list.filter()`, and `element()`.
 - Read and write newline-delimited JSON, including nested records.

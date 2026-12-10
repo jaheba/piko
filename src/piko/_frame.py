@@ -34,6 +34,7 @@ from piko._join import (
     JoinOrder,
     JoinValidation,
     _asof_indices,
+    _asof_tolerance,
     _join_indices,
     _join_keys,
 )
@@ -1294,9 +1295,9 @@ class DataFrame:
         self,
         other,
         *,
-        on=None,
-        left_on=None,
-        right_on=None,
+        on: _ColumnExpr | None = None,
+        left_on: _ColumnExpr | None = None,
+        right_on: _ColumnExpr | None = None,
         by=None,
         by_left=None,
         by_right=None,
@@ -1305,7 +1306,14 @@ class DataFrame:
         suffix="_right",
         allow_exact_matches=True,
         check_sortedness=True,
-    ):
+        coalesce: bool = True,
+    ) -> DataFrame:
+        if not isinstance(other, DataFrame):
+            raise TypeError("join_asof expects a DataFrame on the right")
+        if not isinstance(suffix, str):
+            raise TypeError("join suffix must be a string")
+        if not isinstance(coalesce, bool):
+            raise TypeError("coalesce must be a bool")
         if on is not None:
             if left_on is not None or right_on is not None:
                 raise ValueError("use on or separate as-of keys")
@@ -1318,14 +1326,42 @@ class DataFrame:
         right_by = () if by_right is None else _join_keys(by_right)
         if len(left_by) != len(right_by):
             raise ValueError("as-of partition keys must have matching lengths")
-        self._keys((left_on, *left_by))
-        other._keys((right_on, *right_by))
-        for a, b in zip((left_on, *left_by), (right_on, *right_by)):
-            if self._schema[a] != other._schema[b]:
-                raise TypeError("as-of key types must match")
+        if left_on is None or right_on is None:
+            raise ValueError(
+                "join_asof requires on or both left_on and right_on"
+            )
+        left = self._join_key_expressions(left_on)
+        right = other._join_key_expressions(right_on)
+        if len(left) != 1 or len(right) != 1:
+            raise ValueError("join_asof expects a single key on each side")
+        left_type, left_values = self._key_values(left[0])
+        right_type, right_values = other._key_values(right[0])
+        if left_type != right_type:
+            raise TypeError("as-of key types must match")
+        if left_type not in (
+            "Null",
+            "Int64",
+            "Float64",
+            "Date",
+            "Datetime",
+            "Duration",
+            "String",
+        ):
+            raise TypeError(f"cannot join_asof on {left_type} keys")
+        if left_type == "String" and strategy == "nearest":
+            raise TypeError(
+                "nearest as-of joins require numeric or temporal keys"
+            )
+        tolerance = _asof_tolerance(left_type, tolerance)
+        if left_by:
+            self._keys(left_by)
+            other._keys(right_by)
+            for a, b in zip(left_by, right_by):
+                if self._schema[a] != other._schema[b]:
+                    raise TypeError("as-of partition key types must match")
         matches = _asof_indices(
-            self._columns[left_on],
-            other._columns[right_on],
+            left_values,
+            right_values,
             [self._columns[n] for n in left_by],
             [other._columns[n] for n in right_by],
             strategy,
@@ -1333,7 +1369,13 @@ class DataFrame:
             allow_exact_matches,
             check_sortedness,
         )
-        omitted = (right_on, *right_by) if left_on == right_on else right_by
+        omitted = right_by
+        if (
+            coalesce
+            and left[0]._op == right[0]._op == "col"
+            and left[0]._args == right[0]._args
+        ):
+            omitted = (*right[0]._args, *omitted)
         return self._joined(
             other, range(self._height), matches, (), omitted, suffix
         )

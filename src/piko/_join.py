@@ -1,5 +1,7 @@
 """Row indices for eager joins."""
 
+from datetime import timedelta
+from math import isfinite, isnan
 from typing import Literal
 
 from piko._schema import Cell, _row_key, _RowKey
@@ -88,6 +90,32 @@ def _join_indices(
     return left_rows, right_rows
 
 
+def _asof_tolerance(dtype, tolerance):
+    if tolerance is None:
+        return None
+    temporal = dtype in ("Date", "Datetime", "Duration")
+    if isinstance(tolerance, str):
+        if not temporal:
+            raise TypeError("as-of duration strings require temporal keys")
+        from piko._time import _Interval
+
+        interval = _Interval(tolerance).validate(dtype)
+        if interval.months:
+            raise ValueError("as-of tolerance cannot contain calendar months")
+        return timedelta(microseconds=abs(interval.micros))
+    if isinstance(tolerance, timedelta) and temporal:
+        return abs(tolerance)
+    if type(tolerance) in (int, float) and isfinite(tolerance):
+        value = abs(tolerance)
+        if dtype == "Date":
+            return timedelta(days=value)
+        if temporal:
+            return timedelta(microseconds=value)
+        if dtype in ("Int64", "Float64", "Null"):
+            return value
+    raise TypeError(f"invalid as-of tolerance for {dtype} keys")
+
+
 def _asof_indices(
     left,
     right,
@@ -107,6 +135,8 @@ def _asof_indices(
     for i, value in enumerate(right):
         if value is None:
             continue
+        if isinstance(value, float) and isnan(value):
+            raise ValueError("as-of keys cannot contain NaN")
         group = _row_key(right_groups, i)
         if None in group:
             continue
@@ -122,6 +152,8 @@ def _asof_indices(
     matches = []
     for i, value in enumerate(left):
         match = None
+        if isinstance(value, float) and isnan(value):
+            raise ValueError("as-of keys cannot contain NaN")
         group = _row_key(left_groups, i)
         if value is not None and None not in group:
             if (
@@ -151,7 +183,9 @@ def _asof_indices(
                 else:
                     position = bisect_right(keys, keys[after]) - 1
             if 0 <= position < len(keys) and (
-                tolerance is None or abs(value - keys[position]) <= tolerance
+                tolerance is None
+                or value == keys[position]
+                or abs(value - keys[position]) <= tolerance
             ):
                 match = rows[position]
         matches.append(match)
