@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Piko, a handwritten lowercase p ending in a rising sparkline</title>
+  <path fill="none" stroke="#342920" stroke-width="4" stroke-linecap="round"
+        stroke-linejoin="round" d="
+    M 27 109
+    C 35 99 36 78 41 58
+    C 45 39 57 28 73 27
+    C 87 26 98 32 98 45
+    C 98 61 84 72 68 76
+    C 59 79 50 77 47 72
+    Q 45 69 49 65
+    L 57 56
+    Q 59 54 61 56
+    L 67 61
+    Q 69 63 71 60
+    L 82 45"/>
+</svg>

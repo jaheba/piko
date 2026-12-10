@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Piko, a cheerful electric mouse drawn as a lowercase p</title>
+  <path fill="none" stroke="#A45604" stroke-width="4" stroke-linecap="round"
+        stroke-linejoin="round" d="
+    M 24 108
+    C 34 104 37 82 43 60
+    C 48 41 53 26 62 19
+    Q 68 20 71 32
+    Q 76 30 81 32
+    C 86 26 93 22 98 23
+    Q 98 31 92 39
+    C 99 45 102 53 98 61
+    C 92 73 79 78 66 78
+    C 55 78 48 74 48 69
+    C 48 64 53 60 59 61
+    C 68 64 71 56 65 53
+    C 60 50 56 57 61 61
+    C 68 67 80 59 82 54
+    Q 84 50 80 46"/>
+</svg>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Piko, a smiling bear drawn as a lowercase p</title>
+  <path fill="none" stroke="#75412D" stroke-width="4" stroke-linecap="round"
+        stroke-linejoin="round" d="
+    M 26 109
+    C 34 100 37 78 41 59
+    C 44 43 46 26 56 22
+    C 63 19 68 23 68 30
+    Q 74 28 81 30
+    C 87 22 96 26 96 33
+    Q 96 38 93 41
+    C 99 48 100 57 94 65
+    C 87 75 74 79 62 78
+    C 53 77 47 74 48 68
+    C 49 63 53 62 56 65
+    C 61 70 68 66 69 59
+    C 69 57 69 56 70 55
+    C 64 55 62 49 67 48
+    C 73 46 78 48 76 52
+    Q 74 55 70 57
+    C 70 63 76 68 82 64"/>
+</svg>
