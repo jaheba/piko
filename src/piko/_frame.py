@@ -769,9 +769,9 @@ class DataFrame:
 
     def to_dicts(self) -> list[dict[str, Value]]:
         """Return all rows as dictionaries in frame order, with nulls as `None`."""
-        columns = self._export_columns()
+        items = tuple(self._export_columns().items())
         return [
-            {name: values[i] for name, values in columns.items()}
+            {name: values[i] for name, values in items}
             for i in range(self._height)
         ]
 

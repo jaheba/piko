@@ -83,6 +83,29 @@ def test_select_validates_aliased_columns(piko):
     )
 
 
+def test_to_dicts_preserves_column_order_and_copies_list_cells(pk):
+    frame = pk.DataFrame(
+        {
+            "label": ["b", "a", None],
+            "tags": [["red", None], [], None],
+        }
+    )
+    expected = [
+        {"label": "b", "tags": ["red", None]},
+        {"label": "a", "tags": []},
+        {"label": None, "tags": None},
+    ]
+
+    rows = frame.to_dicts()
+    assert rows == expected
+    assert [list(row) for row in rows] == [["label", "tags"]] * 3
+
+    rows[0]["tags"].append("blue")
+    rows[0]["label"] = "changed"
+    assert frame.rows(named=True) == expected
+    assert frame.head(0).to_dicts() == []
+
+
 def test_select_arithmetic_columns_and_literals(pk):
     frame = pk.DataFrame({"a": [12, None, 5], "b": [4, 2, None]})
     a, b = pk.col("a"), pk.col("b")
