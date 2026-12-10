@@ -2,14 +2,14 @@
 
 import piko as pk
 
-columns = {
+frame = pk.DataFrame({
     'tool': ['search', 'extract', 'search', 'summarize'],
     'cost_cents': [10, 4, 5, 0],
     'calls': [2, 1, 3, 0],
-}
+})
 
 result = (
-    pk.DataFrame(columns)
+    frame
     .group_by('tool')
     .agg(cost_cents=pk.col('cost_cents').sum(), calls=pk.col('calls').sum())
     .filter(pk.col('calls').gt(0))

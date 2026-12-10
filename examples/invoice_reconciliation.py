@@ -2,14 +2,14 @@
 
 import piko as pk
 
-columns = {
+frame = pk.DataFrame({
     'invoice': ['A', 'B', 'C'],
     'expected_cents': [1200, 1000, 900],
     'charged_cents': [1200, 1250, 800],
-}
+})
 
 result = (
-    pk.DataFrame(columns)
+    frame
     .with_columns(
         (pk.col('charged_cents') - pk.col('expected_cents')).alias('delta_cents')
     )

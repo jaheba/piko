@@ -2,14 +2,14 @@
 
 import piko as pk
 
-columns = {
+frame = pk.DataFrame({
     'endpoint': ['/search', '/items', '/new'],
     'baseline_ms': [100, 200, 0],
     'observed_ms': [160, 210, 80],
-}
+})
 
 result = (
-    pk.DataFrame(columns)
+    frame
     .filter(pk.col('baseline_ms').gt(0))
     .with_columns(
         (pk.col('observed_ms') / pk.col('baseline_ms')).alias('latency_ratio')

@@ -2,14 +2,14 @@
 
 import piko as pk
 
-columns = {
+frame = pk.DataFrame({
     'workflow': ['extract', 'sync', 'extract', 'extract'],
     'status': ['failed', 'failed', 'failed', 'ok'],
     'duration_s': [40, 35, 20, 90],
-}
+})
 
 result = (
-    pk.DataFrame(columns)
+    frame
     .filter(pk.col('status').eq('failed'))
     .group_by('workflow')
     .agg(failed_seconds=pk.col('duration_s').sum())

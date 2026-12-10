@@ -2,7 +2,7 @@
 
 import piko as pk
 
-columns = {
+frame = pk.DataFrame({
     'claim': ['A', 'B', 'C'],
     'source_url': [
         'https://example.test/a',
@@ -10,10 +10,10 @@ columns = {
         'https://example.test/c',
     ],
     'quote': ['Excerpt A', 'Excerpt B', None],
-}
+})
 
 result = (
-    pk.DataFrame(columns)
+    frame
     .filter(pk.col('source_url').is_null() | pk.col('quote').is_null())
     .select('claim', 'source_url', 'quote')
     .rows()

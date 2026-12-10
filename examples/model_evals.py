@@ -2,13 +2,13 @@
 
 import piko as pk
 
-columns = {
+frame = pk.DataFrame({
     'model': ['small', 'large', 'small', 'large'],
     'score': [0.5, 1.0, 1.0, 1.0],
-}
+})
 
 result = (
-    pk.DataFrame(columns)
+    frame
     .group_by('model')
     .agg(mean_score=pk.col('score').mean())
     .sort('mean_score', descending=True)

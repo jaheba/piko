@@ -2,16 +2,16 @@
 
 import piko as pk
 
-columns = {
+frame = pk.DataFrame({
     'sku': ['cable', 'adapter', 'charger'],
     'on_hand': [12, 3, 6],
     'reserved': [9, 0, 1],
     'minimum': [4, 2, 5],
     'target': [10, 7, 8],
-}
+})
 
 result = (
-    pk.DataFrame(columns)
+    frame
     .with_columns((pk.col('on_hand') - pk.col('reserved')).alias('available'))
     .filter(pk.col('available').lt(pk.col('minimum')))
     .select('sku', (pk.col('target') - pk.col('available')).alias('reorder_units'))
