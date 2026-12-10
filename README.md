@@ -34,6 +34,7 @@ Sorts are stable and put nulls first by default. Pass `nulls_last=True` to put t
 Pass expressions to `group_by().agg()` or use them in a reduction-only `select()`.
 `pk.len()` counts all rows, while `Expr.count()` counts non-null values. The sum of an all-null group is zero and its mean is null.
 `rows()` returns tuples in column order. Use `rows(named=True)` or `to_dicts()` for dictionaries and `head(n).to_dicts()` for a preview.
+`join()` defaults to an inner join. Pass `how="left"` to keep every left row.
 
 Read the [usage guide](docs/usage.md) for CPython and Monty examples, or consult
 the [API reference](docs/api.md) for method signatures and behavior.
@@ -106,7 +107,7 @@ Piko should cover small, eager, in-memory workflows that turn tool results into 
 | Load and inspect records | [`pk.from_dicts()`](docs/api.md#dataframe) loads row dictionaries with optional explicit types. Extend `DataFrame(columns, schema=...)` to support typed empty and all-null columns, and expose `.height` and `.width`. |
 | Inspect and reshape results | `slice(offset, length)` supports paging with non-negative offsets and lengths, stopping at the end of the frame. `rename(mapping)` and `drop(*columns)` preserve column order and reject unknown names. Renaming to a duplicate output name raises an error. |
 | Stack batches | `pk.concat(frames)` appends rows from frames with the same ordered names and types. It preserves frame order and row order. |
-| Match tables | Left joins support shared keys, suffixes, and cardinality validation. Add `inner`, `semi`, and `anti` joins. `semi` and `anti` filter the left frame. |
+| Match tables | Add a coalescing option for full joins that combines the two key columns. |
 | Keep one row per key | `unique(subset=None, keep="first")` compares all columns by default and supports `keep="last"`. Nulls compare equal for deduplication, and retained rows stay in input order. |
 | Summarize | Add `Expr.min()` and `Expr.max()` for grouped and whole-frame reductions. Both skip nulls and return null when no values remain. |
 
@@ -122,7 +123,6 @@ latest record per ticket after a stable sort.
 - Add `pk.when(predicate).then(value).otherwise(value)` for one conditional with expression or scalar branches. Require a Boolean or Null predicate and compatible branches. Treat a null predicate as false and evaluate only the selected branch for each row.
 - Add `Expr.str.strip_chars()`, `to_lowercase()`, `starts_with()`, `ends_with()`, and `contains(..., literal=True)` for normalizing labels and matching literal text. String operations preserve nulls.
 - Add numeric `abs()` and `round(decimals=0)` with ties rounded to even.
-- Extend joins to `full` and to keys named separately with `left_on` and `right_on`. Full joins append right-only rows in right input order and fill missing values with null. Shared-name join keys take their value from whichever side is present.
 
 Keep the scalar types `Boolean`, `Int64`, `Float64`, `String`, and `Null`, the explicit comparison methods, and the same public behavior on CPython and Monty. The shared test suite should cover output rows, schemas, ordering, and errors for each addition, including empty inputs, nulls, and duplicate keys. Python dictionaries and lists are the data boundary. Lazy execution, index alignment, nested and temporal types, user-defined callbacks, file I/O, and Arrow interoperability are outside this target.
 

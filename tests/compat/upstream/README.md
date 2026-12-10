@@ -13,6 +13,11 @@ These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-r
 - [`test_maintain_order_after_sampling`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_queries.py#L105-L117)
 - [`test_partitioned_group_by_nulls_mean_21838`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_group_by.py#L1183-L1191)
 - [`test_group_count_over_null_column_15705`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/aggregation/test_aggregations.py#L1603-L1608)
+- [`DataFrame.join` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/dataframe/frame.py#L8533-L8593) (explicit left join)
+- [`test_semi_anti_join`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_join.py#L35-L79) (eager cases)
+- [`test_full_outer_join_bool`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_join.py#L950-L960)
+- [`test_join_4_columns_with_validity`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_join.py#L1365-L1383)
+- [`test_join_on_and_left_right_on`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_join.py#L1592-L1605)
 
 The unit tests keep the upstream assertions.
 

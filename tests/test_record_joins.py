@@ -124,7 +124,7 @@ right = pk.DataFrame({
     "region": ["uk", "de", "uk", "uk", None], "id": [1, 2, 1, None, 1],
     "amount": [21, 11, 22, 31, 41],
 })
-joined = left.join(right, on=["id", "region"], suffix="_paid", validate="1:m")
+joined = left.join(right, on=["id", "region"], how="left", suffix="_paid", validate="1:m")
 result = (list(joined.schema), joined.schema, joined.rows())
 """
     )
@@ -151,8 +151,8 @@ def test_left_join_preserves_typed_columns_on_empty_inputs(run_piko):
         """
 left = pk.DataFrame({"id": [1, 2]})
 right = pk.from_dicts([], schema={"id": pk.Int64, "paid": pk.Boolean})
-joined = left.join(right, on="id")
-empty = left.head(0).join(right, on="id")
+joined = left.join(right, on="id", how="left")
+empty = left.head(0).join(right, on="id", how="left")
 result = (joined.schema, joined.rows(), empty.schema, empty.shape)
 """
     )
@@ -165,7 +165,7 @@ def test_left_join_expands_duplicate_keys_by_default(run_piko):
         """
 left = pk.DataFrame({"id": [1, 1], "invoice": ["a", "b"]})
 right = pk.DataFrame({"id": [1, 1], "paid": [10, 20]})
-result = left.join(right, on="id").rows()
+result = left.join(right, on="id", how="left").rows()
 """
     )
     assert result == [
@@ -181,10 +181,52 @@ def test_left_join_float_keys_and_duplicate_nulls(run_piko):
         """
 left = pk.DataFrame({"id": [float("nan"), -0.0, None, None]})
 right = pk.DataFrame({"id": [0.0, float("nan"), None, None], "paid": [1, 2, 3, 4]})
-result = left.join(right, on="id", validate="1:1").select("paid").rows()
+result = left.join(right, on="id", how="left", validate="1:1").select("paid").rows()
 """
     )
     assert result == [(2,), (1,), (None,), (None,)]
+
+
+def test_join_with_different_keys_and_right_order(run_piko):
+    result = run_piko(
+        """
+left = pk.DataFrame({"id": [2, 1, 3], "amount": [20, 10, 30]})
+right = pk.DataFrame({"key": [1, 2, 1, 4], "amount": [100, 200, 101, 400]})
+inner = left.join(right, left_on="id", right_on="key", suffix="_paid")
+full = left.join(
+    right, left_on="id", right_on="key", how="full",
+    suffix="_paid", maintain_order="right_left",
+)
+result = (inner.columns, inner.rows(), full.columns, full.rows())
+"""
+    )
+    assert result == (
+        ["id", "amount", "amount_paid"],
+        [(2, 20, 200), (1, 10, 100), (1, 10, 101)],
+        ["id", "amount", "key", "amount_paid"],
+        [
+            (1, 10, 1, 100),
+            (2, 20, 2, 200),
+            (1, 10, 1, 101),
+            (None, None, 4, 400),
+            (3, 30, None, None),
+        ],
+    )
+
+
+def test_semi_and_anti_joins_with_null_matches(run_piko):
+    result = run_piko(
+        """
+left = pk.DataFrame({"id": [2, None, 1, 3], "amount": [20, 0, 10, 30]})
+right = pk.DataFrame({"id": [1, None, 1]})
+result = (
+    left.join(right, on="id", how="semi").rows(),
+    left.join(right, on="id", how="semi", nulls_equal=True).rows(),
+    left.join(right, on="id", how="anti", nulls_equal=True).rows(),
+)
+"""
+    )
+    assert result == ([(1, 10)], [(None, 0), (1, 10)], [(2, 20), (3, 30)])
 
 
 @pytest.mark.parametrize(
@@ -205,7 +247,7 @@ def test_left_join_rejects_invalid_inputs(run_piko, right, error, message):
 left = pk.DataFrame({{"id": [1], "paid": [0], "paid_right": [0]}})
 result = ""
 try:
-    left.join(pk.DataFrame({right}), on="id")
+    left.join(pk.DataFrame({right}), on="id", how="left")
 except {error} as exc:
     result = str(exc)
 """

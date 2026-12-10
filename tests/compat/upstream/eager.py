@@ -7,6 +7,7 @@
 """
 
 import polars as pl
+import pytest
 
 
 def test_rows() -> None:
@@ -161,3 +162,129 @@ def test_group_count_over_null_column_15705() -> None:
     )
     out = df.group_by("a", maintain_order=True).agg(pl.col("c").count())
     assert out["c"].to_list() == [0, 0, 0]
+
+
+def left_join_example() -> None:
+    """Eager left join example from the Polars DataFrame.join docstring.
+
+    >>> import polars as pl
+    >>> df = pl.DataFrame(
+    ...     {
+    ...         "foo": [1, 2, 3],
+    ...         "bar": [6.0, 7.0, 8.0],
+    ...         "ham": ["a", "b", "c"],
+    ...     }
+    ... )
+    >>> other_df = pl.DataFrame(
+    ...     {
+    ...         "apple": ["x", "y", "z"],
+    ...         "ham": ["a", "b", "d"],
+    ...     }
+    ... )
+    >>> df.join(other_df, on="ham", how="left")
+    shape: (3, 4)
+    ┌─────┬─────┬─────┬───────┐
+    │ foo ┆ bar ┆ ham ┆ apple │
+    │ --- ┆ --- ┆ --- ┆ ---   │
+    │ i64 ┆ f64 ┆ str ┆ str   │
+    ╞═════╪═════╪═════╪═══════╡
+    │ 1   ┆ 6.0 ┆ a   ┆ x     │
+    │ 2   ┆ 7.0 ┆ b   ┆ y     │
+    │ 3   ┆ 8.0 ┆ c   ┆ null  │
+    └─────┴─────┴─────┴───────┘
+    """
+
+
+# The upstream function also exercises lazy joins between these eager cases.
+def test_semi_anti_join() -> None:
+    df_a = pl.DataFrame({"key": [1, 2, 3], "payload": ["f", "i", None]})
+    df_b = pl.DataFrame({"key": [3, 4, 5, None]})
+
+    assert df_a.join(
+        df_b, on="key", how="anti", maintain_order="left"
+    ).to_dict(as_series=False) == {
+        "key": [1, 2],
+        "payload": ["f", "i"],
+    }
+    assert df_a.join(df_b, on="key", how="semi").to_dict(as_series=False) == {
+        "key": [3],
+        "payload": [None],
+    }
+
+    df_a = pl.DataFrame(
+        {
+            "a": [1, 2, 3, 1],
+            "b": ["a", "b", "c", "a"],
+            "payload": [10, 20, 30, 40],
+        }
+    )
+    df_b = pl.DataFrame({"a": [3, 3, 4, 5], "b": ["c", "c", "d", "e"]})
+
+    assert df_a.join(
+        df_b, on=["a", "b"], how="anti", maintain_order="left"
+    ).to_dict(as_series=False) == {
+        "a": [1, 2, 1],
+        "b": ["a", "b", "a"],
+        "payload": [10, 20, 40],
+    }
+    assert df_a.join(df_b, on=["a", "b"], how="semi").to_dict(
+        as_series=False
+    ) == {
+        "a": [3],
+        "b": ["c"],
+        "payload": [30],
+    }
+
+
+def test_full_outer_join_bool() -> None:
+    df1 = pl.DataFrame({"id": [True, False], "val": [1, 2]})
+    df2 = pl.DataFrame({"id": [True, False], "val": [0, -1]})
+    assert df1.join(df2, on="id", how="full", maintain_order="right").to_dict(
+        as_series=False
+    ) == {
+        "id": [True, False],
+        "val": [1, 2],
+        "id_right": [True, False],
+        "val_right": [0, -1],
+    }
+
+
+def test_join_4_columns_with_validity() -> None:
+    # join on 4 columns so we trigger combine validities
+    # use 138 as that is 2 u64 and a remainder
+    a = pl.DataFrame(
+        {"a": [None if a % 6 == 0 else a for a in range(138)]}
+    ).with_columns(
+        b=pl.col("a"),
+        c=pl.col("a"),
+        d=pl.col("a"),
+    )
+
+    assert a.join(
+        a, on=["a", "b", "c", "d"], how="inner", nulls_equal=True
+    ).shape == (
+        644,
+        4,
+    )
+    assert a.join(
+        a, on=["a", "b", "c", "d"], how="inner", nulls_equal=False
+    ).shape == (
+        115,
+        4,
+    )
+
+
+@pytest.mark.parametrize(
+    ("on_args"),
+    [
+        {"on": "a", "left_on": "a"},
+        {"on": "a", "right_on": "a"},
+        {"on": "a", "left_on": "a", "right_on": "a"},
+    ],
+)
+def test_join_on_and_left_right_on(on_args: dict[str, str]) -> None:
+    df1 = pl.DataFrame({"a": [1], "b": [2]})
+    df2 = pl.DataFrame({"a": [1], "c": [3]})
+    msg = "cannot use 'on' in conjunction with 'left_on' or 'right_on'"
+    with pytest.raises(ValueError, match=msg):
+        df1.join(df2, **on_args)  # type: ignore[arg-type]

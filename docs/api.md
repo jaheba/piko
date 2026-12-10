@@ -81,16 +81,30 @@ Return up to the first `n` rows, where `n` is a non-negative integer.
 
 Reverse the row order while retaining the column order and types.
 
-### `join(other, on, how="left", *, suffix="_right", validate="m:m") → DataFrame`
+### `join(other, on=None, how="inner", **options) → DataFrame`
 
-Left join two frames on one shared column name or a list or tuple of names.
-Each key column must have the same type in both frames. A key with any null
-component never matches. Float NaN keys match other NaNs.
+Use `on` for shared keys, or provide both `left_on` and `right_on` for keys
+named separately. Each accepts a column name or a list or tuple of names.
+Corresponding key columns must have the same scalar type. Set `nulls_equal=True`
+to match null key components. Float NaN keys match other NaNs.
 
-The result keeps left rows in input order, with duplicate matches expanded in
-right row order. Unmatched rows receive nulls in the right columns. Shared key
-columns appear once, and other right columns that overlap with the left get
-the suffix. Any remaining output-name collision raises `ValueError`.
+| `how` | Output |
+| --- | --- |
+| `"inner"` (default) | Every matching pair. |
+| `"left"` | Every left row, with nulls on the right for unmatched rows. |
+| `"full"` | All matching pairs and unmatched rows from either side. Both sets of key columns appear. |
+| `"semi"` | Left rows with a match, once per left row. |
+| `"anti"` | Left rows without a match. |
+
+Inner and left joins keep the left key columns. Overlapping right column names
+receive `suffix="_right"` by default. Any remaining output-name collision raises
+`ValueError`.
+
+Piko uses left-first order by default. `maintain_order="left"` and
+`"left_right"` also use left-first order, with matches expanded in right row
+order. `"right"` and `"right_left"` use right-first order, with matches expanded
+in left row order. In each case, unmatched rows from the other side come last.
+Semi and anti joins retain the original left row order.
 
 | `validate` | Required uniqueness |
 | --- | --- |
@@ -99,8 +113,10 @@ the suffix. Any remaining output-name collision raises `ValueError`.
 | `"1:m"` | Left frame |
 | `"m:1"` | Right frame |
 
-Uniqueness checks apply to keys without nulls. See the [invoice reconciliation
-example](../examples/invoice_reconciliation.py) for a one-to-one left join.
+Uniqueness checks apply to matchable keys, including null keys when
+`nulls_equal=True`. Semi and anti joins use the default `validate="m:m"`.
+See the [invoice reconciliation example](../examples/invoice_reconciliation.py)
+for a one-to-one left join.
 
 ### `group_by(*columns, maintain_order=False) → GroupBy`
 

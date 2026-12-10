@@ -1,11 +1,18 @@
 """Eager dataframes and grouped operations."""
 
-from typing import Literal, cast
+from typing import cast
 
 from piko._eval import _compile, _compile_group, _Reader
 from piko._expr import _REDUCTIONS, Expr, _contains_op, _output_name, col, lit
 from piko._expr import len as row_count
-from piko._join import JoinValidation, _left_join_indices
+from piko._join import (
+    JoinHow,
+    JoinKeys,
+    JoinOrder,
+    JoinValidation,
+    _join_indices,
+    _join_keys,
+)
 from piko._schema import (
     _DTYPES,
     Boolean,
@@ -355,63 +362,112 @@ class DataFrame:
     def join(
         self,
         other: DataFrame,
-        on: str | list[str] | tuple[str, ...],
-        how: Literal["left"] = "left",
+        on: JoinKeys | None = None,
+        how: JoinHow = "inner",
         *,
+        left_on: JoinKeys | None = None,
+        right_on: JoinKeys | None = None,
         suffix: str = "_right",
         validate: JoinValidation = "m:m",
+        nulls_equal: bool = False,
+        maintain_order: JoinOrder | None = None,
     ) -> DataFrame:
-        """Left join on shared, equally typed column names.
+        """Join two frames on one or more equally typed scalar columns.
 
-        Preserve left row order and expand multiple matches in right row
-        order. Null keys never match. Use `validate` to require unique keys.
+        Use `on` for shared names or `left_on` and `right_on` for separate names.
+        Null keys match only with `nulls_equal=True`.
         """
         if not isinstance(other, DataFrame):
             raise TypeError("join expects a DataFrame on the right")
-        if how != "left":
-            raise ValueError("join supports how='left'")
+        if how not in ("inner", "left", "full", "semi", "anti"):
+            raise ValueError(f"unsupported join mode {how!r}")
         if validate not in ("m:m", "1:1", "1:m", "m:1"):
             raise ValueError(f"invalid join validation {validate!r}")
         if not isinstance(suffix, str):
             raise TypeError("join suffix must be a string")
-        if not isinstance(on, (str, list, tuple)):
-            raise TypeError(
-                "join keys must be a name or a list or tuple of names"
-            )
+        if not isinstance(nulls_equal, bool):
+            raise TypeError("nulls_equal must be a bool")
+        if maintain_order not in (
+            None,
+            "none",
+            "left",
+            "right",
+            "left_right",
+            "right_left",
+        ):
+            raise ValueError(f"invalid join order {maintain_order!r}")
+        if how in ("semi", "anti") and validate != "m:m":
+            raise ValueError(f"{how} joins require validate='m:m'")
 
-        keys = (on,) if isinstance(on, str) else tuple(on)
-        self._keys(keys)
-        other._keys(keys)
-        if len(set(keys)) != len(keys):
+        if on is not None:
+            if left_on is not None or right_on is not None:
+                raise ValueError(
+                    "cannot use 'on' in conjunction with 'left_on' or 'right_on'"
+                )
+            left_keys = right_keys = _join_keys(on)
+        else:
+            if left_on is None and right_on is None:
+                raise ValueError(
+                    "must specify `on` OR `left_on` and `right_on`"
+                )
+            if left_on is None or right_on is None:
+                raise ValueError("'left_on' requires corresponding 'right_on'")
+            left_keys, right_keys = _join_keys(left_on), _join_keys(right_on)
+
+        self._keys(left_keys)
+        other._keys(right_keys)
+        if len(left_keys) != len(right_keys):
+            raise ValueError(
+                "left and right join keys must have the same length"
+            )
+        if len(set(left_keys)) != len(left_keys) or len(
+            set(right_keys)
+        ) != len(right_keys):
             raise ValueError("join expects distinct column names")
-        for name in keys:
-            left_type = self._schema[name]
-            right_type = other._schema[name]
+        for left_key, right_key in zip(left_keys, right_keys):
+            left_type = self._schema[left_key]
+            right_type = other._schema[right_key]
             if left_type != right_type:
+                key = (
+                    repr(left_key)
+                    if left_key == right_key
+                    else f"{left_key!r} and {right_key!r}"
+                )
                 raise TypeError(
-                    f"join key {name!r} has types {left_type} and {right_type}"
+                    f"join key {key} has types {left_type} and {right_type}"
                 )
             if left_type not in _DTYPES:
-                raise TypeError(f"join key {name!r} must have a scalar type")
+                raise TypeError(
+                    f"join key {left_key!r} must have a scalar type"
+                )
 
         schema = self._schema.copy()
         right_columns: Columns = {}
-        for name, values in other._columns.items():
-            if name in keys:
-                continue
-            output = name + suffix if name in self._schema else name
-            if output in schema:
-                raise ValueError(f"duplicate join output column {output!r}")
-            schema[output] = other._schema[name]
-            right_columns[output] = values
+        if how not in ("semi", "anti"):
+            for name, values in other._columns.items():
+                # Full joins expose both keys, including unmatched right keys.
+                if name in right_keys and how != "full":
+                    continue
+                output = name + suffix if name in self._schema else name
+                if output in schema:
+                    raise ValueError(
+                        f"duplicate join output column {output!r}"
+                    )
+                schema[output] = other._schema[name]
+                right_columns[output] = values
 
-        left_rows, right_rows = _left_join_indices(
-            [self._columns[name] for name in keys],
-            [other._columns[name] for name in keys],
-            validate,
+        left_rows, right_rows = _join_indices(
+            [self._columns[name] for name in left_keys],
+            [other._columns[name] for name in right_keys],
+            how=how,
+            validate=validate,
+            nulls_equal=nulls_equal,
+            maintain_order=maintain_order,
         )
         columns = {
-            name: [values[row] for row in left_rows]
+            name: [
+                values[row] if row is not None else None for row in left_rows
+            ]
             for name, values in self._columns.items()
         }
         for name, values in right_columns.items():
