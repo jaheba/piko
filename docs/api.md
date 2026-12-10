@@ -603,10 +603,18 @@ to collect the remaining values per group.
 
 ### Windows and ordered expressions
 
-`expr.over(partition_by, *more, order_by=None, descending=False, nulls_last=False)`
-evaluates the expression per partition and returns results in original row order.
-A scalar broadcasts to its partition. A row expression must return the partition
-length. `order_by` establishes calculation order within each partition.
+`expr.over(partition_by, *more, order_by=None, descending=False,
+nulls_last=False, mapping_strategy="group_to_rows")` evaluates the expression
+per partition. Set `order_by` to establish calculation order within each
+partition. Selectors used as keys expand in frame order.
+
+| Mapping | Result |
+| --- | --- |
+| `"group_to_rows"` | Return results in original row order. Scalars broadcast and row expressions must return the partition length. |
+| `"join"` | Attach each partition's result to every original row in that partition. Scalars broadcast directly and row expressions become list values. |
+| `"explode"` | Append results in first-seen partition order. An empty result within an existing partition contributes one null. Use in `select()` when the result changes the row count or order. |
+
+With `"join"`, Piko preserves the scalar result dtype when the input is empty.
 
 ```python
 x = pk.col("amount")

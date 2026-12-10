@@ -360,18 +360,26 @@ class Expr:
         order_by=None,
         descending=False,
         nulls_last=False,
+        mapping_strategy: Literal[
+            "group_to_rows", "join", "explode"
+        ] = "group_to_rows",
     ) -> Expr:
         keys = () if partition_by is None else _unpack((partition_by, *more))
         order = () if order_by is None else _unpack((order_by,))
         if not keys and not order:
             raise ValueError("over requires partition_by or order_by")
+        if mapping_strategy not in ("group_to_rows", "join", "explode"):
+            raise ValueError(
+                f"unknown window mapping strategy {mapping_strategy!r}"
+            )
         return Expr(
             "over",
             self,
-            Expr("keys", *(_into_expr(key) for key in keys)),
-            Expr("keys", *(_into_expr(key) for key in order)),
+            Expr("window_keys", *(_into_expr(key) for key in keys)),
+            Expr("window_keys", *(_into_expr(key) for key in order)),
             descending,
             nulls_last,
+            mapping_strategy,
         )
 
     def sort_by(self, by, *more, descending=False, nulls_last=False) -> Expr:

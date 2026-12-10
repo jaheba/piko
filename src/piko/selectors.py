@@ -37,13 +37,19 @@ def _expand(expr, schema):
             for name, dtype in schema.items()
             if kind == "all" or dtype in values
         ]
-    if expr._op in (*_HORIZONTAL, "coalesce", "struct_pack", "sort_keys"):
+    if expr._op in (
+        *_HORIZONTAL,
+        "coalesce",
+        "struct_pack",
+        "sort_keys",
+        "window_keys",
+    ):
         # These operations combine all the selected columns into one output.
         sources = expr._args[:-1] if expr._op in _HORIZONTAL else expr._args
         inputs = [
             column for source in sources for column in _expand(source, schema)
         ]
-        if not inputs:
+        if not inputs and expr._op != "window_keys":
             raise ValueError(
                 f"{expr._op} requires at least one column or value"
             )

@@ -816,3 +816,29 @@ def test_eager_cleaning_matches_polars(piko, polars):
         return result.rows(), unaffected.fill_nan(-1.0).rows()
 
     assert clean(piko) == clean(polars)
+
+
+def test_ordered_window_mapping_matches_polars(piko, polars):
+    def map_groups(api):
+        data = api.DataFrame(
+            {
+                "group": ["x", "y", "x", "x", "y"],
+                "time": [3, 2, 1, None, 1],
+                "n": [4, 5, 1, None, 7],
+            }
+        )
+        n = api.col("n")
+        order = {"order_by": "time", "nulls_last": True}
+        return (
+            data.select(
+                n.drop_nulls().over("group", mapping_strategy="join", **order)
+            ).rows(),
+            data.select(
+                n.over("group", mapping_strategy="explode", **order)
+            ).rows(),
+            data.select(
+                n.sum().over("group", mapping_strategy="explode")
+            ).rows(),
+        )
+
+    assert map_groups(piko) == map_groups(polars)

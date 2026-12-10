@@ -169,33 +169,59 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         if not _contains_op(expr, _REDUCTIONS):
             return (*_evaluate_column(expr, columns, schema, height), False)
     if op == "over":
+        source, partition, ordering, descending, nulls_last, mapping = args
         keys = []
-        for key in args[1]._args:
+        for key in partition._args:
             _, values, scalar = evaluate(
                 key, columns, schema, height, schema_only=schema_only
             )
             keys.append(_broadcast(values, scalar, height))
         order = []
-        for key in args[2]._args:
+        for key in ordering._args:
             dtype, values, scalar = evaluate(
                 key, columns, schema, height, schema_only=schema_only
             )
             order.append((dtype, _broadcast(values, scalar, height)))
+        if not keys and not order:
+            raise ValueError(
+                "over requires at least one partition or order key"
+            )
+        if (
+            mapping == "explode"
+            and height
+            and _scalar(source)
+            and not _contains_op(source, ("col", "over", *_REDUCTIONS))
+        ):
+            # A constant expression is independent of every partition.
+            return evaluate(
+                source, columns, schema, height, schema_only=schema_only
+            )
+
         groups = _groups(keys, height)
-        result = [None] * height
+        result = [] if mapping == "explode" else [None] * height
         # An empty partition still determines the output schema.
         for rows in groups.values() if groups else [[]]:
             if order:
-                rows = _sort_indices(rows, order, args[3], args[4])
+                rows = _sort_indices(rows, order, descending, nulls_last)
             subset = {
                 name: [values[i] for i in rows]
                 for name, values in columns.items()
             }
             dtype, values, scalar = evaluate(
-                args[0], subset, schema, len(rows), schema_only=not rows
+                source, subset, schema, len(rows), schema_only=not rows
             )
-            for i, value in zip(rows, _broadcast(values, scalar, len(rows))):
-                result[i] = value
+            if mapping == "explode":
+                if rows:
+                    # Exploding an empty group result contributes one null.
+                    result.extend(values or [None])
+            else:
+                if mapping == "join" and not scalar:
+                    dtype = f"List({dtype})"
+                    values, scalar = [tuple(values)], True
+                for i, value in zip(
+                    rows, _broadcast(values, scalar, len(rows))
+                ):
+                    result[i] = value
         return dtype, result, False
 
     # Metadata (such as interpolation modes) stays on the node. Only operands

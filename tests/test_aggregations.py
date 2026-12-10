@@ -910,3 +910,68 @@ def test_nan_cleaning_retains_nulls_and_other_columns(pk):
         present=n.drop_nans().drop_nulls(),
     )
     assert cleaned.rows() == [("x", [1.5], [1.5]), ("y", [None, 2.5], [2.5])]
+
+
+def test_over_join_and_explode_handle_variable_group_lengths(pk):
+    data = pk.DataFrame(
+        {
+            "team": ["b", "a", "b", "a", None],
+            "time": [3, 4, 0, 1, 2],
+            "n": [4, 2, 1, 5, 8],
+        }
+    )
+    n = pk.col("n")
+    filtered = n.filter(n.gt(4))
+    joined = data.select(
+        matched=filtered.over(
+            "team", order_by="time", mapping_strategy="join"
+        ),
+        total=n.sum().over("team", mapping_strategy="join"),
+        top=n.top_k(1).over("team", mapping_strategy="join"),
+    )
+    assert joined.rows() == [
+        ([], 5, [4]),
+        ([5], 7, [5]),
+        ([], 5, [4]),
+        ([5], 7, [5]),
+        ([8], 8, [8]),
+    ]
+
+    assert data.select(
+        filtered.over("team", mapping_strategy="explode")
+    ).rows() == [(None,), (5,), (8,)]
+    assert data.select(
+        n.over("team", order_by="time", mapping_strategy="explode")
+    ).rows() == [(1,), (4,), (5,), (2,), (8,)]
+    assert data.select(
+        pk.lit(7).over("team", mapping_strategy="explode")
+    ).rows() == [(7,)]
+    assert data.head(0).select(
+        filtered.over("team", mapping_strategy="join")
+    ).schema == {"n": pk.List(pk.Int64)}
+
+
+def test_over_expands_partition_selectors_and_preserves_empty_schema(piko):
+    table = piko.DataFrame(
+        {
+            "city": ["B", "A", "B", "B"],
+            "shift": [1, 1, 2, 1],
+            "n": [3, 4, 8, 2],
+        }
+    )
+    keys = piko.col("city", "shift")
+    n = piko.col("n")
+    result = table.select(n.sum().over(keys, mapping_strategy="join"))
+    assert result.rows() == [(5,), (4,), (8,), (5,)]
+    assert (
+        table.head(0)
+        .select(n.sum().over(keys, mapping_strategy="join"))
+        .schema
+        == result.schema
+    )
+    assert "unknown window mapping strategy" in error_message(
+        ValueError, lambda: n.over("city", mapping_strategy="other")
+    )
+    assert "output height" in error_message(
+        ValueError, lambda: table.select(n.top_k(1).over(keys))
+    )
