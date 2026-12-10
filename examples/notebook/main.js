@@ -6,6 +6,7 @@ import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { minimalSetup } from 'codemirror'
 import stockPrices from '../data/dow_jones_2011.csv?raw'
+import irisData from '../data/iris.csv?raw'
 import { drawPlot } from './charts.js'
 import { createKernel, framePreview } from './kernel.js'
 import plotSource from './notebook_plot.py?raw'
@@ -16,11 +17,13 @@ const sourceFiles = import.meta.glob('../../src/piko/*.py', { eager: true, impor
 const sources = new Map(Object.entries(sourceFiles).map(([path, code]) => [path.replace('../../src', '/data'), code]))
 sources.set('/data/notebook_plot.py', plotSource)
 sources.set('/data/dow_jones_2011.csv', stockPrices)
+sources.set('/data/iris.csv', irisData)
 const storageKey = 'piko-notebook-v1'
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map((node) => [node.id, node]))
 const icons = {
   brand: '<path d="M4 13V6l8-3 8 3v7l-8 7-8-7Z"/><path d="m4 6 8 4 8-4m-8 4v10"/>',
   chart: '<path d="M4 4v16h16M8 16v-4m4 4V8m4 8v-6"/>',
+  scatter: '<path d="M4 4v16h16"/><circle cx="9" cy="15" r="1"/><circle cx="12" cy="9" r="1"/><circle cx="17" cy="12" r="1"/><circle cx="18" cy="6" r="1"/>',
   receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z M9 8h6m-6 4h6"/>',
   spark: '<path d="M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Z"/>',
   play: '<path d="m9 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/>',
@@ -283,12 +286,17 @@ function renderPlot(cell, plot) {
   const chartArea = element('div', 'plot-canvas')
   const canvas = element('canvas', '')
   canvas.setAttribute('role', 'img')
-  canvas.setAttribute('aria-label', `${plot.title}, ${plot.kind} chart`)
+  const groupedBy = plot.color ? ` grouped by ${plot.color}` : ''
+  canvas.setAttribute('aria-label', `${plot.title}, ${plot.kind} chart${groupedBy}`)
   chartArea.append(canvas)
 
   const details = element('details', 'plot-data')
   const rows = plot.labels.map((label, index) => [label, plot.values[index]])
   const columns = [{ name: plot.x }, { name: plot.y }]
+  if (plot.groups) {
+    columns.push({ name: plot.color })
+    for (const [index, row] of rows.entries()) row.push(plot.groups[index])
+  }
   details.append(element('summary', '', 'View chart data'), renderTable(columns, rows, 'Chart data'))
   wrapper.append(element('figcaption', '', plot.title), chartArea, details)
   cell.output.append(wrapper)

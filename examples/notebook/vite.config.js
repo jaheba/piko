@@ -13,6 +13,7 @@ export default defineConfig({
         searchForWorkspaceRoot(process.cwd()),
         fileURLToPath(new URL('../../src/piko/', import.meta.url)),
         fileURLToPath(new URL('../data/dow_jones_2011.csv', import.meta.url)),
+        fileURLToPath(new URL('../data/iris.csv', import.meta.url)),
       ],
     },
   },

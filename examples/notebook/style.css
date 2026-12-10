@@ -31,6 +31,8 @@
   --syntax-function: #244caa;
   --chart-line: #6141bc;
   --chart-bar: #7956cf;
+  --chart-series-2: #007b73;
+  --chart-series-3: #bb5326;
   --mono: 'SF Mono', Consolas, 'Liberation Mono', monospace;
 }
 
@@ -64,6 +66,8 @@
     --syntax-function: #a5c4ff;
     --chart-line: #b89cfb;
     --chart-bar: #a88aef;
+    --chart-series-2: #64d4cb;
+    --chart-series-3: #ff9a6f;
   }
 }
 

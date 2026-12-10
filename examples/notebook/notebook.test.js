@@ -13,6 +13,7 @@ for (const name of await readdir(sourceDirectory)) {
 }
 sources.set('/data/notebook_plot.py', await readFile(new URL('./notebook_plot.py', import.meta.url), 'utf8'))
 sources.set('/data/dow_jones_2011.csv', await readFile(new URL('../data/dow_jones_2011.csv', import.meta.url), 'utf8'))
+sources.set('/data/iris.csv', await readFile(new URL('../data/iris.csv', import.meta.url), 'utf8'))
 
 await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t) => {
   const kernel = await createKernel(sources)
@@ -21,6 +22,13 @@ await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t)
     sales: [['Europe', 315, 2], ['Americas', 305, 2], ['Asia Pacific', 145, 1]],
     invoices: [['B', 1000, 1250, 250], ['C', 900, 800, -100], ['D', 400, null, null]],
     models: [['large', 1, 2], ['small', 0.75, 2]],
+    iris: [
+      [5.1, 3.5, 1.4, 0.2, 'Iris-setosa'],
+      [4.9, 3.0, 1.4, 0.2, 'Iris-setosa'],
+      [4.7, 3.2, 1.3, 0.2, 'Iris-setosa'],
+      [4.6, 3.1, 1.5, 0.2, 'Iris-setosa'],
+      [5.0, 3.6, 1.4, 0.2, 'Iris-setosa'],
+    ],
     'stock-market': [
       ['INTC', '2011-04-21', 1953, 2146, 19300 / 1953, 302470339],
       ['INTC', '2011-04-29', 2137, 2315, 17800 / 2137, 466579710],
@@ -58,6 +66,18 @@ await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t)
       assert.equal(values.length, 25)
       assert.deepEqual([labels[0], values[0]], ['2011-01-07', 20.66])
       assert.deepEqual([labels.at(-1), values.at(-1)], ['2011-06-24', 21.20])
+    } else if (notebook.id === 'iris') {
+      assert.equal(result.value.name, '_NotebookPlot')
+      const { kind, color, groups, labels, values } = result.value.attributes
+      assert.equal(kind, 'scatter')
+      assert.equal(color, 'species')
+      const species = ['Iris-setosa', 'Iris-versicolor', 'Iris-virginica']
+      assert.deepEqual(groups, species.flatMap((name) => Array(50).fill(name)))
+      assert.equal(labels.length, 150)
+      assert.equal(values.length, 150)
+      assert.deepEqual([0, 50, 100].map((row) => [labels[row], values[row]]), [
+        [1.4, 0.2], [4.7, 1.4], [6.0, 2.5],
+      ])
     }
   }
 
@@ -69,6 +89,26 @@ await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t)
   await kernel.restart()
   assert.match(String((await kernel.run('marker')).error), /NameError/)
   assert.equal((await kernel.run('6 * 7')).value, 42)
+})
+
+await test('scatter plots keep numeric coordinates and align groups after skipping invalid pairs', async (t) => {
+  const kernel = await createKernel(sources)
+  t.after(() => kernel.close())
+  const result = await kernel.run(`import piko as pk
+from notebook_plot import plot
+
+points = pk.DataFrame({
+    "x": [1.0, None, 2.0, float("inf"), 4.0],
+    "y": [4.0, 5.0, float("nan"), 1.0, -3.0],
+    "group": ["a", "b", "b", "b", "c"],
+})
+plot(points, x="x", y="y", kind="scatter", color="group")`)
+  assert.ifError(result.error)
+  const { labels, values, groups } = result.value.attributes
+  assert.deepEqual([labels, values, groups], [[1, 4], [4, -3], ['a', 'c']])
+
+  const invalid = await kernel.run('plot(points, x="group", y="y", kind="scatter")')
+  assert.match(String(invalid.error), /scatter x column must be numeric/)
 })
 
 await test('line plots keep row order and show gaps for missing observations', async (t) => {

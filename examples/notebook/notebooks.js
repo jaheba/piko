@@ -57,6 +57,44 @@ plot(closing_prices, x="week_ending", y="close_usd", kind="line",
     ],
   },
   {
+    id: 'iris',
+    icon: 'scatter',
+    title: 'Iris flowers',
+    topic: 'Scatter plot by species',
+    description: 'Compare petal length and width across 150 flowers from three species.',
+    cells: [
+      {
+        title: 'Load iris measurements',
+        code: `from csv import DictReader
+from pathlib import Path
+
+import piko as pk
+
+# R. A. Fisher, Iris (1936), UCI Machine Learning Repository.
+# https://doi.org/10.24432/C56C76
+# CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+rows = list(DictReader(Path("iris.csv").read_text().splitlines()))
+iris = pk.DataFrame({
+    "sepal_length_cm": [float(row["sepal_length_cm"]) for row in rows],
+    "sepal_width_cm": [float(row["sepal_width_cm"]) for row in rows],
+    "petal_length_cm": [float(row["petal_length_cm"]) for row in rows],
+    "petal_width_cm": [float(row["petal_width_cm"]) for row in rows],
+    "species": [row["species"] for row in rows],
+})
+iris.head(5)`,
+      },
+      {
+        title: 'Plot petal measurements by species',
+        code: `from notebook_plot import plot
+
+plot(
+    iris, x="petal_length_cm", y="petal_width_cm", color="species",
+    kind="scatter", title="Iris petal measurements",
+)`,
+      },
+    ],
+  },
+  {
     id: 'sales',
     icon: 'chart',
     title: 'Sales by region',
