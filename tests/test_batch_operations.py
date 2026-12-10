@@ -132,6 +132,31 @@ def test_select_arithmetic_checks_overflow_and_zero_division(piko):
     assert error_message(ZeroDivisionError, lambda: frame.select(a / 0))
 
 
+def test_filter_comparisons_handle_nulls_in_either_operand(pk):
+    frame = pk.DataFrame(
+        {"value": [1, 2, None, 3, 4], "limit": [2.0, 2.0, 2.0, None, 3.0]}
+    )
+    value, limit = pk.col("value"), pk.col("limit")
+    cases = (
+        (value.eq(limit), [(2, 2.0)]),
+        (value.ne(limit), [(1, 2.0), (4, 3.0)]),
+        (value.lt(limit), [(1, 2.0)]),
+        (value.le(limit), [(1, 2.0), (2, 2.0)]),
+        (value.gt(limit), [(4, 3.0)]),
+        (value.ge(limit), [(2, 2.0), (4, 3.0)]),
+    )
+
+    for predicate, expected in cases:
+        assert frame.filter(predicate).rows() == expected
+
+
+def test_comparison_evaluates_both_operands_when_one_is_null(piko):
+    frame = piko.DataFrame({"value": [1]})
+    predicate = piko.lit(None).eq(piko.col("value") / 0)
+
+    assert error_message(ZeroDivisionError, lambda: frame.filter(predicate))
+
+
 def test_concat_preserves_batch_order_and_typed_empty_frames(pk):
     first = pk.DataFrame({"id": [3, 1], "label": ["c", None]})
     empty = first.head(0)

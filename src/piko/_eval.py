@@ -23,7 +23,15 @@ _Reader = Callable[[Columns, int | _Rows], Cell]
 _NumericReader = Callable[[Columns, int], int | float | None]
 _ListOrderKey = tuple[tuple[int, Scalar], ...]
 
-_COMPARISONS = ("eq", "ne", "lt", "le", "gt", "ge")
+# Python operators keep the table portable across Monty versions.
+_COMPARISONS = {
+    "eq": lambda left, right: left == right,
+    "ne": lambda left, right: left != right,
+    "lt": lambda left, right: left < right,
+    "le": lambda left, right: left <= right,
+    "gt": lambda left, right: left > right,
+    "ge": lambda left, right: left >= right,
+}
 _ARITHMETIC = ("add", "sub", "mul", "div")
 
 # All-null columns can participate in arithmetic and numeric reductions.
@@ -54,7 +62,7 @@ def _binary_type(op: str, left: str, right: str) -> str:
 
 
 def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
-    """Apply a validated binary operation to two scalar values."""
+    """Apply a validated arithmetic or logical operation to two scalar values."""
     # A decisive Boolean operand takes precedence over null propagation.
     if op == "and" and (left is False or right is False):
         return False
@@ -72,18 +80,6 @@ def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
         result = left * right  # type: ignore
     elif op == "div":
         return left / right  # type: ignore
-    elif op == "eq":
-        return left == right
-    elif op == "ne":
-        return left != right
-    elif op == "lt":
-        return left < right  # type: ignore
-    elif op == "le":
-        return left <= right  # type: ignore
-    elif op == "gt":
-        return left > right  # type: ignore
-    elif op == "ge":
-        return left >= right  # type: ignore
     elif op == "and":
         return left and right
     else:
@@ -235,6 +231,19 @@ def _compile(
     left_type, left = _compile(cast(Expr, args[0]), schema, grouped)
     right_type, right = _compile(cast(Expr, args[1]), schema, grouped)
     dtype = _binary_type(op, left_type, right_type)
+    comparison = _COMPARISONS.get(op)
+    if comparison is not None:
+
+        def compare(columns: Columns, row: int | _Rows) -> bool | None:
+            # Evaluate both operands so nulls do not suppress operand errors.
+            left_value = left(columns, row)
+            right_value = right(columns, row)
+            if left_value is None or right_value is None:
+                return None
+            return comparison(left_value, right_value)
+
+        return dtype, compare
+
     return dtype, lambda columns, row: _binary(
         op,
         cast("Scalar", left(columns, row)),
