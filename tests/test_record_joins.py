@@ -571,3 +571,76 @@ def test_list_eval_rejects_parent_column_references(piko):
         ValueError,
         lambda: data.select(piko.col("n").list.eval(piko.col("parent"))),
     )
+
+
+def test_join_eager_computed_keys_keep_original_columns(pk):
+    left = pk.DataFrame({"sku": [" A ", "b", "q"], "units": [3, 5, 2]})
+    right = pk.DataFrame({"sku": ["B", "a"], "price": [4, 7]})
+    result = left.join(
+        right,
+        left_on=pk.col("sku").str.strip_chars().str.to_lowercase(),
+        right_on=pk.col("sku").str.to_lowercase(),
+        how="left",
+        maintain_order="left",
+    )
+    assert result.columns == ["sku", "units", "sku_right", "price"]
+    assert result.rows() == [
+        (" A ", 3, "a", 7),
+        ("b", 5, "B", 4),
+        ("q", 2, None, None),
+    ]
+
+
+def test_full_join_coalesces_separate_key_names(pk):
+    left = pk.DataFrame({"id": [None, 1, 2], "x": [0, 10, 20]})
+    right = pk.DataFrame({"key": [1, 3, None], "y": [15, 30, 0]})
+    result = left.join(
+        right,
+        left_on="id",
+        right_on="key",
+        how="full",
+        coalesce=True,
+        nulls_equal=True,
+        maintain_order="left_right",
+    )
+    assert result.columns == ["id", "x", "y"]
+    assert result.rows() == [
+        (None, 0, 0),
+        (1, 10, 15),
+        (2, 20, None),
+        (3, None, 30),
+    ]
+    ordered = left.join(
+        right, left_on="id", right_on="key", how="right", coalesce=False
+    )
+    assert ordered.columns == ["id", "x", "key", "y"]
+
+
+def test_join_matches_nested_keys_and_outer_nulls(pk):
+    left = pk.from_dicts(
+        [
+            {"key": {"store": "DE", "items": [1, None]}, "x": 1},
+            {"key": None, "x": 2},
+            {"key": {"store": "GB", "items": [2]}, "x": 3},
+        ]
+    )
+    right = left.rename({"x": "y"})
+    assert left.join(right, on="key", maintain_order="left").select(
+        "x", "y"
+    ).rows() == [(1, 1), (3, 3)]
+    result = left.join(
+        right, on="key", nulls_equal=True, maintain_order="left"
+    )
+    assert result.select("x", "y").rows() == [(1, 1), (2, 2), (3, 3)]
+    exploded = left.unnest("key")
+    assert exploded.join(exploded.rename({"x": "y"}), on="items").height == 2
+
+
+def test_join_rejects_repeated_keys_and_aliases(piko):
+    frame = piko.DataFrame({"id": [1, 2]})
+    assert "distinct key" in error_message(
+        ValueError, lambda: frame.join(frame, on=["id", "id"])
+    )
+    assert "alias is not allowed" in error_message(
+        ValueError, lambda: frame.join(frame, on=piko.col("id").alias("key"))
+    )

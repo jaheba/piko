@@ -31,7 +31,6 @@ from piko._expr import (
 from piko._expr import len as row_count
 from piko._join import (
     JoinHow,
-    JoinKeys,
     JoinOrder,
     JoinValidation,
     _asof_indices,
@@ -1071,20 +1070,39 @@ class DataFrame:
             retained.reverse()
         return self._take(retained)
 
+    def _join_key_expressions(self, keys: _ExpressionArg) -> list[Expr]:
+        expressions = [
+            expr
+            for source in _expressions((keys,))
+            for expr in _expand(source, self._schema)
+        ]
+        if not expressions:
+            raise ValueError("join requires at least one key")
+        if any(_contains_op(expr, ("alias",)) for expr in expressions):
+            raise ValueError(
+                "alias is not allowed in a join key; use with_columns first"
+            )
+        if len({_output_name(expr) for expr in expressions}) != len(
+            expressions
+        ):
+            raise ValueError("join expects distinct key names")
+        return expressions
+
     def join(
         self,
         other: DataFrame,
-        on: JoinKeys | None = None,
+        on: _ExpressionArg | None = None,
         how: JoinHow = "inner",
         *,
-        left_on: JoinKeys | None = None,
-        right_on: JoinKeys | None = None,
+        left_on: _ExpressionArg | None = None,
+        right_on: _ExpressionArg | None = None,
         suffix: str = "_right",
         validate: JoinValidation = "m:m",
         nulls_equal: bool = False,
+        coalesce: bool | None = None,
         maintain_order: JoinOrder | None = None,
     ) -> DataFrame:
-        """Join two frames on one or more equally typed scalar columns.
+        """Join two frames on equally typed key columns or expressions.
 
         Use `on` for shared names or `left_on` and `right_on` for separate names.
         Null keys match only with `nulls_equal=True`.
@@ -1107,6 +1125,8 @@ class DataFrame:
             raise TypeError("join suffix must be a string")
         if not isinstance(nulls_equal, bool):
             raise TypeError("nulls_equal must be a bool")
+        if coalesce is not None and not isinstance(coalesce, bool):
+            raise TypeError("coalesce must be a bool or None")
         if maintain_order not in (
             None,
             "none",
@@ -1145,29 +1165,27 @@ class DataFrame:
                 raise ValueError(
                     "cannot use 'on' in conjunction with 'left_on' or 'right_on'"
                 )
-            left_keys = right_keys = _join_keys(on)
-        else:
-            if left_on is None and right_on is None:
-                raise ValueError(
-                    "must specify `on` OR `left_on` and `right_on`"
-                )
-            if left_on is None or right_on is None:
-                raise ValueError("'left_on' requires corresponding 'right_on'")
-            left_keys, right_keys = _join_keys(left_on), _join_keys(right_on)
+            left_on = right_on = on
+        if left_on is None and right_on is None:
+            raise ValueError("must specify `on` OR `left_on` and `right_on`")
+        if left_on is None or right_on is None:
+            raise ValueError("'left_on' requires corresponding 'right_on'")
 
-        self._keys(left_keys)
-        other._keys(right_keys)
+        left_keys = self._join_key_expressions(left_on)
+        right_keys = other._join_key_expressions(right_on)
         if len(left_keys) != len(right_keys):
             raise ValueError(
                 "left and right join keys must have the same length"
             )
-        if len(set(left_keys)) != len(left_keys) or len(
-            set(right_keys)
-        ) != len(right_keys):
-            raise ValueError("join expects distinct column names")
-        for left_key, right_key in zip(left_keys, right_keys):
-            left_type = self._schema[left_key]
-            right_type = other._schema[right_key]
+        left_names = tuple(_output_name(expr) for expr in left_keys)
+        right_names = tuple(_output_name(expr) for expr in right_keys)
+        left_columns = []
+        right_columns = []
+        for left_expr, right_expr, left_key, right_key in zip(
+            left_keys, right_keys, left_names, right_names
+        ):
+            left_type, left = self._key_values(left_expr)
+            right_type, right = other._key_values(right_expr)
             if left_type != right_type:
                 key = (
                     repr(left_key)
@@ -1177,10 +1195,16 @@ class DataFrame:
                 raise TypeError(
                     f"join key {key} has types {left_type} and {right_type}"
                 )
-            if left_type not in _DTYPES:
-                raise TypeError(
-                    f"join key {left_key!r} must have a scalar type"
-                )
+            left_columns.append(left)
+            right_columns.append(right)
+
+        # A computed key has no source column to merge with its counterpart.
+        named_keys = all(
+            expr._op == "col" for expr in (*left_keys, *right_keys)
+        )
+        merge_keys = named_keys and (
+            how != "full" if coalesce is None else coalesce
+        )
 
         if how == "right":
             reverse_validation = {"1:m": "m:1", "m:1": "1:m"}.get(
@@ -1192,20 +1216,25 @@ class DataFrame:
                 else "left_right"
             )
             right_rows, left_rows = _join_indices(
-                [other._columns[name] for name in right_keys],
-                [self._columns[name] for name in left_keys],
+                right_columns,
+                left_columns,
                 how="left",
                 validate=reverse_validation,
                 nulls_equal=nulls_equal,
                 maintain_order=reverse_order,
             )
             return self._joined(
-                other, left_rows, right_rows, left_keys, (), suffix
+                other,
+                left_rows,
+                right_rows,
+                left_names if merge_keys else (),
+                (),
+                suffix,
             )
 
         left_rows, right_rows = _join_indices(
-            [self._columns[name] for name in left_keys],
-            [other._columns[name] for name in right_keys],
+            left_columns,
+            right_columns,
             how=how,
             validate=validate,
             nulls_equal=nulls_equal,
@@ -1213,14 +1242,24 @@ class DataFrame:
         )
         if how in ("semi", "anti"):
             return self._take(left_rows)
-        return self._joined(
+        result = self._joined(
             other,
             left_rows,
             right_rows,
             (),
-            () if how == "full" else right_keys,
+            right_names if merge_keys else (),
             suffix,
         )
+        if how == "full" and merge_keys:
+            # The output owns these columns. Only right-only rows lack a left key.
+            for left_name, values in zip(left_names, right_columns):
+                column = result._columns[left_name]
+                for i, (left_row, right_row) in enumerate(
+                    zip(left_rows, right_rows)
+                ):
+                    if left_row is None:
+                        column[i] = values[right_row]
+        return result
 
     def _joined(
         self, other, left_rows, right_rows, omit_left, omit_right, suffix

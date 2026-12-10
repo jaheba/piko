@@ -556,3 +556,45 @@ def test_nested_lists_eval_and_filter_match_polars(piko, polars):
         ).rows()
 
     assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("how", ["inner", "left", "right", "full"])
+@pytest.mark.parametrize("coalesce", [None, True, False])
+def test_join_column_coalescing_matches_polars(piko, polars, how, coalesce):
+    def compute(api):
+        left = api.DataFrame({"id": [1, 2, 2], "qty": [4, 5, 7]})
+        right = api.DataFrame({"key": [2, 3], "qty": [10, 20]})
+        result = left.join(
+            right,
+            left_on="id",
+            right_on="key",
+            how=how,
+            coalesce=coalesce,
+            maintain_order="left_right",
+        )
+        return result.columns, result.rows()
+
+    assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize(
+    "how", ["inner", "left", "right", "full", "semi", "anti"]
+)
+def test_join_computed_composite_keys_match_polars(piko, polars, how):
+    def compute(api):
+        left = api.DataFrame(
+            {"id": [1, 2, 3], "region": ["DE", "DE", "GB"], "v": [0, 10, 20]}
+        )
+        right = api.DataFrame(
+            {"id": [2, 3, 4], "region": ["DE", "GB", "GB"], "v": [1, 2, 3]}
+        )
+        result = left.join(
+            right,
+            left_on=[api.col("id") + 1, "region"],
+            right_on=["id", "region"],
+            how=how,
+            maintain_order="left_right",
+        )
+        return result.columns, result.rows()
+
+    assert compute(piko) == compute(polars)

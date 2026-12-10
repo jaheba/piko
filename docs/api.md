@@ -233,9 +233,10 @@ before keeping the last row per ticket.
 ### `join(other, on=None, how="inner", **options) → DataFrame`
 
 Use `on` for shared keys, or provide both `left_on` and `right_on` for keys
-named separately. Each accepts a column name or a list or tuple of names.
-Corresponding key columns must have the same scalar type. Set `nulls_equal=True`
-to match null key components. Float NaN keys match other NaNs.
+named separately. Each accepts column names, expressions, or sequences of
+either. Corresponding keys must have the same dtype, including nested
+Struct or List types. Set `nulls_equal=True` to match null key columns.
+Float NaN keys match other NaNs.
 
 | `how` | Output |
 | --- | --- |
@@ -243,12 +244,15 @@ to match null key components. Float NaN keys match other NaNs.
 | `"left"` | Every left row, with nulls on the right for unmatched rows. |
 | `"right"` | Every right row, retaining right keys and filling unmatched left columns with null. |
 | `"cross"` | Every pair of rows. Omit join keys. |
-| `"full"` | All matching pairs and unmatched rows from either side. Both sets of key columns appear. |
+| `"full"` | All matching pairs and unmatched rows from either side. Both sets of key columns appear by default. |
 | `"semi"` | Left rows with a match, once per left row. |
 | `"anti"` | Left rows without a match. |
 
-Inner and left joins keep the left key columns. Overlapping right column names
-receive `suffix="_right"` by default. Any remaining output-name collision raises
+For named join keys, `coalesce=None` merges keys by default except in
+full joins. Use `coalesce=True` to merge the full join keys and fill the left
+key from the right on unmatched right rows. Use `coalesce=False` to retain
+both sets of keys. Joins with computed keys retain the original columns
+on both sides. Overlapping right column names receive `suffix="_right"` by default. Any remaining output-name collision raises
 `ValueError`.
 
 Right joins use right-first order by default. Other joins use left-first order by default. `maintain_order="left"` and
@@ -470,6 +474,9 @@ Other strategies are `min`, `max`, `mean`, `zero`, and `one`. Piko supports
 zero. Zero and one support numeric, Boolean, and temporal columns. Zero also
 fills strings with the empty string.
 
+For timezone-aware Datetimes, zero and one represent the Unix epoch and
+one microsecond after it in the first observed timestamp's timezone.
+
 `replace(old, new)` accepts a mapping, scalar pair, or parallel sequences of
 scalar values. A single replacement broadcasts to all keys. Matched values
 cast to the source dtype and unmatched values keep their original values.
@@ -535,6 +542,8 @@ Int64 and raise on overflow. These methods are also available on Series.
 | `expr.list` | `len`, `contains`, `get`, `first`, `last`, `sum`, `min`, `max`, `eval`, and `filter`. Negative indices count from the end. `get(index, null_on_oob=True)` returns null for an out-of-range index. |
 
 Date parsing accepts ISO input or an explicit Python format string.
+List min and max skip nulls and prefer observed numbers over NaNs. Nested
+list and struct elements use the same ordering as dataframe sorting.
 `strict=False` returns null for invalid text. Subtracting two dates or
 datetimes produces a Duration. Piko uses Python's temporal precision.
 
