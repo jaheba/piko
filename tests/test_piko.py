@@ -317,8 +317,9 @@ def test_validation(piko):
         bool(piko.col("a") == 1)
     with pytest.raises(TypeError, match="Boolean expression"):
         frame.filter(piko.col("a"))
-    with pytest.raises(ValueError, match="must be inside a reduction"):
-        frame.group_by("a").agg(values=piko.col("a") + piko.col("a").sum())
+    assert frame.group_by("a").agg(
+        values=piko.col("a") + piko.col("a").sum()
+    ).rows() == [(1, [2])]
     with pytest.raises(ValueError, match="duplicate output"):
         frame.select("a", piko.col("a"))
     with pytest.raises(TypeError, match="cannot apply add"):

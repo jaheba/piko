@@ -1,7 +1,6 @@
 # Piko API reference
 
-Import `DataFrame`, `Expr`, `GroupBy`, `col`, `concat`, `from_dicts`, and
-`lit` from `piko`. The examples use `import piko as pk`. See
+The examples use `import piko as pk`. See
 [Using Piko](usage.md) for complete CPython and Monty queries.
 
 ## Column types
@@ -13,6 +12,7 @@ Import `DataFrame`, `Expr`, `GroupBy`, `col`, `concat`, `from_dicts`, and
 | `Float64` | `float` |
 | `String` | `str` |
 | `Null` | `None` |
+| `Date`, `Datetime`, `Duration` | Python `datetime.date`, `datetime.datetime`, and `datetime.timedelta` |
 | `List(T)` | A list of scalar values of type `T`, with optional `None` elements |
 
 A column has one type for its non-null values and may also contain `None`. The
@@ -58,17 +58,17 @@ also accepted as a keyword for the input iterable.
 
 An empty iterable or incompatible schemas raise `ValueError`.
 
-### `select(*columns) → DataFrame`
+### `select(*columns, **named_columns) → DataFrame`
 
 Return the requested columns in the given order. Supply exact column names or
 expressions individually or as a single list or tuple. Use `alias(name)` to
-name a computed output or avoid duplicate output names. An empty selection
-returns a frame with shape `(0, 0)`.
+name a computed output, or pass it by keyword, as in
+`frame.select(total=pk.col("x").sum())`. An empty selection returns a frame with shape `(0, 0)`.
 
 A selection containing only literals, literal-only expressions, or reductions
 returns one row even for an empty frame. When selected alongside a row-level
-column, literals broadcast to that column's height. A reduction over a literal or a
-literal-only expression has one input value per frame or group. For example,
+column, literals and whole-frame reductions broadcast to that column's height.
+A reduction over a literal or a literal-only expression has one input value per frame or group. For example,
 `pk.lit(2).sum()` returns `2` and `pk.lit(2).count()` returns `1`.
 
 ### `min() → DataFrame` and `max() → DataFrame`
@@ -107,7 +107,7 @@ original order. A result of `False` or `None` drops the row.
 
 ### `sort(by, *more_by, descending=False, nulls_last=False, maintain_order=False) → DataFrame`
 
-Sort stably by exact column names, passed individually or as a single list or
+Sort stably by column names or expressions, passed individually or as a single list or
 tuple. The first name is the primary key. Both `descending` and `nulls_last`
 accept a Boolean applied to every key or a list or tuple with one Boolean per
 key. Nulls are first by default in either direction. Equal sort keys retain
@@ -149,6 +149,8 @@ to match null key components. Float NaN keys match other NaNs.
 | --- | --- |
 | `"inner"` (default) | Every matching pair. |
 | `"left"` | Every left row, with nulls on the right for unmatched rows. |
+| `"right"` | Every right row, retaining right keys and filling unmatched left columns with null. |
+| `"cross"` | Every pair of rows. Omit join keys. |
 | `"full"` | All matching pairs and unmatched rows from either side. Both sets of key columns appear. |
 | `"semi"` | Left rows with a match, once per left row. |
 | `"anti"` | Left rows without a match. |
@@ -157,7 +159,7 @@ Inner and left joins keep the left key columns. Overlapping right column names
 receive `suffix="_right"` by default. Any remaining output-name collision raises
 `ValueError`.
 
-Piko uses left-first order by default. `maintain_order="left"` and
+Right joins use right-first order by default. Other joins use left-first order by default. `maintain_order="left"` and
 `"left_right"` also use left-first order, with matches expanded in right row
 order. `"right"` and `"right_left"` use right-first order, with matches expanded
 in left row order. In each case, unmatched rows from the other side come last.
@@ -175,9 +177,10 @@ Uniqueness checks apply to matchable keys, including null keys when
 See the [invoice reconciliation example](https://github.com/jaheba/piko/blob/main/examples/invoice_reconciliation.py)
 for a one-to-one left join.
 
-### `group_by(*columns, maintain_order=False) → GroupBy`
+### `group_by(*columns, maintain_order=False, **named_keys) → GroupBy`
 
-Group by distinct column names supplied individually or as a list or tuple.
+Group by column names or key expressions individually or as a list or tuple.
+Keyword arguments name computed keys, as in `group_by(year=pk.col("day").dt.year())`.
 Groups appear in first-seen order with either value of `maintain_order`.
 
 ### `schema → dict[str, str]`
@@ -209,7 +212,136 @@ order.
 Return all rows as dictionaries, equivalent to `rows(named=True)`. Use
 `head(n).to_dicts()` to export a preview.
 
+### Editing and inspecting rows and columns
+
+`rename(mapping, *, strict=True)` renames columns simultaneously. A mapping or a
+function accepts the old names. `drop(*columns, strict=True)` removes columns.
+With `strict=False`, both methods ignore missing names in a mapping or list.
+Dropping the last column preserves the row count.
+
+`slice(offset, length=None)` accepts a negative offset from the end.
+`tail(n=5)` returns the last rows, and a negative `n` skips the first
+`abs(n)` rows. `with_row_index(name="index", offset=0)` prepends an Int64
+row number. `iter_rows(named=False)` returns an iterator of tuples, or
+dictionaries with `named=True`. Exported list cells are copied.
+
+`cast(dtype, strict=True)` converts every column. Pass a name-to-dtype mapping
+to convert specific columns. `drop_nulls(subset=None)` removes rows with a null
+in any selected column. `is_empty()` checks for zero rows. `count()` and
+`null_count()` report non-null and null counts per column. `sum()` and
+`mean()` summarize numeric and Boolean columns in the original order.
+
+### Reshaping
+
+| Method | Behavior |
+| --- | --- |
+| `explode(columns, *more_columns, empty_as_null=False, keep_nulls=True)` | Emit a row per list element. Multiple list columns must expand to the same length in each row. Empty lists emit zero rows by default. |
+| `unpivot(on=None, *, index=None, variable_name="variable", value_name="value")` | Keep identifier columns and stack the measured columns into name/value pairs in column order. Numeric value types promote as in relaxed concatenation. |
+| `pivot(on, *, index=None, values=None, aggregate_function=None, sort_columns=False, separator="_")` | Build columns from distinct keys in first-seen order. Duplicate cells require an aggregation. Supported names are `min`, `max`, `sum`, `mean`, `median`, `first`, `last`, and `len`. |
+
+### As-of and predicate joins
+
+`join_asof(other, *, on=..., by=None, strategy="backward", tolerance=None)`
+matches each left row to a right key in the same partition. Both inputs must
+be sorted by the as-of key within each partition. Use `strategy="backward"`
+for the latest preceding record, `"forward"` for the next, or `"nearest"` for
+the closest. Numeric distances and Python timedeltas are accepted as tolerances.
+`allow_exact_matches=False` skips equal keys. `left_on` and `right_on`, or
+`by_left` and `by_right`, support distinct key names.
+
+`join_where(other, *predicates, suffix="_right")` keeps pairs that satisfy all
+predicates. Piko evaluates the cross product eagerly. Ordinary equality joins
+use a key index.
+
+### Text input and output
+
+`pk.read_csv(source, *, has_header=True, separator=",", schema=None,
+schema_overrides=None)` and `pk.read_json(source, *, schema=None)` accept a
+path, UTF-8 bytes, or a readable stream. CSV infers Boolean, Int64, Float64,
+String and Null columns. An unquoted empty field is null and a quoted empty field is an empty string. JSON accepts an array
+of row dictionaries. JSON output encodes non-finite floats as null.
+Use Python or mounted filesystem paths as appropriate for
+the host runtime.
+
+`write_csv(file=None, *, include_header=True, separator=",")` accepts scalar
+columns. `write_json(file=None)` writes row records. Both return text if
+`file` is omitted, or write to a path or text stream.
+
 ## Expressions
+
+### Column selection and row context
+
+`pk.all()` selects every column, `pk.exclude(*names)` omits names, and
+`pk.selectors.by_dtype(*dtypes)`, `numeric()`, `string()`, and `boolean()`
+select columns by type. Expressions such as `frame.select(pk.selectors.numeric() + 1)`
+expand in schema order. Exact column names remain available through `col()`.
+Both `sort()` and `group_by()` accept computed keys.
+
+Whole-frame reductions can be combined with row expressions in `select()`,
+`with_columns()`, and `filter()`. For example, `frame.filter(x.gt(x.mean()))`
+keeps rows above the frame mean. Scalar arithmetic works in either operand
+order, including `10 - x` and `100 / x`.
+
+### Cleaning and conditional expressions
+
+| Operation | Behavior |
+| --- | --- |
+| `expr.fill_null(value)`, `pk.coalesce(*exprs)` | Use a fallback, or take the first non-null value across compatible columns. |
+| `expr.fill_nan(value)`, `is_nan()`, `is_not_null()` | Replace NaNs, test for NaN, or test whether a cell has a value. |
+| `pk.when(predicate).then(value).otherwise(fallback)` | Choose a value per row. False or null takes the fallback, which defaults to null. Bare strings in branches and in `coalesce` refer to columns. Use `lit` for text. |
+| `expr.cast(dtype, strict=True)` | Convert values, preserving nulls. With `strict=False` failed conversions yield null. |
+| `expr.is_in(values, nulls_equal=False)` | Check membership in a collection, or in a list-valued expression for each row. |
+| `expr.is_between(lower, upper, closed="both")` | Select a range. Other boundary modes are `left`, `right`, and `none`. |
+| `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. |
+
+### Windows and ordered expressions
+
+`expr.over(partition_by, *more, order_by=None, descending=False, nulls_last=False)`
+evaluates the expression per partition and returns results in original row order.
+A scalar broadcasts to its partition. A row expression must return the partition
+length. `order_by` establishes calculation order within each partition.
+
+```python
+x = pk.col("amount")
+result = frame.with_columns(
+    share=x / x.sum().over("account"),
+    previous=x.shift().over("account", order_by="date"),
+)
+```
+
+`shift(n=1, fill_value=None)` supports positive and negative offsets.
+`cum_sum(reverse=False)` skips nulls while preserving their positions.
+`rank(method="average", descending=False)` supports average, dense, min,
+max, and ordinal ranks. `rolling_mean(window_size, min_samples=None,
+center=False)` uses a fixed row window and requires a full window of valid
+observations by default. `sort_by(by, *more, descending=False, nulls_last=False)`
+reorders expression values by keys. `expr.filter(predicate)` filters the
+input of a reduction, including within grouped aggregation.
+
+### String, temporal, and list expressions
+
+| Namespace | Supported operations |
+| --- | --- |
+| `expr.str` | `to_lowercase`, `to_uppercase`, `strip_chars`, `len_chars`, `starts_with`, `ends_with`, `contains`, `replace_all`, `split`, `to_date`, `to_datetime`. Matching and replacement use Python regular expressions or literal text with `literal=True`. |
+| `expr.dt` | `year`, `month`, `day`, `weekday` (Monday is 1), `hour`, `minute`, `second`, and `date`. Time components require a Datetime. |
+| `expr.list` | `len`, `contains`, `get`, `first`, `last`, `sum`, `min`, and `max`. Negative indices count from the end. `get(index, null_on_oob=True)` returns null for an out-of-range index. |
+
+Date parsing accepts ISO input or an explicit Python format string.
+`strict=False` returns null for invalid text. Subtracting two dates or
+datetimes produces a Duration. Piko uses Python's temporal precision.
+
+### Additional reductions
+
+`Expr.len()` counts values including nulls. `null_count()`, `has_nulls()`,
+and `is_empty()` inspect the reduction input. `arg_min()` and `arg_max()`
+return a position within that input, so positions are group-relative in
+`agg()`. `min_by(key)` and `max_by(key)` return the value at the chosen key.
+`nan_min()` and `nan_max()` propagate NaNs. `product()`, `bitwise_and()`,
+`bitwise_or()`, and `bitwise_xor()` reduce compatible values.
+`implode()` collects scalar values into a list. Piko implements
+`approx_n_unique()` with an exact distinct count for small tables. Counts,
+indices, and integer ranks use Int64.
+
 
 ### `col(name) → Expr`
 
@@ -406,3 +538,8 @@ each group, using the same rules as `Expr.n_unique()`.
 
 Return the group keys and row counts. The count column is named `len` unless
 you supply a name.
+
+### `sum()`, `head(n=5)`, and `tail(n=5)`
+
+Grouped `sum()` requires numeric, Boolean, or Null non-key columns. Grouped `head()`
+and `tail()` keep up to `n` rows from each group in group order, with the grouping keys first.

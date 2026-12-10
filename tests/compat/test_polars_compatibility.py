@@ -126,7 +126,7 @@ def test_float_predicates_match_polars_for_every_pair(piko, polars):
     assert predicates(piko) == predicates(polars)
 
 
-@pytest.mark.parametrize("how", ["inner", "left", "full"])
+@pytest.mark.parametrize("how", ["inner", "left", "right", "full"])
 @pytest.mark.parametrize("order", ["left_right", "right_left"])
 @pytest.mark.parametrize("nulls_equal", [False, True])
 def test_ordered_many_to_many_composite_join(
@@ -174,3 +174,36 @@ def test_polars_select_existing_columns_and_aliases(piko, polars):
             (name, str(dtype)) for name, dtype in polars_schema
         ]
         assert piko_rows == polars_rows
+
+
+@pytest.mark.parametrize("strategy", ["backward", "forward", "nearest"])
+@pytest.mark.parametrize("exact", [True, False])
+@pytest.mark.parametrize("tolerance", [None, 2])
+def test_asof_duplicate_keys_and_null_partitions(
+    piko, polars, strategy, exact, tolerance
+):
+    def join(api):
+        left = api.DataFrame(
+            {
+                "t": [None, 1, 2, 4, 6, 9, 15, 2, 6],
+                "g": ["a"] * 7 + [None, "b"],
+            }
+        )
+        right = api.DataFrame(
+            {
+                "t": [2, 2, 6, 6, 10, 2],
+                "g": ["a"] * 5 + [None],
+                "quote": list(range(6)),
+            }
+        )
+        return left.join_asof(
+            right,
+            on="t",
+            by="g",
+            strategy=strategy,
+            tolerance=tolerance,
+            allow_exact_matches=exact,
+            check_sortedness=False,
+        ).rows()
+
+    assert join(piko) == join(polars)

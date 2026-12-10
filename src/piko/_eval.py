@@ -18,6 +18,7 @@ from piko._schema import (
     _check_int,
     _list_order_key,
     _ListOrderKey,
+    _order_key,
     _scalar_order_key,
     _scalar_type,
 )
@@ -43,6 +44,20 @@ _NUMERIC = ("Int64", "Float64", "Null")
 
 def _binary_type(op: str, left: str, right: str) -> str:
     """Resolve the result dtype or reject incompatible operand dtypes."""
+    if (
+        op == "sub"
+        and left == right
+        and left in ("Date", "Datetime", "Duration")
+    ):
+        return "Duration"
+    if (
+        op in ("add", "sub")
+        and left in ("Date", "Datetime", "Duration")
+        and right == "Duration"
+    ):
+        return left
+    if op == "add" and left == "Duration" and right in ("Date", "Datetime"):
+        return right
     if op in ("and", "or"):
         if left in ("Boolean", "Null") and right in ("Boolean", "Null"):
             return "Boolean"
@@ -422,7 +437,7 @@ def _compile(
                 return variance
 
             return "Null" if dtype == "Null" else "Float64", read_variance
-        if dtype not in _NUMERIC and not (op == "mean" and dtype == "Boolean"):
+        if dtype not in _NUMERIC and dtype != "Boolean":
             raise TypeError(f"{op}() requires a numeric expression")
         result_type = (
             "Float64" if op == "mean" or dtype == "Float64" else "Int64"
@@ -596,3 +611,69 @@ def _compile_group(expr: Expr, schema: dict[str, str]) -> tuple[str, _Reader]:
         return tuple(cast("Scalar", read(columns, row)) for row in rows)
 
     return f"List({dtype})", cast("_Reader", collect)
+
+
+def _extra_reduce(op, dtype, values, by=None):
+    if op in ("expr_len", "is_empty", "has_nulls", "null_count"):
+        if op == "expr_len":
+            return "Int64", len(values)
+        if op == "null_count":
+            return "Int64", values.count(None)
+        return "Boolean", (not values if op == "is_empty" else None in values)
+    if op == "implode":
+        if dtype not in _DTYPES:
+            raise TypeError("implode requires scalar elements")
+        return f"List({dtype})", tuple(values)
+    if op == "approx_n_unique":
+        # Exact counting is economical for the small tables Piko targets.
+        return "Int64", len({_cell_key(v) for v in values})
+    if op in ("arg_min", "arg_max", "min_by", "max_by"):
+        keys = values if by is None else by
+        indices = [i for i, v in enumerate(keys) if v is not None]
+        if indices:
+            numbers = [
+                i
+                for i in indices
+                if not isinstance(keys[i], float) or not isnan(keys[i])
+            ]
+            indices = numbers or indices
+        choose = min if op in ("arg_min", "min_by") else max
+        index = (
+            choose(indices, key=lambda i: _order_key(keys[i]))
+            if indices
+            else None
+        )
+        if by is None:
+            return "Int64", index
+        return dtype, values[index] if index is not None else None
+    present = [v for v in values if v is not None]
+    if op in ("nan_min", "nan_max"):
+        for value in present:
+            if isinstance(value, float) and isnan(value):
+                return dtype, value
+        choose = min if op == "nan_min" else max
+        return dtype, choose(present, key=_order_key) if present else None
+    if op == "product":
+        if dtype not in ("Null", "Int64", "Boolean", "Float64"):
+            raise TypeError("product requires numeric values")
+        result = 1.0 if dtype == "Float64" else 1
+        for value in present:
+            result *= value
+        return (
+            ("Float64", result)
+            if dtype == "Float64"
+            else ("Int64", _check_int(result))
+        )
+    if dtype not in ("Null", "Boolean", "Int64"):
+        raise TypeError(f"{op} requires Boolean or Int64 values")
+    if not present:
+        return dtype, None
+    result = present[0]
+    for value in present[1:]:
+        if op == "bitwise_and":
+            result &= value
+        elif op == "bitwise_or":
+            result |= value
+        else:
+            result ^= value
+    return dtype, result

@@ -1,10 +1,11 @@
 """Validation for column names and values."""
 
+from datetime import date, datetime, timedelta
 from math import isnan
 from typing import cast
 
 # Monty supports assignment-style aliases.
-Scalar = bool | int | float | str | None
+Scalar = bool | int | float | str | date | datetime | timedelta | None
 # List values are immutable internally so frames can share columns.
 Cell = Scalar | tuple[Scalar, ...]
 Value = Scalar | list[Scalar]
@@ -18,8 +19,11 @@ Int64 = "Int64"
 Float64 = "Float64"
 String = "String"
 Null = "Null"
+Date = "Date"
+Datetime = "Datetime"
+Duration = "Duration"
 
-_DTYPES = (Boolean, Int64, Float64, String, Null)
+_DTYPES = (Boolean, Int64, Float64, String, Null, Date, Datetime, Duration)
 _LIST_DTYPES = tuple(f"List({dtype})" for dtype in _DTYPES)
 _ListOrderKey = tuple[tuple[int, Scalar], ...]
 _INT64_MIN = -(2**63)
@@ -90,7 +94,15 @@ def _scalar_type(value: object) -> str:
         return Float64
     if type(value) is str:
         return String
-    raise TypeError("expected a bool, int, float, str, or None")
+    if type(value) is datetime:
+        return Datetime
+    if type(value) is date:
+        return Date
+    if type(value) is timedelta:
+        return Duration
+    raise TypeError(
+        "expected a bool, int, float, str, or None, or a temporal value"
+    )
 
 
 def _column_type(name: str, values: list[Scalar] | tuple[Scalar, ...]) -> str:
@@ -142,3 +154,56 @@ def _input_column(
             inner_dtype = current
         cells.append(tuple(value))
     return f"List({inner_dtype})", cells
+
+
+_NUMERIC_TYPES = (Boolean, Int64, Float64)
+
+
+def _relaxed_type(left: str, right: str) -> str | None:
+    if left == right or right == Null:
+        return left
+    if left == Null:
+        return right
+    if left in _NUMERIC_TYPES and right in _NUMERIC_TYPES:
+        return _NUMERIC_TYPES[
+            max(_NUMERIC_TYPES.index(left), _NUMERIC_TYPES.index(right))
+        ]
+    if left.startswith("List(") and right.startswith("List("):
+        inner = _relaxed_type(left[5:-1], right[5:-1])
+        if inner is not None:
+            return f"List({inner})"
+    return None
+
+
+def _promote_cell(value: Cell, dtype: str) -> Cell:
+    if value is None:
+        return None
+    if isinstance(value, tuple):
+        return tuple(
+            cast("Scalar", _promote_cell(item, dtype[5:-1])) for item in value
+        )
+    if dtype == Float64:
+        return float(value)
+    if dtype == Int64:
+        return int(value)
+    return value
+
+
+def _common(types):
+    dtype = "Null"
+    for other in types:
+        common = _relaxed_type(dtype, other)
+        if common is None:
+            raise TypeError(
+                f"incompatible expression types {dtype} and {other}"
+            )
+        dtype = common
+    return dtype
+
+
+def _order_key(value):
+    return (
+        _list_order_key(value)
+        if isinstance(value, tuple)
+        else _scalar_order_key(value)
+    )

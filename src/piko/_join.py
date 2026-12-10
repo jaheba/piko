@@ -5,7 +5,7 @@ from typing import Literal
 from piko._schema import Cell, _row_key, _RowKey
 
 JoinValidation = Literal["m:m", "1:1", "1:m", "m:1"]
-JoinHow = Literal["inner", "left", "full", "semi", "anti"]
+JoinHow = Literal["inner", "left", "right", "full", "semi", "anti", "cross"]
 JoinOrder = Literal["none", "left", "right", "left_right", "right_left"]
 JoinKeys = str | list[str] | tuple[str, ...]
 
@@ -86,3 +86,73 @@ def _join_indices(
         return [left_rows[i] for i in order], [right_rows[i] for i in order]
 
     return left_rows, right_rows
+
+
+def _asof_indices(
+    left,
+    right,
+    left_groups,
+    right_groups,
+    strategy,
+    tolerance,
+    allow_exact_matches,
+    check_sortedness,
+):
+    from bisect import bisect_left, bisect_right
+
+    if strategy not in ("backward", "forward", "nearest"):
+        raise ValueError(f"unknown as-of strategy {strategy!r}")
+    # Separate sorted right-hand keys by partition; bisect also resolves ties.
+    index = {}
+    for i, value in enumerate(right):
+        if value is None:
+            continue
+        group = _row_key(right_groups, i)
+        if None in group:
+            continue
+        keys, rows = index.setdefault(group, ([], []))
+        if check_sortedness and keys and value < keys[-1]:
+            raise ValueError(
+                "right as-of keys must be sorted within each group"
+            )
+        keys.append(value)
+        rows.append(i)
+
+    previous = {}
+    matches = []
+    for i, value in enumerate(left):
+        match = None
+        group = _row_key(left_groups, i)
+        if value is not None and None not in group:
+            if (
+                check_sortedness
+                and group in previous
+                and value < previous[group]
+            ):
+                raise ValueError(
+                    "left as-of keys must be sorted within each group"
+                )
+            previous[group] = value
+            keys, rows = index.get(group, ([], []))
+            before = (bisect_right if allow_exact_matches else bisect_left)(
+                keys, value
+            ) - 1
+            after = (bisect_left if allow_exact_matches else bisect_right)(
+                keys, value
+            )
+            position = before if strategy == "backward" else after
+            if strategy == "nearest":
+                # Equal distances favor the later key. Duplicate nearest keys
+                # resolve to the last row, including when approached from below.
+                if after == len(keys) or (
+                    before >= 0 and value - keys[before] < keys[after] - value
+                ):
+                    position = before
+                else:
+                    position = bisect_right(keys, keys[after]) - 1
+            if 0 <= position < len(keys) and (
+                tolerance is None or abs(value - keys[position]) <= tolerance
+            ):
+                match = rows[position]
+        matches.append(match)
+    return matches

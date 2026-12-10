@@ -308,3 +308,37 @@ def test_invoice_reconciliation_rejects_duplicate_ids(piko):
     )
     assert left_error == "duplicate left join key ('X',)"
     assert right_error == "duplicate right join key ('X',)"
+
+
+def test_right_cross_and_partitioned_asof(pk):
+    left = pk.DataFrame({"g": ["a", "b", "a"], "t": [1, 2, 5]})
+    right = pk.DataFrame(
+        {"g": ["a", "b", "c"], "t": [2, 1, 4], "price": [10, 20, 30]}
+    )
+    cross = left.head(2).join(right.head(2), how="cross")
+    assert cross.select("g", "g_right").rows() == [
+        ("a", "a"),
+        ("a", "b"),
+        ("b", "a"),
+        ("b", "b"),
+    ]
+    joined = left.join(right, on="g", how="right", maintain_order="right_left")
+    assert joined.select("g", "t", "price").rows() == [
+        ("a", 1, 10),
+        ("a", 5, 10),
+        ("b", 2, 20),
+        ("c", None, 30),
+    ]
+    result = left.join_asof(
+        right, on="t", by="g", tolerance=3, check_sortedness=False
+    )
+    assert result["price"].to_list() == [None, 20, 10]
+
+
+def test_join_where_applies_all_range_predicates(pk):
+    left = pk.DataFrame({"x": [2, 4, None, 8]})
+    right = pk.DataFrame({"lo": [1, 2, 7], "hi": [3, 5, 7]})
+    result = left.join_where(
+        right, pk.col("x").ge(pk.col("lo")), pk.col("x").le(pk.col("hi"))
+    )
+    assert result.sort("x", "lo").rows() == [(2, 1, 3), (2, 2, 5), (4, 2, 5)]

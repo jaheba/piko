@@ -565,3 +565,60 @@ def test_any_evaluates_computed_operands_after_a_true_value(piko):
     assert "division by zero" in error_message(
         ZeroDivisionError, lambda: frame.select(succeeds.any())
     )
+
+
+def test_additional_reductions_include_group_relative_indices(pk):
+    frame = pk.DataFrame({"g": ["a", "b", "a", "a"], "x": [3, None, 2, 7]})
+    x = pk.col("x")
+    result = frame.group_by("g", maintain_order=True).agg(
+        n=x.len(),
+        empty=x.is_empty(),
+        missing=x.has_nulls(),
+        nulls=x.null_count(),
+        product=x.product(),
+        bits=x.bitwise_and(),
+        union=x.bitwise_or(),
+        xor=x.bitwise_xor(),
+        largest=x.arg_max(),
+        smallest=x.arg_min(),
+        collected=x.implode(),
+        distinct=x.approx_n_unique(),
+        low=x.nan_min(),
+        high=x.nan_max(),
+    )
+    assert result.rows() == [
+        ("a", 3, False, False, 0, 42, 2, 7, 6, 2, 1, [3, 2, 7], 3, 2, 7),
+        (
+            "b",
+            1,
+            False,
+            True,
+            1,
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+            [None],
+            1,
+            None,
+            None,
+        ),
+    ]
+
+
+def test_reductions_over_centered_values(pk):
+    frame = pk.DataFrame({"team": ["a", "a", "b"], "x": [1.0, 3.0, 5.0]})
+    x = pk.col("x")
+    centered = x - x.mean()
+    squared_deviation = (centered * centered).sum()
+    assert frame.select(squared_deviation).rows() == [(8.0,)]
+    assert frame.group_by("team", maintain_order=True).agg(
+        squared_deviation
+    ).rows() == [("a", 2.0), ("b", 0.0)]
+    assert frame.select(squared_deviation.over("team")).rows() == [
+        (2.0,),
+        (2.0,),
+        (0.0,),
+    ]

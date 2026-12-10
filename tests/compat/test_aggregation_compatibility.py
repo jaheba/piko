@@ -51,7 +51,7 @@ import pytest
     ],
 )
 def test_expression_aggregation(
-    pk, request, method, column, arguments, whole_frame, grouped
+    pk, method, column, arguments, whole_frame, grouped
 ):
     frame = pk.DataFrame(
         {
@@ -61,30 +61,6 @@ def test_expression_aggregation(
             "rank": [1, 0, 2, 2, 0, 1],
         }
     )
-    if pk.__name__ == "piko" and method not in {
-        "all",
-        "any",
-        "count",
-        "first",
-        "last",
-        "max",
-        "mean",
-        "median",
-        "min",
-        "n_unique",
-        "quantile",
-        "std",
-        "sum",
-        "var",
-    }:
-        request.node.add_marker(
-            pytest.mark.xfail(
-                strict=True,
-                raises=AttributeError,
-                reason=f"Piko does not implement Expr.{method} yet",
-            )
-        )
-
     expr = getattr(pk.col(column), method)(*arguments).alias("value")
     assert frame.select(expr)["value"].to_list() == [whole_frame]
     result = frame.group_by("g", maintain_order=True).agg(expr)

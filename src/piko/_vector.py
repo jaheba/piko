@@ -1,0 +1,210 @@
+"""Evaluate expressions with scalar, row, partition, or filtered cardinality."""
+
+from piko._eval import _compile, _evaluate_column, _extra_reduce
+from piko._expr import (
+    _EXTRA_REDUCTIONS,
+    _REDUCTIONS,
+    Expr,
+    _contains_op,
+    col,
+    lit,
+)
+from piko._order import _ordered, _sort_indices
+from piko._schema import (
+    _LIST_DTYPES,
+    _cell_key,
+    _row_key,
+)
+from piko._values import _elementwise
+
+_ORDERED = ("shift", "cum_sum", "rolling_mean", "rank", "sort_values")
+_ELEMENTWISE = (
+    "coalesce",
+    "when",
+    "cast",
+    "fill_nan",
+    "is_nan",
+    "is_in",
+    "is_in_column",
+    "round",
+    "abs",
+    "clip",
+)
+
+
+def _special(expr):
+    op = expr._op
+    return (
+        op in _EXTRA_REDUCTIONS
+        # A reduction over a broadcast aggregate needs the inner column first.
+        or (
+            op in _REDUCTIONS
+            and expr._args
+            and _contains_op(expr._args[0], _REDUCTIONS)
+        )
+        or op in _ORDERED
+        or op in _ELEMENTWISE
+        or op in ("over", "filter_values")
+        or op.startswith(("str_", "dt_", "list_"))
+        or any(_special(arg) for arg in expr._args if isinstance(arg, Expr))
+    )
+
+
+def _scalar(expr):
+    if expr._op in _REDUCTIONS:
+        return True
+    if expr._op in ("col", "over", "filter_values") or expr._op in _ORDERED:
+        return False
+    return all(_scalar(arg) for arg in expr._args if isinstance(arg, Expr))
+
+
+def _broadcast(values, scalar, height):
+    if scalar:
+        return values * height
+    if len(values) != height:
+        raise ValueError("expression length does not match the output height")
+    return values
+
+
+def _groups(keys, height):
+    groups = {}
+    for i in range(height):
+        groups.setdefault(_row_key(keys, i), []).append(i)
+    return groups
+
+
+def evaluate(expr, columns, schema, height, *, schema_only=False):
+    """Return dtype, values, and whether the result broadcasts.
+
+    Empty partitions need output types but never execute scalar arithmetic.
+    """
+    op, args = expr._op, expr._args
+    if op == "alias":
+        return evaluate(
+            args[0], columns, schema, height, schema_only=schema_only
+        )
+    if op == "col":
+        dtype, _ = _compile(expr, schema)
+        return dtype, columns[args[0]], False
+    if not _special(expr):
+        if _scalar(expr):
+            dtype, read = _compile(expr, schema, grouped=True)
+            return (
+                dtype,
+                [] if schema_only else [read(columns, range(height))],
+                True,
+            )
+        if not _contains_op(expr, _REDUCTIONS):
+            return (*_evaluate_column(expr, columns, schema, height), False)
+    if op == "over":
+        keys = []
+        for key in args[1]._args:
+            _, values, scalar = evaluate(
+                key, columns, schema, height, schema_only=schema_only
+            )
+            keys.append(_broadcast(values, scalar, height))
+        order = []
+        for key in args[2]._args:
+            dtype, values, scalar = evaluate(
+                key, columns, schema, height, schema_only=schema_only
+            )
+            order.append((dtype, _broadcast(values, scalar, height)))
+        groups = _groups(keys, height)
+        result = [None] * height
+        # An empty partition still determines the output schema.
+        for rows in groups.values() if groups else [[]]:
+            if order:
+                rows = _sort_indices(rows, order, args[3], args[4])
+            subset = {
+                name: [values[i] for i in rows]
+                for name, values in columns.items()
+            }
+            dtype, values, scalar = evaluate(
+                args[0], subset, schema, len(rows), schema_only=not rows
+            )
+            for i, value in zip(rows, _broadcast(values, scalar, len(rows))):
+                result[i] = value
+        return dtype, result, False
+
+    # Metadata (such as interpolation modes) stays on the node. Only operands
+    # participate in cardinality and broadcasting.
+    children = [
+        arg
+        for arg in args
+        if isinstance(arg, Expr) and arg._op != "quantile_list"
+    ]
+    operands = [
+        evaluate(child, columns, schema, height, schema_only=schema_only)
+        for child in children
+    ]
+    if op == "is_in_column" and operands[1][0] not in _LIST_DTYPES:
+        # A flat right column is a single membership set for every left row.
+        _, values, scalar = operands[0]
+        keys = {_cell_key(v) for v in operands[1][1]}
+        return (
+            "Boolean",
+            [
+                None if v is None and not args[2] else _cell_key(v) in keys
+                for v in values
+            ],
+            scalar,
+        )
+    sizes = [len(values) for _, values, scalar in operands if not scalar]
+    scalar = not sizes
+    size = sizes[0] if sizes else int(not schema_only)
+    arrays = [
+        _broadcast(values, singleton, size)
+        for _, values, singleton in operands
+    ]
+    if op == "is_in_column":
+        result = [
+            None
+            if b is None or (a is None and not args[2])
+            else _cell_key(a) in [_cell_key(v) for v in b]
+            for a, b in zip(*arrays)
+        ]
+        return "Boolean", result, scalar
+    if op == "filter_values":
+        if operands[1][0] not in ("Null", "Boolean"):
+            raise TypeError("filter requires a Boolean predicate")
+        return (
+            operands[0][0],
+            [v for v, keep in zip(*arrays) if keep is True],
+            False,
+        )
+    if op in _EXTRA_REDUCTIONS:
+        dtype, value = _extra_reduce(
+            op,
+            operands[0][0],
+            arrays[0],
+            arrays[1] if len(arrays) > 1 else None,
+        )
+        return dtype, [value], True
+    if op in _ORDERED:
+        return (*_ordered(expr, operands, arrays), scalar)
+    if op in _ELEMENTWISE or op.startswith(("str_", "dt_", "list_")):
+        return (*_elementwise(expr, operands, arrays), scalar)
+
+    # Reuse the compiled arithmetic and reduction kernels on materialized children.
+    data = {}
+    types = {}
+    normalized = []
+    i = 0
+    for arg in args:
+        if not isinstance(arg, Expr) or arg._op == "quantile_list":
+            normalized.append(arg)
+            continue
+        name = str(i)
+        data[name], types[name] = arrays[i], operands[i][0]
+        if op == "quantile" and i == 1:
+            if not operands[i][2]:
+                raise ValueError("quantile requires a scalar fraction")
+            normalized.append(lit(None if schema_only else operands[i][1][0]))
+        else:
+            normalized.append(col(name))
+        i += 1
+    node = Expr(op, *normalized)
+    if op in _REDUCTIONS:
+        dtype, read = _compile(node, types, grouped=True)
+        return dtype, [] if schema_only else [read(data, range(size))], True
+    return (*_evaluate_column(node, data, types, size), scalar)

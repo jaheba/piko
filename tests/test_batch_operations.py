@@ -78,9 +78,7 @@ def test_select_validates_aliased_columns(piko):
     assert "duplicate output column 'alias'" in error_message(
         ValueError, lambda: frame.select(alias, alias)
     )
-    assert "column 'id' must be inside a reduction" in error_message(
-        ValueError, lambda: frame.select(alias, piko.len())
-    )
+    assert frame.select(alias, piko.len()).rows() == [(1, 2), (2, 2)]
 
 
 def test_to_dicts_preserves_column_order_and_copies_list_cells(pk):
@@ -615,3 +613,304 @@ def test_sort_nullable_lists_lexicographically(pk):
     assert frame.sort("items")["id"].to_list() == [4, 2, 1, 0, 5, 3]
     descending = frame.sort("items", descending=True, nulls_last=True)
     assert descending["id"].to_list() == [3, 5, 0, 1, 2, 4]
+
+
+def test_broadcast_reductions_and_windows_in_row_contexts(pk):
+    frame = pk.DataFrame({"team": ["b", "a", "b"], "x": [1, 3, 8]})
+    x = pk.col("x")
+    assert frame.select("x", x.sum().alias("total")).rows() == [
+        (1, 12),
+        (3, 12),
+        (8, 12),
+    ]
+    assert frame.filter(x.gt(x.mean())).rows() == [("b", 8)]
+    assert frame.with_columns(centered=x - x.mean())["centered"].to_list() == [
+        -3.0,
+        -1.0,
+        4.0,
+    ]
+    assert frame.select(x / x.sum().over("team")).rows() == [
+        (1 / 9,),
+        (1.0,),
+        (8 / 9,),
+    ]
+    assert frame.head(0).select(x.sum().over("team")).shape == (0, 1)
+    assert frame.group_by("team", maintain_order=True).agg(
+        paid=x.filter(x.gt(2)).sum(), centered=x - x.mean()
+    ).rows() == [("b", 8, [-3.5, 3.5]), ("a", 3, [0.0])]
+
+
+def test_cleaning_casts_and_conditionals(pk):
+    frame = pk.DataFrame(
+        {
+            "raw": ["2", None, "bad"],
+            "fallback": [4, 5, 6],
+            "x": [float("nan"), 2.0, None],
+        }
+    )
+    parsed = pk.col("raw").cast(pk.Int64, strict=False)
+    amount = pk.coalesce(parsed, "fallback")
+    result = frame.select(
+        parsed.fill_null(0).alias("parsed"),
+        amount.alias("amount"),
+        pk.when(amount.is_in([2, 6]))
+        .then(pk.lit("keep"))
+        .otherwise(pk.lit("skip"))
+        .alias("decision"),
+        pk.col("x").fill_nan(-1.0).alias("clean"),
+    )
+    assert result.rows() == [
+        (2, 2, "keep", -1.0),
+        (0, 5, "skip", 2.0),
+        (0, 6, "keep", None),
+    ]
+
+
+def test_ordered_operations_align_interleaved_groups(pk):
+    frame = pk.DataFrame(
+        {"g": ["a", "b", "a", "a", "b"], "x": [2, 5, None, 2, 1]}
+    )
+    x = pk.col("x")
+    result = frame.select(
+        x.shift().over("g").alias("previous"),
+        x.cum_sum().over("g").alias("running"),
+        x.rank("dense", descending=True).over("g").alias("rank"),
+        x.rolling_mean(2, min_samples=1).over("g").alias("rolling"),
+    )
+    assert result.rows() == [
+        (None, 2, 1, 2.0),
+        (None, 5, 1, 5.0),
+        (2, None, None, 2.0),
+        (None, 4, 1, 2.0),
+        (5, 6, 2, 3.0),
+    ]
+
+
+def test_strings_dates_and_lists(pk):
+    from datetime import date
+
+    frame = pk.DataFrame(
+        {
+            "day": ["2025-03-04", None],
+            "tags": [["Red", None], []],
+            "text": [" ABC ", None],
+        }
+    )
+    day = pk.col("day").str.to_date()
+    result = frame.select(
+        day.alias("date"),
+        day.dt.month().alias("month"),
+        pk.col("tags").list.contains("Red").alias("has_tag"),
+        pk.col("tags").list.len().alias("length"),
+        pk.col("text").str.strip_chars().str.to_lowercase().alias("text"),
+    )
+    assert result.rows() == [
+        (date(2025, 3, 4), 3, True, 2, "abc"),
+        (None, None, False, 0, None),
+    ]
+
+
+def test_frame_reshaping_and_row_labels(pk):
+    frame = pk.DataFrame(
+        {"id": ["a", "a", "b"], "key": ["x", "y", "x"], "value": [1, 2, 3]}
+    )
+    wide = frame.pivot("key", index="id", values="value")
+    assert wide.rows() == [("a", 1, 2), ("b", 3, None)]
+    long = wide.unpivot(index="id", variable_name="key").drop_nulls()
+    assert long.rows() == [("a", "x", 1), ("b", "x", 3), ("a", "y", 2)]
+    result = (
+        long.with_row_index(offset=7)
+        .rename({"id": "label"})
+        .drop("key")
+        .slice(-2)
+        .tail(1)
+    )
+    assert list(result.iter_rows(named=True)) == [
+        {"index": 9, "label": "a", "value": 2}
+    ]
+    nested = pk.DataFrame({"id": [1, 2, 3], "v": [[1, None], [], None]})
+    assert nested.explode("v").rows() == [(1, 1), (1, None), (3, None)]
+
+
+def test_computed_keys_and_selectors(pk):
+    frame = pk.DataFrame(
+        {"x": [3, 1, 2], "y": [4, 5, 6], "label": ["a", "b", "c"]}
+    )
+    x = pk.col("x")
+    assert frame.sort(x * -1)["x"].to_list() == [3, 2, 1]
+    grouped = frame.group_by(x.gt(1).alias("large"), maintain_order=True).len()
+    assert grouped.rows() == [(True, 2), (False, 1)]
+    assert frame.select(pk.selectors.numeric() + 1).rows() == [
+        (4, 5),
+        (2, 6),
+        (3, 7),
+    ]
+    assert frame.select(pk.all().exclude("label")).columns == ["x", "y"]
+
+
+def test_text_format_round_trips_quotes_newlines_and_nulls(piko):
+    frame = piko.DataFrame(
+        {
+            "n": [1, None, 3],
+            "s": ["with,comma", "with\nnewline", 'a"b'],
+            "b": [True, None, False],
+        }
+    )
+    for write, read in (
+        (frame.write_csv, piko.read_csv),
+        (frame.write_json, piko.read_json),
+    ):
+        restored = read(write().encode("utf-8"))
+        assert restored.schema == frame.schema
+        assert restored.rows() == frame.rows()
+    for data in (
+        {"s": ["", None, "a\rb"]},
+        {"s": ["", None], "v": [None, ""]},
+    ):
+        strings = piko.DataFrame(data)
+        assert (
+            piko.read_csv(strings.write_csv().encode("utf-8")).rows()
+            == strings.rows()
+        )
+
+    empty = piko.read_csv(
+        b"id,label\n", schema={"id": piko.Int64, "label": piko.String}
+    )
+    assert empty.schema == {"id": piko.Int64, "label": piko.String}
+    assert empty.shape == (0, 2)
+
+
+def test_reflected_arithmetic_and_typed_temporal_inputs(pk):
+    from datetime import date, timedelta
+
+    frame = pk.DataFrame(
+        {"x": [2, None], "day": [date(2026, 1, 1), date(2026, 1, 4)]}
+    )
+    x = pk.col("x")
+    assert frame.select(
+        (10 - x).alias("minus"), (8 / x).alias("ratio")
+    ).rows() == [(8, 4.0), (None, None)]
+    elapsed = pk.col("day") - pk.lit(date(2026, 1, 1))
+    assert frame.select(elapsed).rows() == [
+        (timedelta(days=0),),
+        (timedelta(days=3),),
+    ]
+
+
+def test_ordered_windows_restore_original_positions(pk):
+    frame = pk.DataFrame(
+        {"team": ["b", "a", "b", "a"], "t": [2, 1, 1, 2], "x": [40, 5, 20, 7]}
+    )
+    x = pk.col("x")
+    assert frame.select(x.shift().over("team", order_by="t")).rows() == [
+        (20,),
+        (None,),
+        (None,),
+        (5,),
+    ]
+    assert frame.group_by("team", maintain_order=True).agg(
+        x.sort_by("t")
+    ).rows() == [("b", [20, 40]), ("a", [5, 7])]
+
+
+def test_membership_scalar_and_list_cardinality(pk):
+    frame = pk.DataFrame({"x": [1, 2, 3], "sets": [[1], [], None]})
+    assert frame.select(pk.lit(1).is_in(pk.col("sets"))).rows() == [
+        (True,),
+        (False,),
+        (None,),
+    ]
+    assert frame.select(pk.lit(1).is_in(pk.col("x").implode())).rows() == [
+        (True,)
+    ]
+    assert (
+        frame.select(pk.col("x").is_in(pk.col("x").implode())).rows()
+        == [(True,)] * 3
+    )
+
+
+def test_conditional_group_reductions_use_only_real_partitions(pk):
+    frame = pk.DataFrame({"g": ["only", "only"], "x": [2, 3]})
+    score = pk.col("x").sum() / pk.len().cast(pk.Float64)
+    assert frame.group_by("g").agg(score).rows() == [("only", 2.5)]
+
+
+def test_filtered_projections_preserve_cardinality_and_empty_schema(pk):
+    frame = pk.DataFrame({"x": [1, 2, 3, None]})
+    x = pk.col("x")
+    projected = frame.select(x.filter(x.gt(1)), pk.lit("ok").alias("status"))
+    assert projected.rows() == [(2, "ok"), (3, "ok")]
+    empty = frame.select(x.filter(x.gt(10)), pk.lit("ok").alias("status"))
+    assert empty.rows() == []
+    assert empty.schema == projected.schema
+
+
+def test_sum_of_boolean_lists(pk):
+    frame = pk.DataFrame({"flags": [[True, None, True], [], [False], None]})
+    assert frame.select(pk.col("flags").list.sum()).rows() == [
+        (2,),
+        (0,),
+        (0,),
+        (None,),
+    ]
+
+
+def test_named_projections_and_computed_group_head(pk):
+    frame = pk.DataFrame({"n": [2, 1, 4], "v": [10, 20, 30]})
+    assert frame.select("v", doubled=pk.col("n") * 2, constant=7).rows() == [
+        (10, 4, 7),
+        (20, 2, 7),
+        (30, 8, 7),
+    ]
+    group = frame.group_by(large=pk.col("n").gt(1), maintain_order=True)
+    assert group.head(1).columns == ["large", "n", "v"]
+    assert group.head(1).rows() == [(True, 2, 10), (False, 1, 20)]
+    assert group.tail(1).rows() == [(True, 4, 30), (False, 1, 20)]
+
+
+def test_empty_partition_resolves_schema_without_dividing_by_zero(pk):
+    frame = pk.DataFrame({"key": [1], "x": [2]}).head(0)
+    ratio = pk.col("x").sum() / pk.len().cast(pk.Float64)
+    grouped = frame.group_by("key").agg(score=ratio)
+    assert grouped.schema["score"] == pk.Float64
+    assert grouped.rows() == []
+    result = frame.select(score=ratio.over("key"))
+    assert result.schema["score"] == pk.Float64
+    assert result.rows() == []
+
+
+def test_slice_clips_both_ends_of_requested_interval(pk):
+    frame = pk.DataFrame({"n": [1, 2, 3]})
+    assert frame.slice(-5, 1).rows() == []
+    assert frame.slice(-5, 3).rows() == [(1,)]
+    assert frame.tail(20).rows() == frame.rows()
+
+
+def test_formatted_dates_regex_and_list_access(pk):
+    frame = pk.DataFrame(
+        {"s": ["01/02/2025 13:15", "bad", None], "v": [[1, None, 3], [], None]}
+    )
+    time = pk.col("s").str.to_datetime(format="%d/%m/%Y %H:%M", strict=False)
+    result = frame.select(
+        hour=time.dt.hour(),
+        month=time.dt.month(),
+        weekday=time.dt.weekday(),
+        digits=pk.col("s").str.contains("[0-9]"),
+        replaced=pk.col("s").str.replace_all("[0-9]+", "x"),
+        last=pk.col("v").list.get(-1, null_on_oob=True),
+    )
+    assert result.rows() == [
+        (13, 2, 6, True, "x/x/x x:x", 3),
+        (None, None, None, False, "bad", None),
+        (None, None, None, None, None, None),
+    ]
+
+
+def test_json_nonfinite_numbers_become_null_including_list_cells(pk):
+    frame = pk.DataFrame(
+        {"f": [float("inf"), float("nan")], "l": [[float("-inf")], [3.0]]}
+    )
+    assert pk.read_json(frame.write_json().encode("utf-8")).rows() == [
+        (None, [None]),
+        (None, [3.0]),
+    ]

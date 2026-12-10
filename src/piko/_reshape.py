@@ -1,0 +1,149 @@
+"""Reshape eager columns while preserving the types of empty results."""
+
+import json
+
+from piko._expr import col
+from piko._schema import _common, _promote_cell, _row_key
+from piko._vector import evaluate
+
+
+def explode(frame, names, empty_as_null, keep_nulls):
+    if not names:
+        raise ValueError("explode requires at least one column")
+    schema = frame._schema.copy()
+    for name in names:
+        if not schema[name].startswith("List("):
+            raise TypeError(f"cannot explode {schema[name]}")
+        schema[name] = schema[name][5:-1]
+
+    columns = {name: [] for name in schema}
+    height = 0
+    for i in range(frame._height):
+        cells = {}
+        for name in names:
+            value = frame._columns[name][i]
+            if value is None:
+                value = (None,) if keep_nulls else ()
+            elif not value and empty_as_null:
+                value = (None,)
+            cells[name] = value
+        length = len(cells[names[0]])
+        if any(len(value) != length for value in cells.values()):
+            raise ValueError(
+                "exploded columns must have matching element counts"
+            )
+        for name, output in columns.items():
+            if name in cells:
+                output.extend(cells[name])
+            else:
+                output.extend([frame._columns[name][i]] * length)
+        height += length
+    return columns, schema, height
+
+
+def unpivot(frame, names, index, variable_name, value_name):
+    if (
+        variable_name == value_name
+        or variable_name in index
+        or value_name in index
+    ):
+        raise ValueError("duplicate unpivot output names")
+    dtype = _common([frame._schema[name] for name in names])
+    schema = {name: frame._schema[name] for name in index}
+    schema[variable_name], schema[value_name] = "String", dtype
+    columns = {name: frame._columns[name] * len(names) for name in index}
+    columns[variable_name] = [
+        name for name in names for _ in range(frame._height)
+    ]
+    columns[value_name] = [
+        _promote_cell(value, dtype)
+        for name in names
+        for value in frame._columns[name]
+    ]
+    return columns, schema, frame._height * len(names)
+
+
+def _pivot_name(values):
+    if len(values) == 1:
+        value = values[0]
+        if value is None:
+            return "null"
+        return str(value).lower() if isinstance(value, bool) else str(value)
+    return (
+        "{"
+        + ",".join(
+            json.dumps(v, ensure_ascii=False)
+            if isinstance(v, str)
+            else _pivot_name([v])
+            for v in values
+        )
+        + "}"
+    )
+
+
+def pivot(frame, on, index, values, aggregate, sort_columns, separator):
+    if not on or not index or not values:
+        raise ValueError("pivot requires on, index and value columns")
+    index_data = [frame._columns[name] for name in index]
+    on_data = [frame._columns[name] for name in on]
+    groups, categories, cells = {}, {}, {}
+    for i in range(frame._height):
+        row = _row_key(index_data, i)
+        key = _row_key(on_data, i)
+        groups.setdefault(row, i)
+        categories.setdefault(key, _pivot_name([v[i] for v in on_data]))
+        cells.setdefault((row, key), []).append(i)
+    category_keys = list(categories)
+    if sort_columns:
+        category_keys.sort(key=lambda key: categories[key])
+
+    schema = {name: frame._schema[name] for name in index}
+    columns = {
+        name: [frame._columns[name][i] for i in groups.values()]
+        for name in index
+    }
+    for name in values:
+        dtype = frame._schema[name]
+        reducer = None
+        if aggregate is not None:
+            if aggregate not in (
+                "min",
+                "max",
+                "sum",
+                "mean",
+                "median",
+                "first",
+                "last",
+                "len",
+            ):
+                raise ValueError(
+                    f"unsupported pivot aggregation {aggregate!r}"
+                )
+            reducer = getattr(col(name), aggregate)()
+        for key in category_keys:
+            label = categories[key]
+            if len(values) > 1:
+                label = name + separator + label
+            if label in columns:
+                raise ValueError(f"duplicate pivot output {label!r}")
+            output = []
+            result_type = dtype
+            for row in groups:
+                indices = cells.get((row, key), [])
+                if reducer is None:
+                    if len(indices) > 1:
+                        raise ValueError(
+                            "multiple values in pivot cell require an aggregate function"
+                        )
+                    value = (
+                        frame._columns[name][indices[0]] if indices else None
+                    )
+                else:
+                    data = {name: [frame._columns[name][i] for i in indices]}
+                    result_type, reduced, _ = evaluate(
+                        reducer, data, {name: dtype}, len(indices)
+                    )
+                    value = reduced[0]
+                output.append(value)
+            columns[label], schema[label] = output, result_type
+    return columns, schema, len(groups)

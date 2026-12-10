@@ -1,12 +1,11 @@
 """Eager dataframes and grouped operations."""
 
 # Monty exposes Callable and Iterable through typing.
-from typing import Callable, Iterable, Literal, cast  # noqa: UP035
+from typing import Iterable, Literal, cast  # noqa: UP035
 
+from piko import _reshape
 from piko._eval import (
-    _compile,
     _compile_group,
-    _evaluate_column,
     _filter_indices,
     _Reader,
 )
@@ -16,12 +15,12 @@ from piko._expr import (
     _contains_op,
     _ddof_arg,
     _ignore_nulls_flag,
+    _into_expr,
     _output_name,
     _quantile_args,
     _QuantileMethod,
     _Quantiles,
     col,
-    lit,
 )
 from piko._expr import len as row_count
 from piko._join import (
@@ -29,12 +28,15 @@ from piko._join import (
     JoinKeys,
     JoinOrder,
     JoinValidation,
+    _asof_indices,
     _join_indices,
     _join_keys,
 )
+from piko._order import _sort_indices
 from piko._schema import (
     _DTYPES,
     _LIST_DTYPES,
+    _NUMERIC_TYPES,
     Boolean,
     Cell,
     Columns,
@@ -43,17 +45,19 @@ from piko._schema import (
     Null,
     Scalar,
     Value,
+    _check_int,
     _export_cell,
     _input_column,
     _key_scalar,
     _KeyScalar,
-    _list_order_key,
-    _ListOrderKey,
     _name,
+    _promote_cell,
+    _relaxed_type,
     _row_key,
     _RowKey,
-    _scalar_order_key,
 )
+from piko._vector import _broadcast, _groups, _scalar, _special, evaluate
+from piko.selectors import _expand
 
 _DISPLAY_TYPES = {
     "Boolean": "bool",
@@ -76,11 +80,18 @@ def _expression(value: object) -> Expr:
     raise TypeError("expected a column name or Piko expression")
 
 
-def _expressions(args: tuple[_ExpressionArg, ...]) -> tuple[Expr, ...]:
+def _expressions(
+    args: tuple[_ExpressionArg, ...],
+    named: dict[str, Expr | Scalar] | None = None,
+) -> tuple[Expr, ...]:
     single = args[0] if len(args) == 1 else None
-    if isinstance(single, (list, tuple)):
-        return tuple(_expression(item) for item in single)
-    return tuple(_expression(item) for item in args)
+    positional = single if isinstance(single, (list, tuple)) else args
+    expressions = tuple(_expression(item) for item in positional)
+    if named:
+        expressions += tuple(
+            _into_expr(value).alias(name) for name, value in named.items()
+        )
+    return expressions
 
 
 def _display_cell(value: Cell) -> str:
@@ -163,37 +174,6 @@ def from_dicts(
 
 
 _ConcatHow = Literal["vertical", "vertical_relaxed", "diagonal"]
-_NUMERIC_TYPES = (Boolean, Int64, Float64)
-
-
-def _relaxed_type(left: str, right: str) -> str | None:
-    if left == right or right == Null:
-        return left
-    if left == Null:
-        return right
-    if left in _NUMERIC_TYPES and right in _NUMERIC_TYPES:
-        return _NUMERIC_TYPES[
-            max(_NUMERIC_TYPES.index(left), _NUMERIC_TYPES.index(right))
-        ]
-    if left.startswith("List(") and right.startswith("List("):
-        inner = _relaxed_type(left[5:-1], right[5:-1])
-        if inner is not None:
-            return f"List({inner})"
-    return None
-
-
-def _promote_cell(value: Cell, dtype: str) -> Cell:
-    if value is None:
-        return None
-    if isinstance(value, tuple):
-        return tuple(
-            cast("Scalar", _promote_cell(item, dtype[5:-1])) for item in value
-        )
-    if dtype == Float64:
-        return float(value)
-    if dtype == Int64:
-        return int(value)
-    return value
 
 
 def concat(
@@ -271,36 +251,6 @@ def concat(
                     _promote_cell(value, dtype) for value in values
                 )
     return _frame(columns, schema, height)
-
-
-def _sort_key(
-    values: list[Cell], dtype: str
-) -> Callable[[int], Cell | _ListOrderKey]:
-    # Top-level nulls are partitioned separately so nulls_last works in either direction.
-    if dtype == Float64:
-        return lambda row: _scalar_order_key(cast(float, values[row]))
-    if dtype in _LIST_DTYPES:
-        return lambda row: _list_order_key(
-            cast("tuple[Scalar, ...]", values[row])
-        )
-
-    # Ordinary indexing works on Monty versions without a bound getter.
-    return getattr(values, "__getitem__", lambda row: values[row])
-
-
-def _sort_flags(
-    name: str, flags: bool | list[bool] | tuple[bool, ...], count: int
-) -> tuple[bool, ...]:
-    """Broadcast a scalar sort option or validate its per-key values."""
-    if isinstance(flags, bool):
-        return (flags,) * count
-    if not isinstance(flags, (list, tuple)) or any(
-        not isinstance(flag, bool) for flag in flags
-    ):
-        raise TypeError(f"{name} must be a bool or a list or tuple of bools")
-    if len(flags) != count:
-        raise ValueError(f"{name} must have one value per sort key")
-    return tuple(flags)
 
 
 class DataFrame:
@@ -400,55 +350,49 @@ class DataFrame:
         columns: Columns,
         schema: dict[str, str],
         *,
-        reduce: bool = False,
+        height: int | None = None,
     ) -> DataFrame:
         """Evaluate expressions against the original frame and update the output columns."""
         if not expressions:
             raise ValueError("expected at least one column expression")
-        seen: set[str] = set()
-        for expr in expressions:
-            name = _output_name(expr)
-            if name in seen:
-                raise ValueError(f"duplicate output column {name!r}")
-            seen.add(name)
-
-            while expr._op == "alias":
-                expr = cast(Expr, expr._args[0])
-            if not reduce and expr._op == "col":
-                source = cast(str, expr._args[0])
-                dtype = self._schema.get(source)
-                if dtype is not None:
-                    # Frames share columns safely because exports copy mutable values.
-                    columns[name] = self._columns[source]
-                    schema[name] = dtype
-                    continue
-
-            if reduce:
-                dtype, read = _compile(expr, self._schema, grouped=True)
-                columns[name] = [read(self._columns, range(self._height))]
-            else:
-                dtype, columns[name] = _evaluate_column(
+        scalar_names = []
+        seen = set()
+        for source in expressions:
+            for expr in _expand(source, self._schema):
+                name = _output_name(expr)
+                if name in seen:
+                    raise ValueError(f"duplicate output column {name!r}")
+                seen.add(name)
+                dtype, values, scalar = evaluate(
                     expr, self._columns, self._schema, self._height
                 )
-            schema[name] = dtype
-        return _frame(columns, schema, 1 if reduce else self._height)
+                if scalar:
+                    scalar_names.append(name)
+                elif height is None:
+                    height = len(values)
+                elif len(values) != height:
+                    raise ValueError(
+                        "expression length does not match the output height"
+                    )
+                schema[name], columns[name] = dtype, values
+        if height is None:
+            height = 1 if columns else 0
+        for name in scalar_names:
+            columns[name] = columns[name] * height
+        return _frame(columns, schema, height)
 
-    def select(self, *columns: _ExpressionArg) -> DataFrame:
+    def select(
+        self, *columns: _ExpressionArg, **named_columns: Expr | Scalar
+    ) -> DataFrame:
         """Return the requested columns or expressions in the order given.
 
         Pass column names or expressions individually or as a list or tuple.
         An empty selection produces a frame with no rows or columns.
         """
-        expressions = _expressions(columns)
+        expressions = _expressions(columns, named_columns)
         if not expressions:
             return DataFrame({})
-        reduce = any(_contains_op(expr, _REDUCTIONS) for expr in expressions)
-        if not reduce:
-            # Scalar-only projections have one row even when the frame is empty.
-            reduce = not any(
-                _contains_op(expr, ("col",)) for expr in expressions
-            )
-        return self._project(expressions, {}, {}, reduce=reduce)
+        return self._project(expressions, {}, {})
 
     def _reduce_columns(self, op: str) -> DataFrame:
         expressions = [Expr(op, col(name)) for name in self._columns]
@@ -464,6 +408,8 @@ class DataFrame:
 
     def _numeric_summary(self, op: str, *args: Expr | Scalar) -> DataFrame:
         types = (Int64, Float64) if op == "quantile" else _NUMERIC_TYPES
+        if op in ("sum", "mean"):
+            types = (*types, Null)
         expressions = tuple(
             Expr(op, col(name), *args)
             for name, dtype in self._schema.items()
@@ -474,7 +420,22 @@ class DataFrame:
         schema = self._schema.copy()
         if not expressions:
             return _frame(columns, schema, 1)
-        return self._project(expressions, columns, schema, reduce=True)
+        return self._project(expressions, columns, schema, height=1)
+
+    def sum(self) -> DataFrame:
+        return self._numeric_summary("sum")
+
+    def mean(self) -> DataFrame:
+        return self._numeric_summary("mean")
+
+    def count(self) -> DataFrame:
+        return self._reduce_columns("count")
+
+    def null_count(self) -> DataFrame:
+        return self._reduce_columns("null_count")
+
+    def is_empty(self) -> bool:
+        return self._height == 0
 
     def median(self) -> DataFrame:
         """Return one row with the median of each column."""
@@ -505,17 +466,11 @@ class DataFrame:
 
         Every expression in a single call reads from the original frame.
         """
-        named = []
-        for name, value in named_columns.items():
-            if isinstance(value, str):
-                value = col(value)
-            elif not isinstance(value, Expr):
-                value = lit(value)
-            named.append(value.alias(name))
         return self._project(
-            (*_expressions(columns), *named),
+            _expressions(columns, named_columns),
             self._columns.copy(),
             self._schema.copy(),
+            height=self._height,
         )
 
     def _take(self, rows: list[int] | range) -> DataFrame:
@@ -530,16 +485,33 @@ class DataFrame:
         """Keep rows where a Boolean or null expression evaluates to true."""
         if not isinstance(predicate, Expr):
             raise TypeError("filter expects a Piko expression")
+        if _special(predicate) or _contains_op(predicate, _REDUCTIONS):
+            dtype, values, scalar = evaluate(
+                predicate, self._columns, self._schema, self._height
+            )
+            if dtype not in (Boolean, Null):
+                raise TypeError("filter expects a Boolean expression")
+            mask = _broadcast(values, scalar, self._height)
+            return self._take(
+                [i for i, keep in enumerate(mask) if keep is True]
+            )
         return self._take(
             _filter_indices(
                 predicate, self._columns, self._schema, self._height
             )
         )
 
+    def _key_values(self, key):
+        expr = _expression(key)
+        dtype, values, scalar = evaluate(
+            expr, self._columns, self._schema, self._height
+        )
+        return dtype, _broadcast(values, scalar, self._height)
+
     def sort(
         self,
-        by: str | list[str] | tuple[str, ...],
-        *more_by: str,
+        by: _ExpressionArg,
+        *more_by: _ColumnExpr,
         descending: bool | list[bool] | tuple[bool, ...] = False,
         nulls_last: bool | list[bool] | tuple[bool, ...] = False,
         maintain_order: bool = False,
@@ -558,34 +530,15 @@ class DataFrame:
             columns = tuple(by)
         else:
             columns = (by, *more_by)
-        if columns:
-            self._keys(columns)
-        directions = _sort_flags("descending", descending, len(columns))
-        null_placements = _sort_flags("nulls_last", nulls_last, len(columns))
-        rows = list(range(self._height))
-        # Stable passes from the last key to the first preserve secondary order.
-        for key_index in range(len(columns) - 1, -1, -1):
-            name = columns[key_index]
-            values = self._columns[name]
-            reverse = directions[key_index]
-            key = _sort_key(values, self._schema[name])
-            if None not in values:
-                rows.sort(key=key, reverse=reverse)
-                continue
-
-            present = []
-            missing = []
-            for row in rows:
-                if values[row] is None:
-                    missing.append(row)
-                else:
-                    present.append(row)
-            present.sort(key=key, reverse=reverse)
-            rows = (
-                present + missing
-                if null_placements[key_index]
-                else missing + present
-            )
+        columns = [
+            expr
+            for source in _expressions(columns)
+            for expr in _expand(source, self._schema)
+        ]
+        sort_keys = [self._key_values(key) for key in columns]
+        rows = _sort_indices(
+            list(range(self._height)), sort_keys, descending, nulls_last
+        )
         return self._take(rows)
 
     def head(self, n: int = 5) -> DataFrame:
@@ -593,6 +546,178 @@ class DataFrame:
         if type(n) is not int or n < 0:
             raise ValueError("head expects a non-negative integer")
         return self._take(range(min(n, self._height)))
+
+    def _names(self, args):
+        result = []
+        for source in _expressions(args):
+            for expr in _expand(source, self._schema):
+                if expr._op != "col":
+                    raise TypeError("expected a column name or selector")
+                name = expr._args[0]
+                self._keys((name,))
+                if name in result:
+                    raise ValueError(f"duplicate column {name!r}")
+                result.append(name)
+        return result
+
+    def rename(self, mapping, *, strict=True):
+        if not isinstance(mapping, dict):
+            mapping = {name: mapping(name) for name in self._columns}
+        if strict and mapping:
+            self._keys(tuple(mapping))
+        columns, schema = {}, {}
+        for name, values in self._columns.items():
+            target = _name(mapping.get(name, name))
+            if target in schema:
+                raise ValueError(f"duplicate output column {target!r}")
+            columns[target], schema[target] = values, self._schema[name]
+        return _frame(columns, schema, self._height)
+
+    def drop(self, *columns, strict=True):
+        args = _expressions(columns)
+        if not strict:
+            args = tuple(
+                expr
+                for expr in args
+                if expr._op != "col" or expr._args[0] in self._columns
+            )
+        names = self._names(args)
+        return _frame(
+            {n: v for n, v in self._columns.items() if n not in names},
+            {n: t for n, t in self._schema.items() if n not in names},
+            self._height,
+        )
+
+    def slice(self, offset, length=None):
+        if type(offset) is not int or (
+            length is not None and (type(length) is not int or length < 0)
+        ):
+            raise ValueError(
+                "slice requires an integer offset and non-negative length"
+            )
+        # Intersect the requested interval with the frame after finding both ends.
+        start = offset if offset >= 0 else self._height + offset
+        stop = (
+            self._height
+            if length is None
+            else min(self._height, start + length)
+        )
+        return self._take(range(max(0, start), stop))
+
+    def tail(self, n=5):
+        if type(n) is not int:
+            raise TypeError("tail requires integer n")
+        return self.slice(-n) if n else self.head(0)
+
+    def with_row_index(self, name="index", offset=0):
+        _name(name)
+        if name in self._schema:
+            raise ValueError(f"duplicate output column {name!r}")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        _check_int(offset + max(0, self._height - 1))
+        return _frame(
+            {
+                name: list(range(offset, offset + self._height)),
+                **self._columns,
+            },
+            {name: Int64, **self._schema},
+            self._height,
+        )
+
+    def iter_rows(self, *, named=False):
+        if named:
+            return iter(
+                {
+                    name: _export_cell(values[i])
+                    for name, values in self._columns.items()
+                }
+                for i in range(self._height)
+            )
+        return iter(
+            tuple(_export_cell(values[i]) for values in self._columns.values())
+            for i in range(self._height)
+        )
+
+    def drop_nulls(self, subset=None):
+        names = (
+            list(self._columns) if subset is None else self._names((subset,))
+        )
+        return self._take(
+            [
+                i
+                for i in range(self._height)
+                if all(self._columns[name][i] is not None for name in names)
+            ]
+        )
+
+    def explode(
+        self, columns, *more_columns, empty_as_null=False, keep_nulls=True
+    ):
+        names = self._names((columns, *more_columns))
+        return _frame(
+            *_reshape.explode(self, names, empty_as_null, keep_nulls)
+        )
+
+    def unpivot(
+        self,
+        on=None,
+        *,
+        index=None,
+        variable_name="variable",
+        value_name="value",
+    ):
+        keys = [] if index is None else self._names((index,))
+        names = (
+            [name for name in self._columns if name not in keys]
+            if on is None
+            else self._names((on,))
+        )
+        return _frame(
+            *_reshape.unpivot(
+                self, names, keys, _name(variable_name), _name(value_name)
+            )
+        )
+
+    def pivot(
+        self,
+        on,
+        *,
+        index=None,
+        values=None,
+        aggregate_function=None,
+        maintain_order=True,
+        sort_columns=False,
+        separator="_",
+    ):
+        categories = self._names((on,))
+        if index is None and values is None:
+            raise ValueError("pivot requires index or values")
+        keys = self._names((index,)) if index is not None else []
+        names = self._names((values,)) if values is not None else []
+        if index is None:
+            keys = [
+                name
+                for name in self._columns
+                if name not in categories and name not in names
+            ]
+        if values is None:
+            names = [
+                name
+                for name in self._columns
+                if name not in categories and name not in keys
+            ]
+        return _frame(
+            *_reshape.pivot(
+                self,
+                categories,
+                keys,
+                names,
+                aggregate_function,
+                sort_columns,
+                separator,
+            )
+        )
 
     def reverse(self) -> DataFrame:
         """Return a frame with its rows in reverse order."""
@@ -670,7 +795,15 @@ class DataFrame:
         """
         if not isinstance(other, DataFrame):
             raise TypeError("join expects a DataFrame on the right")
-        if how not in ("inner", "left", "full", "semi", "anti"):
+        if how not in (
+            "inner",
+            "left",
+            "right",
+            "cross",
+            "full",
+            "semi",
+            "anti",
+        ):
             raise ValueError(f"unsupported join mode {how!r}")
         if validate not in ("m:m", "1:1", "1:m", "m:1"):
             raise ValueError(f"invalid join validation {validate!r}")
@@ -689,6 +822,27 @@ class DataFrame:
             raise ValueError(f"invalid join order {maintain_order!r}")
         if how in ("semi", "anti") and validate != "m:m":
             raise ValueError(f"{how} joins require validate='m:m'")
+
+        if how == "cross":
+            if on is not None or left_on is not None or right_on is not None:
+                raise ValueError("cross joins do not take join keys")
+            if validate != "m:m":
+                raise ValueError("cross joins require m:m validation")
+            pairs = [
+                (i, j)
+                for i in range(self._height)
+                for j in range(other._height)
+            ]
+            if maintain_order in ("right", "right_left"):
+                pairs.sort(key=lambda pair: pair[1])
+            return self._joined(
+                other,
+                [i for i, _ in pairs],
+                [j for _, j in pairs],
+                (),
+                (),
+                suffix,
+            )
 
         if on is not None:
             if left_on is not None or right_on is not None:
@@ -732,20 +886,26 @@ class DataFrame:
                     f"join key {left_key!r} must have a scalar type"
                 )
 
-        schema = self._schema.copy()
-        right_columns: Columns = {}
-        if how not in ("semi", "anti"):
-            for name, values in other._columns.items():
-                # Full joins expose both keys, including unmatched right keys.
-                if name in right_keys and how != "full":
-                    continue
-                output = name + suffix if name in self._schema else name
-                if output in schema:
-                    raise ValueError(
-                        f"duplicate join output column {output!r}"
-                    )
-                schema[output] = other._schema[name]
-                right_columns[output] = values
+        if how == "right":
+            reverse_validation = {"1:m": "m:1", "m:1": "1:m"}.get(
+                validate, validate
+            )
+            reverse_order = (
+                "right_left"
+                if maintain_order in ("left", "left_right")
+                else "left_right"
+            )
+            right_rows, left_rows = _join_indices(
+                [other._columns[name] for name in right_keys],
+                [self._columns[name] for name in left_keys],
+                how="left",
+                validate=reverse_validation,
+                nulls_equal=nulls_equal,
+                maintain_order=reverse_order,
+            )
+            return self._joined(
+                other, left_rows, right_rows, left_keys, (), suffix
+            )
 
         left_rows, right_rows = _join_indices(
             [self._columns[name] for name in left_keys],
@@ -755,41 +915,154 @@ class DataFrame:
             nulls_equal=nulls_equal,
             maintain_order=maintain_order,
         )
-        columns = {
-            name: [
-                values[row] if row is not None else None for row in left_rows
-            ]
-            for name, values in self._columns.items()
-        }
-        for name, values in right_columns.items():
-            columns[name] = [
-                values[row] if row is not None else None for row in right_rows
-            ]
+        if how in ("semi", "anti"):
+            return self._take(left_rows)
+        return self._joined(
+            other,
+            left_rows,
+            right_rows,
+            (),
+            () if how == "full" else right_keys,
+            suffix,
+        )
+
+    def _joined(
+        self, other, left_rows, right_rows, omit_left, omit_right, suffix
+    ):
+        columns = {}
+        schema = {}
+        for source, indices, omitted in (
+            (self, left_rows, omit_left),
+            (other, right_rows, omit_right),
+        ):
+            for name, values in source._columns.items():
+                if name in omitted:
+                    continue
+                output = (
+                    name + suffix
+                    if name in columns
+                    and name in self._schema
+                    and name not in omit_left
+                    else name
+                )
+                if output in schema:
+                    raise ValueError(
+                        f"duplicate join output column {output!r}"
+                    )
+                columns[output] = [
+                    values[i] if i is not None else None for i in indices
+                ]
+                schema[output] = source._schema[name]
         return _frame(columns, schema, len(left_rows))
+
+    def join_asof(
+        self,
+        other,
+        *,
+        on=None,
+        left_on=None,
+        right_on=None,
+        by=None,
+        by_left=None,
+        by_right=None,
+        strategy="backward",
+        tolerance=None,
+        suffix="_right",
+        allow_exact_matches=True,
+        check_sortedness=True,
+    ):
+        if on is not None:
+            if left_on is not None or right_on is not None:
+                raise ValueError("use on or separate as-of keys")
+            left_on = right_on = on
+        if by is not None:
+            if by_left is not None or by_right is not None:
+                raise ValueError("use by or separate partition keys")
+            by_left = by_right = by
+        left_by = () if by_left is None else _join_keys(by_left)
+        right_by = () if by_right is None else _join_keys(by_right)
+        if len(left_by) != len(right_by):
+            raise ValueError("as-of partition keys must have matching lengths")
+        self._keys((left_on, *left_by))
+        other._keys((right_on, *right_by))
+        for a, b in zip((left_on, *left_by), (right_on, *right_by)):
+            if self._schema[a] != other._schema[b]:
+                raise TypeError("as-of key types must match")
+        matches = _asof_indices(
+            self._columns[left_on],
+            other._columns[right_on],
+            [self._columns[n] for n in left_by],
+            [other._columns[n] for n in right_by],
+            strategy,
+            tolerance,
+            allow_exact_matches,
+            check_sortedness,
+        )
+        omitted = (right_on, *right_by) if left_on == right_on else right_by
+        return self._joined(
+            other, range(self._height), matches, (), omitted, suffix
+        )
 
     def group_by(
         self,
-        *columns: str | list[str] | tuple[str, ...],
+        *columns: _ExpressionArg,
         maintain_order: bool = False,
+        **named_keys: Expr | Scalar,
     ) -> GroupBy:
         """Group by column names, keeping groups in first-seen order."""
         if not isinstance(maintain_order, bool):
             raise TypeError("maintain_order must be a bool")
-        single = columns[0] if len(columns) == 1 else None
-        keys = (
-            tuple(single)
-            if isinstance(single, (list, tuple))
-            else cast("tuple[str, ...]", columns)
-        )
-        self._keys(keys)
-        if len(set(keys)) != len(keys):
+        keys = [
+            expr
+            for source in _expressions(columns, named_keys)
+            for expr in _expand(source, self._schema)
+        ]
+        if not keys:
+            raise ValueError("expected at least one column name")
+        names = tuple(_output_name(key) for key in keys)
+        if len(set(names)) != len(keys):
             raise ValueError("group_by expects distinct column names")
-        return GroupBy(self, keys)
+        key_data = [self._key_values(key) for key in keys]
+        return GroupBy(self, names, key_data)
 
     def __getitem__(self, name: str) -> _Column:
         """Return a column by name."""
         self._keys((name,))
         return _Column(name, self._schema[name], self._columns[name])
+
+    def write_csv(self, file=None, *, include_header=True, separator=","):
+        from piko._io import write_csv
+
+        return write_csv(self, file, include_header, separator)
+
+    def write_json(self, file=None):
+        from piko._io import write_json
+
+        return write_json(self, file)
+
+    def cast(self, dtypes, *, strict=True):
+        mapping = (
+            dtypes
+            if isinstance(dtypes, dict)
+            else {name: dtypes for name in self._columns}
+        )
+        if not mapping:
+            return self._take(range(self._height))
+        return self.with_columns(
+            *(
+                col(name).cast(dtype, strict=strict)
+                for name, dtype in mapping.items()
+            )
+        )
+
+    def join_where(self, other, *predicates, suffix="_right"):
+        if not predicates:
+            raise ValueError("join_where requires at least one predicate")
+        result = self.join(other, how="cross", suffix=suffix)
+        predicate = predicates[0]
+        for extra in predicates[1:]:
+            predicate = predicate & extra
+        return result.filter(predicate)
 
     def _export_columns(self) -> dict[str, list[Value]]:
         # Scalar columns are reused until export builds the outer containers.
@@ -846,10 +1119,17 @@ class _Column:
 class GroupBy:
     """A grouped dataframe created by `DataFrame.group_by()`."""
 
-    def __init__(self, frame: DataFrame, keys: tuple[str, ...]) -> None:
+    def __init__(
+        self, frame: DataFrame, keys: tuple[str, ...], key_data=None
+    ) -> None:
         """Store the input frame and its grouping keys for aggregation."""
         self._frame = frame
         self._keys = keys
+        self._key_data = (
+            key_data
+            if key_data is not None
+            else [frame._key_values(key) for key in keys]
+        )
 
     def agg(
         self, *columns: _ExpressionArg, **named_columns: _ColumnExpr
@@ -861,10 +1141,20 @@ class GroupBy:
         Row expressions collect a list of values, and reductions return scalars.
         """
         frame = self._frame
-        schema = {name: frame._schema[name] for name in self._keys}
+        schema = {
+            name: dtype for name, (dtype, _) in zip(self._keys, self._key_data)
+        }
         readers: dict[str, _Reader] = {}
+        vector_exprs = {}
+        value_schema = {
+            name: dtype
+            for name, dtype in frame._schema.items()
+            if name not in self._keys
+        }
         positional = [
-            (_output_name(expr), expr) for expr in _expressions(columns)
+            (_output_name(expr), expr)
+            for source in _expressions(columns)
+            for expr in _expand(source, value_schema)
         ]
         named = [
             (_name(name), _expression(expr))
@@ -873,10 +1163,20 @@ class GroupBy:
         for name, expr in (*positional, *named):
             if name in schema:
                 raise ValueError(f"duplicate output column {name!r}")
-            schema[name], readers[name] = _compile_group(expr, frame._schema)
+            if _special(expr) or (
+                not _scalar(expr) and _contains_op(expr, _REDUCTIONS)
+            ):
+                vector_exprs[name] = expr
+                schema[name] = (
+                    Null  # Preserve output order until evaluation provides the dtype.
+                )
+            else:
+                schema[name], readers[name] = _compile_group(
+                    expr, frame._schema
+                )
 
         groups: dict[_KeyScalar | _RowKey, list[int]] = {}
-        keys = [frame._columns[name] for name in self._keys]
+        keys = [values for _, values in self._key_data]
         key_dtype = schema[self._keys[0]] if len(keys) == 1 else None
         if key_dtype in _DTYPES:
             # A single scalar needs no row tuple. Float keys still normalize NaNs.
@@ -899,6 +1199,34 @@ class GroupBy:
                 data[name].append(values[rows[0]])
             for name, read in readers.items():
                 data[name].append(read(frame._columns, rows))
+        if vector_exprs:
+            # One compact partition is shared by all materialized expressions.
+            # Empty input still needs the schema of each aggregate.
+            for rows in groups.values() if groups else [[]]:
+                subset = {
+                    name: [values[i] for i in rows]
+                    for name, values in frame._columns.items()
+                }
+                for name, expr in vector_exprs.items():
+                    dtype, values, scalar = evaluate(
+                        expr,
+                        subset,
+                        frame._schema,
+                        len(rows),
+                        schema_only=not rows,
+                    )
+                    if scalar:
+                        schema[name] = dtype
+                        if rows:
+                            data[name].append(values[0])
+                    else:
+                        if dtype not in _DTYPES:
+                            raise TypeError(
+                                "group collection requires scalar values"
+                            )
+                        schema[name] = f"List({dtype})"
+                        if rows:
+                            data[name].append(tuple(values))
         return _frame(data, schema, len(groups))
 
     def _reduce_columns(self, op: str, *args: Expr | Scalar) -> DataFrame:
@@ -909,6 +1237,40 @@ class GroupBy:
                 if name not in self._keys
             )
         )
+
+    def sum(self) -> DataFrame:
+        return self._reduce_columns("sum")
+
+    def _slice_groups(self, n, tail):
+        if type(n) is not int or n < 0:
+            raise ValueError("group head/tail requires a non-negative integer")
+        groups = _groups(
+            [values for _, values in self._key_data], self._frame._height
+        )
+        rows = [
+            i
+            for group in groups.values()
+            for i in (group[-n:] if tail and n else group[:n])
+        ]
+        # Group keys lead the output and computed keys replace homonymous inputs.
+        columns = {
+            name: values
+            for name, (_, values) in zip(self._keys, self._key_data)
+        }
+        schema = {
+            name: dtype for name, (dtype, _) in zip(self._keys, self._key_data)
+        }
+        for name, values in self._frame._columns.items():
+            if name not in columns:
+                columns[name] = values
+                schema[name] = self._frame._schema[name]
+        return _frame(columns, schema, self._frame._height)._take(rows)
+
+    def head(self, n=5):
+        return self._slice_groups(n, False)
+
+    def tail(self, n=5):
+        return self._slice_groups(n, True)
 
     def mean(self) -> DataFrame:
         """Return the mean of each non-key column for every group."""

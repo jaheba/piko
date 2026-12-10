@@ -4,6 +4,25 @@ from typing import Literal, cast
 
 from piko._schema import Scalar, _name
 
+_EXTRA_REDUCTIONS = (
+    "approx_n_unique",
+    "arg_max",
+    "arg_min",
+    "bitwise_and",
+    "bitwise_or",
+    "bitwise_xor",
+    "has_nulls",
+    "implode",
+    "is_empty",
+    "expr_len",
+    "max_by",
+    "min_by",
+    "nan_max",
+    "nan_min",
+    "null_count",
+    "product",
+)
+
 _REDUCTIONS = (
     "sum",
     "mean",
@@ -20,6 +39,7 @@ _REDUCTIONS = (
     "var",
     "all",
     "any",
+    *_EXTRA_REDUCTIONS,
 )
 
 _QuantileMethod = Literal[
@@ -55,6 +75,10 @@ class Expr:
         """Create a node from an operation and its operands."""
         self._op = op
         self._args = args
+        # Plain attributes also expose namespaces in Monty, which lacks properties.
+        self.str = _Strings(op, args)
+        self.dt = _Temporal(op, args)
+        self.list = _Lists(op, args)
 
     def _binary(self, op: str, other: Expr | Scalar) -> Expr:
         """Build a binary node, wrapping scalar operands as literals."""
@@ -205,6 +229,316 @@ class Expr:
         """Count distinct values, including null as a value."""
         return Expr("n_unique", self)
 
+    def __radd__(self, other: Scalar) -> Expr:
+        return lit(other).__add__(self)
+
+    def __rsub__(self, other: Scalar) -> Expr:
+        return lit(other).__sub__(self)
+
+    def __rmul__(self, other: Scalar) -> Expr:
+        return lit(other).__mul__(self)
+
+    def __rtruediv__(self, other: Scalar) -> Expr:
+        return lit(other).__truediv__(self)
+
+    def approx_n_unique(self) -> Expr:
+        return Expr("approx_n_unique", self)
+
+    def arg_max(self) -> Expr:
+        return Expr("arg_max", self)
+
+    def arg_min(self) -> Expr:
+        return Expr("arg_min", self)
+
+    def bitwise_and(self) -> Expr:
+        return Expr("bitwise_and", self)
+
+    def bitwise_or(self) -> Expr:
+        return Expr("bitwise_or", self)
+
+    def bitwise_xor(self) -> Expr:
+        return Expr("bitwise_xor", self)
+
+    def has_nulls(self) -> Expr:
+        return Expr("has_nulls", self)
+
+    def implode(self) -> Expr:
+        return Expr("implode", self)
+
+    def is_empty(self) -> Expr:
+        return Expr("is_empty", self)
+
+    def len(self) -> Expr:
+        return Expr("expr_len", self)
+
+    def max_by(self, by: str | Expr) -> Expr:
+        return Expr("max_by", self, _into_expr(by))
+
+    def min_by(self, by: str | Expr) -> Expr:
+        return Expr("min_by", self, _into_expr(by))
+
+    def nan_max(self) -> Expr:
+        return Expr("nan_max", self)
+
+    def nan_min(self) -> Expr:
+        return Expr("nan_min", self)
+
+    def null_count(self) -> Expr:
+        return Expr("null_count", self)
+
+    def product(self) -> Expr:
+        return Expr("product", self)
+
+    def over(
+        self,
+        partition_by=None,
+        *more,
+        order_by=None,
+        descending=False,
+        nulls_last=False,
+    ) -> Expr:
+        keys = () if partition_by is None else _unpack((partition_by, *more))
+        order = () if order_by is None else _unpack((order_by,))
+        if not keys and not order:
+            raise ValueError("over requires partition_by or order_by")
+        return Expr(
+            "over",
+            self,
+            Expr("keys", *(_into_expr(key) for key in keys)),
+            Expr("keys", *(_into_expr(key) for key in order)),
+            descending,
+            nulls_last,
+        )
+
+    def sort_by(self, by, *more, descending=False, nulls_last=False) -> Expr:
+        keys = _unpack((by, *more))
+        return Expr(
+            "sort_values",
+            self,
+            *(_into_expr(key) for key in keys),
+            descending,
+            nulls_last,
+        )
+
+    def filter(self, predicate: Expr) -> Expr:
+        return Expr("filter_values", self, predicate)
+
+    def is_in(
+        self, other: list | tuple | set | Expr, *, nulls_equal: bool = False
+    ) -> Expr:
+        if isinstance(other, Expr):
+            return Expr("is_in_column", self, other, nulls_equal)
+        return Expr("is_in", self, tuple(other), nulls_equal)
+
+    def is_between(self, lower_bound, upper_bound, closed="both") -> Expr:
+        if closed not in ("both", "left", "right", "none"):
+            raise ValueError("invalid closed interval")
+        lower = (
+            self.ge(lower_bound)
+            if closed in ("both", "left")
+            else self.gt(lower_bound)
+        )
+        upper = (
+            self.le(upper_bound)
+            if closed in ("both", "right")
+            else self.lt(upper_bound)
+        )
+        return lower & upper
+
+    def fill_null(self, value: Scalar | Expr) -> Expr:
+        return Expr(
+            "coalesce", self, _into_expr(value, strings_as_columns=False)
+        )
+
+    def fill_nan(self, value: Scalar | Expr) -> Expr:
+        return Expr(
+            "fill_nan", self, _into_expr(value, strings_as_columns=False)
+        )
+
+    def is_nan(self) -> Expr:
+        return Expr("is_nan", self)
+
+    def is_not_null(self) -> Expr:
+        return ~self.is_null()
+
+    def cast(self, dtype: str, *, strict: bool = True) -> Expr:
+        return Expr("cast", self, dtype, strict)
+
+    def abs(self) -> Expr:
+        return Expr("abs", self)
+
+    def round(self, decimals: int = 0) -> Expr:
+        return Expr("round", self, decimals)
+
+    def clip(self, lower_bound=None, upper_bound=None) -> Expr:
+        return Expr(
+            "clip", self, _into_expr(lower_bound), _into_expr(upper_bound)
+        )
+
+    def shift(self, n: int = 1, *, fill_value=None) -> Expr:
+        return Expr(
+            "shift", self, n, _into_expr(fill_value, strings_as_columns=False)
+        )
+
+    def cum_sum(self, *, reverse: bool = False) -> Expr:
+        return Expr("cum_sum", self, reverse)
+
+    def rank(
+        self, method: str = "average", *, descending: bool = False
+    ) -> Expr:
+        return Expr("rank", self, method, descending)
+
+    def rolling_mean(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+    ) -> Expr:
+        return Expr("rolling_mean", self, window_size, min_samples, center)
+
+    def exclude(self, *names) -> Expr:
+        return Expr("exclude", self, *_unpack(names))
+
+
+def _unpack(items):
+    if items and isinstance(items[0], (list, tuple)) and not items[1:]:
+        return tuple(items[0])
+    return items
+
+
+def _into_expr(value, *, strings_as_columns=True) -> Expr:
+    if isinstance(value, Expr):
+        return value
+    if isinstance(value, str) and strings_as_columns:
+        return col(value)
+    return lit(value)
+
+
+def coalesce(*exprs) -> Expr:
+    args = _unpack(exprs)
+    if not args:
+        raise ValueError("coalesce requires at least one expression")
+    return Expr("coalesce", *(_into_expr(arg) for arg in args))
+
+
+class _When:
+    def __init__(self, predicate):
+        self.predicate = predicate
+
+    def then(self, value):
+        return _Then(self.predicate, _into_expr(value))
+
+
+class _Then(Expr):
+    def __init__(self, predicate, value):
+        Expr.__init__(self, "when", predicate, value, lit(None))
+
+    def otherwise(self, value):
+        return Expr("when", self._args[0], self._args[1], _into_expr(value))
+
+
+def when(predicate: Expr) -> _When:
+    return _When(_into_expr(predicate))
+
+
+class _Namespace:
+    def __init__(self, op, args):
+        self._op = op
+        self._args = args
+
+    def _operand(self):
+        return Expr(self._op, *self._args)
+
+
+class _Strings(_Namespace):
+    def to_lowercase(self) -> Expr:
+        return Expr("str_to_lowercase", self._operand())
+
+    def to_uppercase(self) -> Expr:
+        return Expr("str_to_uppercase", self._operand())
+
+    def strip_chars(self, characters=None) -> Expr:
+        return Expr("str_strip_chars", self._operand(), characters)
+
+    def contains(self, pattern, *, literal=False) -> Expr:
+        return Expr("str_contains", self._operand(), pattern, literal)
+
+    def starts_with(self, prefix) -> Expr:
+        return Expr("str_starts_with", self._operand(), prefix)
+
+    def ends_with(self, suffix) -> Expr:
+        return Expr("str_ends_with", self._operand(), suffix)
+
+    def len_chars(self) -> Expr:
+        return Expr("str_len_chars", self._operand())
+
+    def replace_all(self, pattern, value, *, literal=False) -> Expr:
+        return Expr(
+            "str_replace_all", self._operand(), pattern, value, literal
+        )
+
+    def split(self, by) -> Expr:
+        return Expr("str_split", self._operand(), by)
+
+    def to_date(self, format=None, *, strict=True) -> Expr:
+        return Expr("str_to_date", self._operand(), format, strict)
+
+    def to_datetime(self, format=None, *, strict=True) -> Expr:
+        return Expr("str_to_datetime", self._operand(), format, strict)
+
+
+class _Temporal(_Namespace):
+    def year(self) -> Expr:
+        return Expr("dt_year", self._operand())
+
+    def month(self) -> Expr:
+        return Expr("dt_month", self._operand())
+
+    def day(self) -> Expr:
+        return Expr("dt_day", self._operand())
+
+    def hour(self) -> Expr:
+        return Expr("dt_hour", self._operand())
+
+    def minute(self) -> Expr:
+        return Expr("dt_minute", self._operand())
+
+    def second(self) -> Expr:
+        return Expr("dt_second", self._operand())
+
+    def date(self) -> Expr:
+        return Expr("dt_date", self._operand())
+
+    def weekday(self) -> Expr:
+        return Expr("dt_weekday", self._operand())
+
+
+class _Lists(_Namespace):
+    def len(self) -> Expr:
+        return Expr("list_len", self._operand())
+
+    def contains(self, item, *, nulls_equal=True) -> Expr:
+        return Expr("list_contains", self._operand(), item, nulls_equal)
+
+    def get(self, index, *, null_on_oob=False) -> Expr:
+        return Expr("list_get", self._operand(), index, null_on_oob)
+
+    def first(self) -> Expr:
+        return Expr("list_first", self._operand())
+
+    def last(self) -> Expr:
+        return Expr("list_last", self._operand())
+
+    def sum(self) -> Expr:
+        return Expr("list_sum", self._operand())
+
+    def min(self) -> Expr:
+        return Expr("list_min", self._operand())
+
+    def max(self) -> Expr:
+        return Expr("list_max", self._operand())
+
 
 def col(name: str) -> Expr:
     """Build a reference to a column by its exact, non-empty name."""
@@ -269,4 +603,6 @@ def _output_name(expr: Expr) -> str:
         return "literal"
     if expr._op == "len":
         return "len"
+    if expr._op == "when":
+        return _output_name(cast(Expr, expr._args[1]))
     return _output_name(cast(Expr, expr._args[0]))

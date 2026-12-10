@@ -34,15 +34,16 @@ assert revenue.to_dicts() == [
 ## Dataframe operations
 
 - **Build and inspect tables.** Construct a frame from column lists or row
-  dictionaries. Inspect column names, data types, and the frame’s shape.
+  dictionaries, or read CSV and JSON. Inspect column names, data types, and the frame’s shape.
   Columns can contain scalars, lists of scalars, and nulls.
 - **Transform rows and columns.** Compute columns with `select()` and
   `with_columns()`, filter rows with expressions, and sort stably by one or
-  more keys. Transformations run immediately and return new frames.
+  more computed keys. Use expressions to clean strings, dates, lists, and missing values.
 - **Combine data.** Stack batches with `concat()`, match records with
-  `join()`, and deduplicate by key with `unique()`.
+  `join()` or `join_asof()`, and reshape with `pivot()`, `unpivot()`, and `explode()`.
 - **Summarize and export.** Aggregate over a whole frame or by group, then
-  return tuples, row dictionaries, or column lists. Use `head()` for a preview.
+  broadcast group results with `over()` or calculate ordered ranks and rolling means.
+  Export rows as Python values, CSV, or JSON.
 
 The usage guide shows how to run Piko on CPython and how to mount it in a
 Monty session. The API reference covers supported types, expressions, and

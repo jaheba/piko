@@ -1,33 +1,53 @@
 """Dataframes and column expressions for CPython and Monty."""
 
 # Monty 1.7 needs absolute imports when loading Piko from a mounted directory.
+from piko import selectors as selectors
 from piko._expr import Expr as Expr
+from piko._expr import coalesce as coalesce
 from piko._expr import col as col
 from piko._expr import len as len
 from piko._expr import lit as lit
+from piko._expr import when as when
 from piko._frame import DataFrame as DataFrame
 from piko._frame import GroupBy as GroupBy
 from piko._frame import concat as concat
 from piko._frame import from_dicts as from_dicts
+from piko._io import read_csv as read_csv
+from piko._io import read_json as read_json
 from piko._schema import Boolean as Boolean
+from piko._schema import Date as Date
+from piko._schema import Datetime as Datetime
+from piko._schema import Duration as Duration
 from piko._schema import Float64 as Float64
 from piko._schema import Int64 as Int64
 from piko._schema import Null as Null
 from piko._schema import Scalar as Scalar
 from piko._schema import String as String
+from piko.selectors import all as all
+from piko.selectors import exclude as exclude
 
 __all__ = [
     "Boolean",
     "DataFrame",
+    "Date",
+    "Datetime",
+    "Duration",
     "Expr",
     "Float64",
     "GroupBy",
     "Int64",
     "Null",
     "String",
+    "all",
+    "coalesce",
     "col",
     "concat",
+    "exclude",
     "from_dicts",
     "len",
     "lit",
+    "read_csv",
+    "read_json",
+    "selectors",
+    "when",
 ]

@@ -1,0 +1,188 @@
+"""Eager text formats supported by the CPython and Monty standard libraries."""
+
+import csv
+import json
+from datetime import date, timedelta
+from math import isfinite
+from pathlib import Path
+
+from piko._schema import (
+    Boolean,
+    Float64,
+    Int64,
+    Null,
+    String,
+    _check_int,
+    _name,
+)
+from piko._values import _cast
+
+
+def _text(source):
+    if isinstance(source, bytes):
+        return source.decode("utf-8")
+    if hasattr(source, "read"):
+        data = source.read()
+        return data.decode("utf-8") if isinstance(data, bytes) else data
+    return Path(source).read_bytes().decode("utf-8")
+
+
+def _write(text, file):
+    if file is None:
+        return text
+    if hasattr(file, "write"):
+        file.write(text)
+    else:
+        Path(file).write_text(text, encoding="utf-8")
+    return None
+
+
+def _csv_type(values):
+    dtype = Null
+    for value in values:
+        if value is None:
+            continue
+        if value.lower() in ("true", "false"):
+            kind = Boolean
+        else:
+            try:
+                _check_int(int(value))
+                kind = Int64
+            except ValueError, OverflowError:
+                try:
+                    float(value)
+                    kind = Float64
+                except ValueError:
+                    return String
+        if dtype == Null:
+            dtype = kind
+        elif kind != dtype:
+            if kind in (Int64, Float64) and dtype in (Int64, Float64):
+                dtype = Float64
+            else:
+                return String
+    return dtype
+
+
+def read_csv(
+    source,
+    *,
+    has_header=True,
+    separator=",",
+    schema=None,
+    schema_overrides=None,
+):
+    """Read UTF-8 CSV from a path, bytes, or a readable stream."""
+    from piko._frame import from_dicts
+
+    rows = list(
+        csv.reader(
+            _text(source).splitlines(keepends=True),
+            delimiter=separator,
+            quoting=csv.QUOTE_NOTNULL,
+        )
+    )
+    if has_header and rows:
+        names = rows.pop(0)
+    elif rows:
+        names = (
+            list(schema)
+            if schema is not None
+            else [f"column_{i + 1}" for i in range(len(rows[0]))]
+        )
+    else:
+        names = list(schema or {})
+    for name in names:
+        _name(name)
+    if len(set(names)) != len(names):
+        raise ValueError("CSV column names must be distinct")
+    if schema is not None and list(schema) != names:
+        raise ValueError("CSV schema must match the ordered column names")
+    if schema_overrides and any(
+        name not in names for name in schema_overrides
+    ):
+        raise ValueError("unknown CSV schema override")
+    columns = {name: [] for name in names}
+    for row in rows:
+        # A one-column null record is a blank physical line.
+        if not row and len(names) == 1:
+            row = [None]
+        if len(row) != len(names):
+            raise ValueError("CSV row width differs from the header")
+        for name, value in zip(names, row):
+            columns[name].append(value)
+    types = dict(schema or {})
+    types.update(schema_overrides or {})
+    for name, values in columns.items():
+        dtype = types[name] if name in types else _csv_type(values)
+        types[name] = dtype
+        converted = []
+        for value in values:
+            if value is not None and dtype == Boolean:
+                if value.lower() not in ("true", "false"):
+                    raise ValueError(f"invalid Boolean field {value!r}")
+                value = value.lower() == "true"
+            converted.append(_cast(value, dtype))
+        columns[name] = converted
+    return from_dicts(
+        [dict(zip(names, row)) for row in zip(*columns.values())], schema=types
+    )
+
+
+class _TextBuffer:
+    def __init__(self):
+        self.parts = []
+
+    def write(self, text):
+        self.parts.append(text)
+        return len(text)
+
+
+def write_csv(frame, file, include_header, separator):
+    if any(dtype.startswith("List(") for dtype in frame._schema.values()):
+        raise TypeError("CSV requires scalar columns")
+    buffer = _TextBuffer()
+    writer = csv.writer(buffer, delimiter=separator)
+    quoted = csv.writer(buffer, delimiter=separator, quoting=csv.QUOTE_NOTNULL)
+    if include_header:
+        writer.writerow(frame._columns)
+    for row in frame.iter_rows():
+        # Quoted empty strings must remain distinguishable from unquoted nulls.
+        if row == (None,):
+            writer.writerow([])
+            continue
+        row_writer = quoted if "" in row else writer
+        row_writer.writerow(
+            [str(v).lower() if isinstance(v, bool) else v for v in row]
+        )
+    return _write("".join(buffer.parts), file)
+
+
+def read_json(source, *, schema=None):
+    """Read a JSON array of records from a path, bytes, or a readable stream."""
+    from piko._frame import from_dicts
+
+    return from_dicts(json.loads(_text(source)), schema=schema)
+
+
+def _json_value(value):
+    # JSON has no representations for NaN and infinity.
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, timedelta):
+        return str(value)
+    if isinstance(value, list):
+        return [_json_value(item) for item in value]
+    return value
+
+
+def write_json(frame, file):
+    rows = [
+        {name: _json_value(v) for name, v in record.items()}
+        for record in frame.iter_rows(named=True)
+    ]
+    return _write(
+        json.dumps(rows, ensure_ascii=False, separators=(",", ":")), file
+    )
