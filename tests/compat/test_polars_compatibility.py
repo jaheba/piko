@@ -14,7 +14,11 @@ def polars():
 
 
 @pytest.mark.parametrize(
-    "path", sorted(EXAMPLES.glob("*.py")), ids=lambda path: path.stem
+    "path",
+    sorted(
+        path for path in EXAMPLES.glob("*.py") if path.name != "__init__.py"
+    ),
+    ids=lambda path: path.stem,
 )
 def test_agent_workflow_matches_polars(path, piko, polars, monkeypatch):
     actual = runpy.run_path(str(path), run_name="__main__")["result"]

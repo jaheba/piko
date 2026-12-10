@@ -136,11 +136,12 @@ uv run pytest
 
 GitHub Actions runs the same tests on pull requests and pushes to `main`.
 
-To also run the record-loading, join, and batch cases in Monty, install the
-optional Monty runtime and client in the test environment.
+Shared dataframe tests use the `pk` fixture to run with Piko and Polars.
+The Monty suite imports the record-loading, join, and batch tests and runs
+them with Piko in Monty.
 
 ```sh
-uv run --with pydantic-monty pytest tests/test_record_joins.py tests/test_batch_operations.py
+uv run --with pydantic-monty pytest tests/test_monty.py
 ```
 
 Add a shared query for each new operation that targets Polars compatibility.
