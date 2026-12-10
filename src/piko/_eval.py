@@ -1,7 +1,7 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
 from itertools import repeat
-from math import ceil, isnan
+from math import ceil, isfinite, isnan, sqrt
 
 # Monty exposes Callable and Iterable through typing.
 from typing import Callable, Iterable, cast  # noqa: UP035
@@ -111,6 +111,42 @@ def _reduce(
     if type(total) is int:
         return _check_int(total)
     return total
+
+
+def _variance(
+    read: _NumericReader, columns: Columns, rows: _Rows, ddof: int
+) -> float | None:
+    """Accumulate the variance in one pass using Welford's algorithm."""
+    count = 0
+    origin = mean = sum_squares = 0.0
+    nonfinite = False
+    for row in rows:
+        value = read(columns, row)
+        if value is None:
+            continue
+        count += 1
+        number = float(value)
+        if not isfinite(number):
+            nonfinite = True
+        if nonfinite:
+            continue
+
+        # Centering first preserves small differences around a large offset.
+        if count == 1:
+            origin = number
+        centered = number - origin
+        delta = centered - mean
+        mean += delta / count
+        sum_squares += delta * (centered - mean)
+
+    if count <= ddof:
+        return None
+    if nonfinite:
+        return float("nan")
+    if not isfinite(sum_squares):
+        # Keep accumulator overflow distinct from non-finite inputs.
+        return float("inf")
+    return sum_squares / (count - ddof)
 
 
 def _list_order_key(value: tuple[Scalar, ...]) -> _ListOrderKey:
@@ -304,6 +340,25 @@ def _compile(
             return dtype, lambda columns, rows: _endpoint(
                 op, read, columns, cast("_Rows", rows), ignore_nulls
             )
+        if op in ("std", "var"):
+            if dtype not in _NUMERIC and dtype != "Boolean":
+                raise TypeError(
+                    f"{op}() requires a numeric or Boolean expression"
+                )
+            ddof = cast(int, args[1])
+            scalar = not _contains_op(operand, ("col",))
+            read_number = cast("_NumericReader", read)
+
+            def read_variance(
+                columns: Columns, rows: int | _Rows
+            ) -> float | None:
+                indices = range(1) if scalar else cast("_Rows", rows)
+                variance = _variance(read_number, columns, indices, ddof)
+                if op == "std" and variance is not None:
+                    return sqrt(variance)
+                return variance
+
+            return "Null" if dtype == "Null" else "Float64", read_variance
         if dtype not in _NUMERIC and not (op == "mean" and dtype == "Boolean"):
             raise TypeError(f"{op}() requires a numeric expression")
         dtype = "Float64" if op == "mean" or dtype == "Float64" else "Int64"

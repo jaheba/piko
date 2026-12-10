@@ -16,6 +16,8 @@ _REDUCTIONS = (
     "n_unique",
     "median",
     "quantile",
+    "std",
+    "var",
 )
 
 _QuantileMethod = Literal[
@@ -28,6 +30,14 @@ def _ignore_nulls_flag(value: bool) -> bool:
     if not isinstance(value, bool):
         raise TypeError("ignore_nulls must be a bool")
     return value
+
+
+def _ddof_arg(ddof: int) -> int:
+    if not isinstance(ddof, int):
+        raise TypeError("ddof must be an integer")
+    if not 0 <= ddof <= 255:
+        raise OverflowError("ddof must be between 0 and 255")
+    return ddof
 
 
 class Expr:
@@ -152,6 +162,14 @@ class Expr:
     ) -> Expr:
         """Return quantiles using the selected interpolation method."""
         return Expr("quantile", self, *_quantile_args(quantile, interpolation))
+
+    def std(self, ddof: int = 1) -> Expr:
+        """Return the standard deviation, dividing by the non-null count minus ddof."""
+        return Expr("std", self, _ddof_arg(ddof))
+
+    def var(self, ddof: int = 1) -> Expr:
+        """Return the variance, dividing by the non-null count minus ddof."""
+        return Expr("var", self, _ddof_arg(ddof))
 
     def min(self) -> Expr:
         """Return the smallest value, skipping nulls."""

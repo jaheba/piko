@@ -14,6 +14,7 @@ from piko._expr import (
     _REDUCTIONS,
     Expr,
     _contains_op,
+    _ddof_arg,
     _ignore_nulls_flag,
     _output_name,
     _quantile_args,
@@ -435,7 +436,7 @@ class DataFrame:
         return self._reduce_columns("max")
 
     def _numeric_summary(self, op: str, *args: Expr | Scalar) -> DataFrame:
-        types = _NUMERIC_TYPES if op == "median" else (Int64, Float64)
+        types = (Int64, Float64) if op == "quantile" else _NUMERIC_TYPES
         expressions = tuple(
             Expr(op, col(name), *args)
             for name, dtype in self._schema.items()
@@ -461,6 +462,14 @@ class DataFrame:
         return self._numeric_summary(
             "quantile", *_quantile_args(quantile, interpolation)
         )
+
+    def std(self, ddof: int = 1) -> DataFrame:
+        """Return one row with the standard deviation of each numeric or Boolean column."""
+        return self._numeric_summary("std", _ddof_arg(ddof))
+
+    def var(self, ddof: int = 1) -> DataFrame:
+        """Return one row with the variance of each numeric or Boolean column."""
+        return self._numeric_summary("var", _ddof_arg(ddof))
 
     def with_columns(
         self, *columns: str | Expr, **named_columns: Expr | Scalar

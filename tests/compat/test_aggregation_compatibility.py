@@ -71,7 +71,9 @@ def test_expression_aggregation(
         "min",
         "n_unique",
         "quantile",
+        "std",
         "sum",
+        "var",
     }:
         request.node.add_marker(
             pytest.mark.xfail(

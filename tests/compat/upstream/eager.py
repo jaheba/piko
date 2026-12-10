@@ -645,3 +645,56 @@ def test_group_by_shorthand_quantile(
     )
     expected = [("a", 2.0, 1.0), ("b", 4.0, 1.0)]
     assert result.rows() == expected
+
+
+def expr_std_example() -> None:
+    """
+    >>> df = pl.DataFrame({"a": [-1, 0, 1]})
+    >>> df.select(pl.col("a").std())
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 1.0 │
+    └─────┘
+    """
+
+
+def expr_var_example() -> None:
+    """
+    >>> df = pl.DataFrame({"a": [-1, 0, 1]})
+    >>> df.select(pl.col("a").var())
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 1.0 │
+    └─────┘
+    """
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (
+            [None, 5.0, float("nan"), float("inf")],
+            [None, 0.0, float("nan"), float("nan")],
+        ),
+        ([None, 5, None, 7], [None, 0.0, None, 0.0]),
+    ],
+)
+def test_group_by_single_value_var_std_30712(
+    values: list[int | float | None], expected: list[float | None]
+) -> None:
+    df = pl.DataFrame({"g": [1, 2, 3, 4], "x": values}).sort("g")
+    out = df.group_by("g", maintain_order=True).agg(
+        v=pl.col("x").var(ddof=0), s=pl.col("x").std(ddof=0)
+    )
+    expected_df = pl.DataFrame(
+        {"g": [1, 2, 3, 4], "v": expected, "s": expected}
+    )
+    assert_frame_equal(out, expected_df)

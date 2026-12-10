@@ -78,6 +78,11 @@ and Boolean columns, and `quantile()` reduces numeric columns. Other columns
 retain their types and return null. Pass a list or tuple of fractions to
 `quantile()` for a list of results per numeric column.
 
+### `std(ddof=1) → DataFrame` and `var(ddof=1) → DataFrame`
+
+Return one summary row with the standard deviation or variance of each numeric
+or Boolean column. Other columns retain their types and return null.
+
 ### `with_columns(*columns, **named_columns) → DataFrame`
 
 Add or replace columns using exact names or expressions. Matching output names
@@ -281,6 +286,17 @@ result, or an expression that produces one number or null per group or frame.
 In `select()`, a list or tuple of fractions produces a list of results in
 fraction order. Supported interpolation methods are `nearest`, `higher`,
 `lower`, `midpoint`, `linear`, and `equiprobable`.
+
+### `Expr.std(ddof=1) → Expr` and `Expr.var(ddof=1) → Expr`
+
+Compute the standard deviation or variance of numeric or Boolean values in a
+group or the entire frame. Both use a divisor of `N - ddof`, where `N` counts
+non-null values. Use `ddof=1` for the sample calculation or `ddof=0` for the
+population calculation. The accepted integer range is 0 through 255.
+
+The result is Float64, except that an input of type Null retains that type.
+If `N <= ddof`, the result is null. Otherwise, a NaN or infinite input
+produces NaN.
 
 ### `Expr.first(*, ignore_nulls=False) → Expr` and `Expr.last(*, ignore_nulls=False) → Expr`
 

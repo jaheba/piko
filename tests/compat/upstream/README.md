@@ -37,6 +37,9 @@ These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-r
 - [`Expr.quantile` doctests](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L4863-L4908) (scalar cases)
 - [`test_quantile`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/aggregation/test_aggregations.py#L234-L238) (whole-frame list of quantiles)
 - [`test_group_by_shorthands` and `test_group_by_shorthand_quantile`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_group_by.py#L301-L341) (eager median and quantile cases)
+- [`Expr.std` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3580-L3589)
+- [`Expr.var` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3608-L3617)
+- [`test_group_by_single_value_var_std_30712`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/aggregation/test_aggregations.py#L190-L224) (Float64 and Int64 cases with inferred schemas)
 
 The unit tests keep the upstream assertions. A local `assert_frame_equal`
 helper compares column order, schema, and rows when running under either library.

@@ -1,4 +1,4 @@
-from math import copysign, isnan
+from math import copysign, isnan, sqrt
 
 from tests._assertions import error_message
 
@@ -343,3 +343,91 @@ def test_quantile_rejects_invalid_fractions_and_interpolation(piko):
             .agg(value.quantile([0.5]))
         ),
     )
+
+
+def test_group_std_and_var_use_non_null_counts_and_ddof(pk):
+    frame = pk.DataFrame(
+        {"team": ["b", "a", "b", "c", "b"], "score": [2, 5, None, None, 4]}
+    )
+    score = pk.col("score")
+    reductions = (
+        score.var().alias("sample_var"),
+        score.std().alias("sample_std"),
+        score.var(ddof=0).alias("population_var"),
+        score.std(ddof=0).alias("population_std"),
+    )
+    result = frame.group_by("team", maintain_order=True).agg(*reductions)
+
+    assert result.rows() == [
+        ("b", 2.0, sqrt(2), 1.0, 1.0),
+        ("a", None, None, 0.0, 0.0),
+        ("c", None, None, None, None),
+    ]
+    empty = (
+        frame.head(0).group_by("team", maintain_order=True).agg(*reductions)
+    )
+    assert empty.schema == result.schema
+    assert empty.rows() == []
+
+
+def test_std_and_var_preserve_small_spread_at_large_offsets(pk):
+    frame = pk.DataFrame({"value": [1e16, 1e16 + 2.0, 1e16 + 4.0]})
+    value = pk.col("value")
+
+    result = frame.select(value.var().alias("var"), value.std().alias("std"))
+    assert result.rows() == [(4.0, 2.0)]
+
+
+def test_std_and_var_handle_nonfinite_values_and_empty_columns(pk):
+    frame = pk.DataFrame(
+        {"value": [float("inf"), None], "missing": [None, None]}
+    )
+    value = pk.col("value")
+    result = frame.select(
+        value.var(ddof=0).alias("var"),
+        value.std(ddof=0).alias("std"),
+        pk.col("missing").std(ddof=0),
+    )
+    variance, deviation, missing = result.rows()[0]
+
+    assert isnan(variance) and isnan(deviation)
+    assert missing is None
+    assert result.schema == {
+        "var": pk.Float64,
+        "std": pk.Float64,
+        "missing": pk.Null,
+    }
+    expressions = (
+        value.var().alias("var"),
+        value.std().alias("std"),
+        pk.lit(2.0).var(ddof=0).alias("literal"),
+    )
+    assert frame.select(*expressions).rows() == [(None, None, 0.0)]
+    assert frame.head(0).select(*expressions).rows() == [(None, None, 0.0)]
+
+
+def test_dataframe_std_and_var_preserve_column_layout(pk):
+    frame = pk.DataFrame(
+        {"label": ["x", "y"], "value": [1, 5], "flag": [True, False]}
+    )
+    variance = frame.var(ddof=0)
+    deviation = frame.std(ddof=0)
+
+    assert variance.rows() == [(None, 4.0, 0.25)]
+    assert deviation.rows() == [(None, 2.0, 0.5)]
+    assert (
+        variance.schema
+        == deviation.schema
+        == {
+            "label": pk.String,
+            "value": pk.Float64,
+            "flag": pk.Float64,
+        }
+    )
+
+
+def test_std_and_var_validate_ddof(piko):
+    value = piko.col("value")
+    assert "ddof" in error_message(OverflowError, lambda: value.var(-1))
+    assert "ddof" in error_message(OverflowError, lambda: value.std(256))
+    assert "ddof" in error_message(TypeError, lambda: value.std(1.0))
