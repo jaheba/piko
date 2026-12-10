@@ -1,7 +1,7 @@
 """Eager dataframes and grouped operations."""
 
-# Monty exposes Callable and Iterable through typing.
-from typing import Iterable, Literal, cast  # noqa: UP035
+# Monty exposes iterable and iterator types through typing.
+from typing import Iterable, Iterator, Literal, cast  # noqa: UP035
 
 from piko import _reshape
 from piko._eval import (
@@ -625,19 +625,28 @@ class DataFrame:
             self._height,
         )
 
-    def iter_rows(self, *, named=False):
+    def iter_rows(
+        self, *, named: bool = False
+    ) -> Iterator[tuple[Value, ...] | dict[str, Value]]:
+        """Export each row on demand as a tuple or a named dictionary."""
+        indices = range(self._height)
+        # Map stays lazy on Monty, where a generator expression is eager.
         if named:
-            return iter(
-                {
-                    name: _export_cell(values[i])
-                    for name, values in self._columns.items()
+            items = tuple(self._columns.items())
+
+            def export_named(row: int) -> dict[str, Value]:
+                return {
+                    name: _export_cell(values[row]) for name, values in items
                 }
-                for i in range(self._height)
-            )
-        return iter(
-            tuple(_export_cell(values[i]) for values in self._columns.values())
-            for i in range(self._height)
-        )
+
+            return map(export_named, indices)
+
+        columns = tuple(self._columns.values())
+
+        def export_row(row: int) -> tuple[Value, ...]:
+            return tuple(_export_cell(values[row]) for values in columns)
+
+        return map(export_row, indices)
 
     def drop_nulls(self, subset=None):
         names = (

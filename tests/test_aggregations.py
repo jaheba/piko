@@ -11,15 +11,39 @@ def test_existing_reductions_handle_nulls_and_empty_inputs(pk):
         score.mean().alias("mean"),
         score.count().alias("present"),
         pk.len().alias("rows"),
+        score.min().alias("low"),
+        score.max().alias("high"),
     ]
 
-    assert frame.select(reductions).rows() == [(2, 2.0, 1, 3)]
-    assert frame.head(0).select(reductions).rows() == [(0, None, 0, 0)]
+    assert frame.select(reductions).rows() == [(2, 2.0, 1, 3, 2, 2)]
+    assert frame.head(0).select(reductions).rows() == [
+        (0, None, 0, 0, None, None)
+    ]
     grouped = frame.group_by("team", maintain_order=True).agg(reductions)
-    assert grouped.rows() == [("a", 2, 2.0, 1, 2), ("b", 0, None, 0, 1)]
+    assert grouped.rows() == [
+        ("a", 2, 2.0, 1, 2, 2, 2),
+        ("b", 0, None, 0, 1, None, None),
+    ]
     empty = frame.head(0).group_by("team", maintain_order=True).agg(reductions)
     assert empty.schema == grouped.schema
     assert empty.rows() == []
+
+
+def test_integer_sum_checks_the_final_total(piko):
+    largest = 2**63 - 1
+    frame = piko.DataFrame(
+        {"team": ["a"] * 4, "value": [largest, 1, None, -1]}
+    )
+    total = piko.col("value").sum()
+
+    assert frame.select(total).rows() == [(largest,)]
+    assert frame.group_by("team").agg(total).rows() == [("a", largest)]
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: frame.head(3).select(total)
+    )
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: frame.head(3).group_by("team").agg(total)
+    )
 
 
 def test_group_by_scalar_float_keeps_first_key_and_group_order(piko):

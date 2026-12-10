@@ -104,6 +104,38 @@ def test_to_dicts_preserves_column_order_and_copies_list_cells(pk):
     assert frame.head(0).to_dicts() == []
 
 
+def test_iter_rows_exports_values_on_demand(piko):
+    class ObservedColumn:
+        def __init__(self):
+            self.reads = []
+
+        def __getitem__(self, row):
+            self.reads.append(row)
+            return row + 1
+
+    for named in (False, True):
+        frame = piko.DataFrame({"value": [1, 2], "tags": [["red"], None]})
+        observed = ObservedColumn()
+        frame._columns["value"] = observed
+        rows = frame.iter_rows(named=named)
+
+        assert observed.reads == []
+        assert iter(rows) is rows
+        first = next(rows)
+        assert observed.reads == [0]
+        if named:
+            assert first == {"value": 1, "tags": ["red"]}
+            first["tags"].append("blue")
+            assert list(rows) == [{"value": 2, "tags": None}]
+        else:
+            assert first == (1, ["red"])
+            first[1].append("blue")
+            assert list(rows) == [(2, None)]
+        assert observed.reads == [0, 1]
+        assert frame["tags"].to_list() == [["red"], None]
+        assert next(rows, None) is None
+
+
 def test_scalar_projection_and_broadcasting(pk):
     frame = pk.DataFrame({"value": [10, 20, 30]})
     expr = (pk.lit(2) + 1).alias("three")
@@ -270,6 +302,24 @@ def test_filter_binds_a_column_and_literal_in_either_order(pk):
         result = empty.filter(predicate)
         assert result.schema == frame.schema
         assert result.rows() == []
+
+
+def test_integer_filters_handle_all_comparison_directions(pk):
+    frame = pk.DataFrame({"value": [None, 3, 1, 2, None, 2]})
+    value = pk.col("value")
+    target = pk.lit(2)
+    cases = (
+        (value.eq(2), target.eq(value), [2, 2]),
+        (value.ne(2), target.ne(value), [3, 1]),
+        (value.lt(2), target.gt(value), [1]),
+        (value.le(2), target.ge(value), [1, 2, 2]),
+        (value.gt(2), target.lt(value), [3]),
+        (value.ge(2), target.le(value), [3, 2, 2]),
+    )
+
+    for column_first, literal_first, expected in cases:
+        assert frame.filter(column_first)["value"].to_list() == expected
+        assert frame.filter(literal_first)["value"].to_list() == expected
 
 
 def test_filter_validates_simple_comparisons_before_scanning(piko):

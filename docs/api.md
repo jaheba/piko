@@ -222,8 +222,8 @@ Dropping the last column preserves the row count.
 `slice(offset, length=None)` accepts a negative offset from the end.
 `tail(n=5)` returns the last rows, and a negative `n` skips the first
 `abs(n)` rows. `with_row_index(name="index", offset=0)` prepends an Int64
-row number. `iter_rows(named=False)` returns an iterator of tuples, or
-dictionaries with `named=True`. Exported list cells are copied.
+row number. `iter_rows(named=False)` exports one row at a time as a tuple, or
+as a dictionary with `named=True`. Exported list cells are copied.
 
 `cast(dtype, strict=True)` converts every column. Pass a name-to-dtype mapping
 to convert specific columns. `drop_nulls(subset=None)` removes rows with a null

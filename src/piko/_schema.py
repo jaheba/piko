@@ -107,22 +107,35 @@ def _scalar_type(value: object) -> str:
 
 def _column_type(name: str, values: list[Scalar] | tuple[Scalar, ...]) -> str:
     """Infer a column type and reject mixed non-null values."""
-    dtype = Null
-    expected_type = None
-    for value in values:
-        if value is None:
-            continue
+    remaining = iter(values)
+    for first in remaining:
+        if first is not None:
+            break
+    else:
+        return Null
 
-        current_type = type(value)
-        if current_type is not expected_type:
-            # Validate an unfamiliar type before reporting a mixed column.
-            dtype = _scalar_type(value)
-            if expected_type is not None:
-                raise ValueError(f"column {name!r} contains mixed types")
-            expected_type = current_type
-        elif current_type is int and not _INT64_MIN <= value <= _INT64_MAX:
-            _check_int(value)
-    return dtype
+    dtype = _scalar_type(first)
+    expected_type = type(first)
+    if expected_type is int:
+        # Only integer columns need a range check on each matching value.
+        for value in remaining:
+            if type(value) is int:
+                if not _INT64_MIN <= value <= _INT64_MAX:
+                    _check_int(value)
+            elif value is not None:
+                break
+        else:
+            return dtype
+    else:
+        for value in remaining:
+            if type(value) is not expected_type and value is not None:
+                break
+        else:
+            return dtype
+
+    # Preserve unsupported-type and overflow errors before reporting mixed types.
+    _scalar_type(value)
+    raise ValueError(f"column {name!r} contains mixed types")
 
 
 def _input_column(

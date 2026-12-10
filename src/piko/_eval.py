@@ -36,6 +36,7 @@ _COMPARISONS = {
     "gt": lambda left, right: left > right,
     "ge": lambda left, right: left >= right,
 }
+_REVERSED_ORDER = {"lt": "gt", "le": "ge", "gt": "lt", "ge": "le"}
 _ARITHMETIC = ("add", "sub", "mul", "div")
 
 # All-null columns can participate in arithmetic and numeric reductions.
@@ -152,6 +153,38 @@ def _reduce(
     if type(total) is int:
         return _check_int(total)
     return total
+
+
+def _int_column_reduction(op: str, name: str) -> _Reader:
+    """Reduce a plain integer column without calling a reader for every row."""
+    if op == "sum":
+
+        def sum_column(columns: Columns, rows: int | _Rows) -> int:
+            values = cast("list[int | None]", columns[name])
+            total = 0
+            for row in cast("_Rows", rows):
+                value = values[row]
+                if value is not None:
+                    total += value
+            # Intermediate sums can exceed Int64 before later values cancel out.
+            return _check_int(total)
+
+        return sum_column
+
+    extremum = min if op == "min" else max
+
+    def read_extremum(columns: Columns, rows: int | _Rows) -> int | None:
+        values = cast("list[int | None]", columns[name])
+        return extremum(
+            (
+                value
+                for row in cast("_Rows", rows)
+                if (value := values[row]) is not None
+            ),
+            default=None,
+        )
+
+    return read_extremum
 
 
 def _reduce_boolean(
@@ -376,6 +409,14 @@ def _compile(
             return _compile_quantile(expr, schema)
         operand = cast(Expr, args[0])
         dtype, read = _compile(operand, schema)
+        if (
+            dtype == "Int64"
+            and operand._op == "col"
+            and op in ("sum", "min", "max")
+        ):
+            return dtype, _int_column_reduction(
+                op, cast(str, operand._args[0])
+            )
         scalar = not _contains_op(operand, ("col",))
 
         def operand_rows(rows: int | _Rows) -> _Rows:
@@ -486,6 +527,43 @@ def _invert(value: Scalar) -> bool | None:
     return None if value is None else not value
 
 
+def _filter_int_column(
+    op: str, values: list[int | None], target: int
+) -> list[int]:
+    # Integer comparisons can run inline without dispatching a reader per value.
+    if op == "eq":
+        return [i for i, value in enumerate(values) if value == target]
+    if op == "ne":
+        return [
+            i
+            for i, value in enumerate(values)
+            if value is not None and value != target
+        ]
+    if op == "lt":
+        return [
+            i
+            for i, value in enumerate(values)
+            if value is not None and value < target
+        ]
+    if op == "le":
+        return [
+            i
+            for i, value in enumerate(values)
+            if value is not None and value <= target
+        ]
+    if op == "gt":
+        return [
+            i
+            for i, value in enumerate(values)
+            if value is not None and value > target
+        ]
+    return [
+        i
+        for i, value in enumerate(values)
+        if value is not None and value >= target
+    ]
+
+
 def _filter_indices(
     predicate: Expr, columns: Columns, schema: dict[str, str], height: int
 ) -> list[int]:
@@ -507,9 +585,15 @@ def _filter_indices(
                 return []
             name = cast(str, column._args[0])
             values = columns[name]
-            comparison = _comparison(
-                predicate._op, schema[name], _scalar_type(target)
-            )
+            op = predicate._op
+            target_type = _scalar_type(target)
+            if schema[name] == target_type == "Int64":
+                if literal_first:
+                    op = _REVERSED_ORDER.get(op, op)
+                return _filter_int_column(
+                    op, cast("list[int | None]", values), cast(int, target)
+                )
+            comparison = _comparison(op, schema[name], target_type)
             if literal_first:
                 return [
                     i
