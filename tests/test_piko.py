@@ -1,4 +1,5 @@
 import runpy
+from math import isnan
 from pathlib import Path
 
 import pytest
@@ -189,6 +190,57 @@ def test_group_by(piko):
     assert empty.schema == {"country": "String", "revenue": "Int64"}
 
 
+def test_group_by_collects_value_lists(piko):
+    frame = piko.DataFrame(
+        {"team": ["b", "a", "b"], "batch": [1, 2, 1], "score": [2, None, 4]}
+    )
+    grouped = frame.group_by(["team", "batch"], maintain_order=True)
+    result = grouped.agg("score", present=piko.col("score").count())
+
+    assert result.columns == ["team", "batch", "score", "present"]
+    assert result.rows() == [("b", 1, [2, 4], 2), ("a", 2, [None], 0)]
+    assert result.schema["score"] == "List(Int64)"
+    exported = result["score"].to_list()
+    assert exported == [[2, 4], [None]]
+    assert isinstance(exported[0], list)
+    exported[0].append(9)
+    assert result["score"].to_list() == [[2, 4], [None]]
+    assert grouped.len("rows").rows() == [("b", 1, 2), ("a", 2, 1)]
+
+
+def test_group_by_nan_and_null_keys(piko):
+    frame = piko.DataFrame(
+        {
+            "key": [float("nan"), 1.0, float("nan"), None, 1.0],
+            "flag": [True, False, False, None, True],
+        }
+    )
+    grouped = frame.group_by("key", maintain_order=True)
+    result = grouped.mean()
+
+    assert result.schema == {"key": piko.Float64, "flag": piko.Float64}
+    nan_row, one_row, null_row = result.rows()
+    assert isinstance(nan_row[0], float) and isnan(nan_row[0])
+    assert nan_row[1] == 0.5
+    assert one_row == (1.0, 0.5)
+    assert null_row == (None, None)
+    assert grouped.len()["len"].to_list() == [2, 2, 1]
+
+
+def test_select_whole_frame_reductions(piko):
+    frame = piko.DataFrame({"value": [2, None, 4]})
+    value = piko.col("value")
+    expressions = [
+        value.sum().alias("total"),
+        value.mean().alias("average"),
+        value.count().alias("present"),
+        piko.len(),
+    ]
+
+    assert frame.select(expressions).rows() == [(6, 3.0, 2, 3)]
+    assert frame.head(0).select(expressions).rows() == [(0, None, 0, 0)]
+
+
 def test_sort_stability_and_exact_names(piko):
     frame = piko.DataFrame(
         {
@@ -245,8 +297,8 @@ def test_validation(piko):
         bool(piko.col("a") == 1)
     with pytest.raises(TypeError, match="Boolean expression"):
         frame.filter(piko.col("a"))
-    with pytest.raises(ValueError, match=r"needs sum\(\) or mean\(\)"):
-        frame.group_by("a").agg(values=piko.col("a"))
+    with pytest.raises(ValueError, match="must be inside a reduction"):
+        frame.group_by("a").agg(values=piko.col("a") + piko.col("a").sum())
     with pytest.raises(ValueError, match="duplicate output"):
         frame.select("a", piko.col("a"))
     with pytest.raises(TypeError, match="cannot apply add"):

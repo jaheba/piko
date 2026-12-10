@@ -1,36 +1,23 @@
 """Row indices for eager left joins."""
 
-from math import isnan
 from typing import Literal
 
-from piko._schema import Scalar
+from piko._schema import Cell, _row_key, _RowKey
 
 JoinValidation = Literal["m:m", "1:1", "1:m", "m:1"]
-_Key = tuple[Scalar | tuple[()], ...]
-
-
-def _key(columns: list[list[Scalar]], row: int) -> _Key | None:
-    key: list[Scalar | tuple[()]] = []
-    for column in columns:
-        value = column[row]
-        if value is None:
-            return None
-        # A non-scalar marker makes NaNs match across frames and runtimes.
-        key.append(() if isinstance(value, float) and isnan(value) else value)
-    return tuple(key)
 
 
 def _left_join_indices(
-    left: list[list[Scalar]],
-    right: list[list[Scalar]],
+    left: list[list[Cell]],
+    right: list[list[Cell]],
     validate: JoinValidation,
 ) -> tuple[list[int], list[int | None]]:
     """Return row pairs in left order, using None for unmatched right rows."""
-    right_index: dict[_Key, list[int]] = {}
+    right_index: dict[_RowKey, list[int]] = {}
     unique_right = validate in ("1:1", "m:1")
     for row in range(len(right[0])):
-        key = _key(right, row)
-        if key is None:
+        key = _row_key(right, row)
+        if None in key:
             continue
         matches = right_index.setdefault(key, [])
         if unique_right and matches:
@@ -40,12 +27,12 @@ def _left_join_indices(
 
     left_rows: list[int] = []
     right_rows: list[int | None] = []
-    seen: set[_Key] = set()
+    seen: set[_RowKey] = set()
     unique_left = validate in ("1:1", "1:m")
     for row in range(len(left[0])):
-        key = _key(left, row)
+        key = _row_key(left, row)
         matches = None
-        if key is not None:
+        if None not in key:
             if unique_left:
                 if key in seen:
                     values = tuple(column[row] for column in left)

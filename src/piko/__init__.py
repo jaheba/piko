@@ -3,6 +3,7 @@
 # Monty 1.7 needs absolute imports when loading Piko from a mounted directory.
 from piko._expr import Expr as Expr
 from piko._expr import col as col
+from piko._expr import len as len
 from piko._expr import lit as lit
 from piko._frame import DataFrame as DataFrame
 from piko._frame import GroupBy as GroupBy
@@ -25,5 +26,6 @@ __all__ = [
     "String",
     "col",
     "from_dicts",
+    "len",
     "lit",
 ]

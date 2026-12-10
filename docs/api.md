@@ -17,7 +17,8 @@ complete CPython and Monty queries.
 A column has one type for its non-null values and may also contain `None`. The
 type names are string constants exported by Piko, such as `pk.Int64`. Piko
 infers `Null` for empty and all-null inputs. Operations that produce an empty
-frame retain their output schema.
+frame retain their output schema. Grouped collection produces list columns
+with type names such as `List(Int64)`.
 
 ## DataFrame
 
@@ -44,6 +45,9 @@ Return the requested columns in the given order. Supply exact column names or
 expressions individually or as a single list or tuple. Use `alias(name)` to
 name a computed output or avoid duplicate output names. An empty selection
 returns a frame with shape `(0, 0)`.
+
+A reduction-only selection, including any literal expressions, returns one
+summary row even for an empty frame.
 
 ### `with_columns(*columns, **named_columns) → DataFrame`
 
@@ -98,15 +102,20 @@ the suffix. Any remaining output-name collision raises `ValueError`.
 Uniqueness checks apply to keys without nulls. See the [invoice reconciliation
 example](../examples/invoice_reconciliation.py) for a one-to-one left join.
 
-### `group_by(*columns) → GroupBy`
+### `group_by(*columns, maintain_order=False) → GroupBy`
 
-Group by one or more distinct column names. Use `agg()` on the resulting
-`GroupBy` to produce the result frame.
+Group by distinct column names supplied individually or as a list or tuple.
+Groups appear in first-seen order with either value of `maintain_order`.
 
 ### `schema → dict[str, str]`
 
 A snapshot that maps column names to [type names](#column-types) in column
 order. Editing the snapshot leaves the underlying column types intact.
+
+### `columns → list[str]`
+
+Column names in frame order. Use `frame[name].to_list()` to export the values
+of a single column. The column view also exposes its `name` and `dtype`.
 
 ### `shape → tuple[int, int]`
 
@@ -182,22 +191,30 @@ expressions inherit their output name from the leftmost column reference.
 Return a Boolean expression that evaluates to true for null values and false
 for all other values.
 
-### `Expr.sum() → Expr` and `Expr.mean() → Expr`
+### `Expr.sum() → Expr`, `Expr.mean() → Expr`, and `Expr.count() → Expr`
 
-Build a numeric reduction for use in `group_by(...).agg(...)`. Both skip null
-values. `sum()` returns zero for an all-null group and has type Float64 for
-Float64 input or Int64 for Int64 and Null inputs. `mean()` has type Float64 and
-returns null for an all-null group.
+Build a reduction for `group_by(...).agg(...)` or `select()`. Reductions skip
+null values. `sum()` returns zero for empty and all-null inputs and has type
+Float64 for Float64 inputs or Int64 for Int64 and Null inputs. `mean()` accepts
+numeric and Boolean expressions, returns Float64, and yields null when there
+are no non-null values. `count()` counts non-null values and returns Int64.
+
+### `len() → Expr`
+
+Count all rows in a group or the entire frame, including rows with nulls. The
+result has type Int64.
 
 ## GroupBy
 
-### `agg(**columns) → DataFrame`
+### `agg(*columns, **named_columns) → DataFrame`
 
-Evaluate at least one named expression per group. Column references inside
-these expressions must be inside `sum()` or `mean()`. Keyword names become
-output column names and must be distinct from the grouping keys.
+Evaluate positional expressions, a list or tuple of expressions, or keyword
+expressions. Column names can stand in for column expressions. A row
+expression collects its values in input order, including nulls. A reduction
+produces a scalar per group. Output names must be distinct from the grouping
+keys.
 
-The result contains the grouping keys followed by the named aggregates. Groups
+The result contains the grouping keys followed by the aggregates. Groups
 appear in first-seen order, with equal key tuples in the same group, including
 tuples containing nulls. Grouping an empty frame returns an empty result with
 the grouping and aggregation schema.
@@ -215,3 +232,13 @@ assert result.to_dicts() == [
     {'team': 'a', 'total': 0, 'average': None},
 ]
 ```
+
+### `mean() → DataFrame`
+
+Return the mean of each non-key column per group using the same rules as
+`Expr.mean()`.
+
+### `len(name=None) → DataFrame`
+
+Return the group keys and row counts. The count column is named `len` unless
+you supply a name.

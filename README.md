@@ -31,7 +31,8 @@ Comparisons with null return null. Use `is_null()` to test for null and combine 
 Filters keep rows where the expression returns true.
 
 Sorts are stable and put nulls first by default. Pass `nulls_last=True` to put them last. Groups are returned in first-seen order.
-Aggregations skip nulls. The sum of an all-null group is zero and its mean is null.
+Pass expressions to `group_by().agg()` or use them in a reduction-only `select()`.
+`pk.len()` counts all rows, while `Expr.count()` counts non-null values. The sum of an all-null group is zero and its mean is null.
 `rows()` returns tuples in column order. Use `rows(named=True)` or `to_dicts()` for dictionaries and `head(n).to_dicts()` for a preview.
 
 Read the [usage guide](docs/usage.md) for CPython and Monty examples, or consult
@@ -102,12 +103,12 @@ Piko should cover small, eager, in-memory workflows that turn tool results into 
 
 | Capability | Target behavior |
 | --- | --- |
-| Load and inspect records | [`pk.from_dicts()`](docs/api.md#dataframe) loads row dictionaries with optional explicit types. Extend `DataFrame(columns, schema=...)` to support typed empty and all-null columns, and expose `.columns`, `.height`, and `.width`. |
+| Load and inspect records | [`pk.from_dicts()`](docs/api.md#dataframe) loads row dictionaries with optional explicit types. Extend `DataFrame(columns, schema=...)` to support typed empty and all-null columns, and expose `.height` and `.width`. |
 | Inspect and reshape results | `slice(offset, length)` supports paging with non-negative offsets and lengths, stopping at the end of the frame. `rename(mapping)` and `drop(*columns)` preserve column order and reject unknown names. Renaming to a duplicate output name raises an error. |
 | Stack batches | `pk.concat(frames)` appends rows from frames with the same ordered names and types. It preserves frame order and row order. |
 | Match tables | Left joins support shared keys, suffixes, and cardinality validation. Add `inner`, `semi`, and `anti` joins. `semi` and `anti` filter the left frame. |
 | Keep one row per key | `unique(subset=None, keep="first")` compares all columns by default and supports `keep="last"`. Nulls compare equal for deduplication, and retained rows stay in input order. |
-| Summarize and count | `pk.len()` counts rows, while `Expr.count()` counts non-null values. `Expr.min()` and `Expr.max()` accept numeric expressions, skip nulls, and return null when no values remain. Support these reductions and the existing `sum()` and `mean()` in both `group_by().agg()` and a reduction-only `select()`. A reduction-only `select()` returns one summary row even for an empty frame. |
+| Summarize | Add `Expr.min()` and `Expr.max()` for grouped and whole-frame reductions. Both skip nulls and return null when no values remain. |
 
 The [invoice reconciliation example](examples/invoice_reconciliation.py) joins
 independently fetched invoices and payments and reports invoices that need

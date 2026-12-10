@@ -2,17 +2,23 @@
 
 from typing import Literal, cast
 
-from piko._eval import _compile, _Reader
-from piko._expr import Expr, _output_name, col, lit
+from piko._eval import _compile, _compile_group, _Reader
+from piko._expr import _REDUCTIONS, Expr, _contains_op, _output_name, col, lit
+from piko._expr import len as row_count
 from piko._join import JoinValidation, _left_join_indices
 from piko._schema import (
     _DTYPES,
     Boolean,
+    Cell,
     Columns,
     Null,
     Scalar,
+    Value,
     _column_type,
+    _export_cell,
     _name,
+    _row_key,
+    _RowKey,
 )
 
 _DISPLAY_TYPES = {
@@ -24,11 +30,32 @@ _DISPLAY_TYPES = {
 }
 
 
-def _display_cell(value: Scalar) -> str:
+_ColumnExpr = str | Expr
+_ExpressionArg = _ColumnExpr | list[_ColumnExpr] | tuple[_ColumnExpr, ...]
+
+
+def _expression(value: object) -> Expr:
+    if isinstance(value, str):
+        return col(value)
+    if isinstance(value, Expr):
+        return value
+    raise TypeError("expected a column name or Piko expression")
+
+
+def _expressions(args: tuple[_ExpressionArg, ...]) -> tuple[Expr, ...]:
+    single = args[0] if len(args) == 1 else None
+    if isinstance(single, (list, tuple)):
+        return tuple(_expression(item) for item in single)
+    return tuple(_expression(item) for item in args)
+
+
+def _display_cell(value: Cell) -> str:
     if value is None:
         return "null"
     if isinstance(value, bool):
         return str(value).lower()
+    if isinstance(value, tuple):
+        return str(list(value))
     if isinstance(value, str) and not value.isprintable():
         # Escape control characters so each value occupies one table line.
         return "".join(
@@ -43,6 +70,7 @@ def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     frame._columns = columns
     frame._schema = schema
     frame.schema = schema.copy()
+    frame.columns = list(columns)
     frame._height = height
     frame.shape = (height, len(columns))
     return frame
@@ -86,7 +114,7 @@ def from_dicts(
             values.append(record.get(name))
 
     for name, values in columns.items():
-        dtype = _column_type(name, values)
+        dtype = _column_type(name, cast("list[Scalar]", values))
         if schema is None:
             dtypes[name] = dtype
         elif dtype != Null and dtype != dtypes[name]:
@@ -143,6 +171,7 @@ class DataFrame:
             self._columns[name] = list(values)
         # A plain attribute works in Monty. Keep it separate from expression types.
         self.schema = self._schema.copy()
+        self.columns = list(self._columns)
         self.shape = (self._height, len(self._columns))
 
     def __repr__(self) -> str:
@@ -154,7 +183,10 @@ class DataFrame:
         rows = [
             [_display_cell(name) for name in self._columns],
             ["---"] * len(self._columns),
-            [_DISPLAY_TYPES[self._schema[name]] for name in self._columns],
+            [
+                _DISPLAY_TYPES.get(dtype, dtype)
+                for dtype in self._schema.values()
+            ],
         ]
         rows.extend(
             [_display_cell(value) for value in row]
@@ -194,46 +226,42 @@ class DataFrame:
 
     def _project(
         self,
-        expressions: tuple[str | Expr, ...],
+        expressions: tuple[Expr, ...],
         columns: Columns,
         schema: dict[str, str],
+        *,
+        reduce: bool = False,
     ) -> DataFrame:
         """Evaluate expressions against the original frame and update the output columns."""
         if not expressions:
             raise ValueError("expected at least one column expression")
         seen: set[str] = set()
         for expr in expressions:
-            if isinstance(expr, str):
-                expr = col(expr)
-            if not isinstance(expr, Expr):
-                raise TypeError("expected a column name or Piko expression")
             name = _output_name(expr)
             if name in seen:
                 raise ValueError(f"duplicate output column {name!r}")
             seen.add(name)
-            dtype, read = _compile(expr, self._schema)
-            columns[name] = [
-                read(self._columns, i) for i in range(self._height)
-            ]
+            dtype, read = _compile(expr, self._schema, grouped=reduce)
+            if reduce:
+                columns[name] = [read(self._columns, range(self._height))]
+            else:
+                columns[name] = [
+                    read(self._columns, i) for i in range(self._height)
+                ]
             schema[name] = dtype
-        return _frame(columns, schema, self._height)
+        return _frame(columns, schema, 1 if reduce else self._height)
 
-    def select(
-        self, *columns: str | Expr | list[str | Expr] | tuple[str | Expr, ...]
-    ) -> DataFrame:
+    def select(self, *columns: _ExpressionArg) -> DataFrame:
         """Return the requested columns or expressions in the order given.
 
         Pass column names or expressions individually or as a list or tuple.
         An empty selection produces a frame with no rows or columns.
         """
-        single = columns[0] if len(columns) == 1 else None
-        if isinstance(single, (list, tuple)):
-            expressions = cast("tuple[str | Expr, ...]", tuple(single))
-        else:
-            expressions = cast("tuple[str | Expr, ...]", columns)
+        expressions = _expressions(columns)
         if not expressions:
             return DataFrame({})
-        return self._project(expressions, {}, {})
+        reduce = any(_contains_op(expr, _REDUCTIONS) for expr in expressions)
+        return self._project(expressions, {}, {}, reduce=reduce)
 
     def with_columns(
         self, *columns: str | Expr, **named_columns: Expr | Scalar
@@ -250,7 +278,9 @@ class DataFrame:
                 value = lit(value)
             named.append(value.alias(name))
         return self._project(
-            (*columns, *named), self._columns.copy(), self._schema.copy()
+            (*_expressions(columns), *named),
+            self._columns.copy(),
+            self._schema.copy(),
         )
 
     def _take(self, rows: list[int] | range) -> DataFrame:
@@ -361,6 +391,8 @@ class DataFrame:
                 raise TypeError(
                     f"join key {name!r} has types {left_type} and {right_type}"
                 )
+            if left_type not in _DTYPES:
+                raise TypeError(f"join key {name!r} must have a scalar type")
 
         schema = self._schema.copy()
         right_columns: Columns = {}
@@ -388,35 +420,80 @@ class DataFrame:
             ]
         return _frame(columns, schema, len(left_rows))
 
-    def group_by(self, *columns: str) -> GroupBy:
-        """Group rows by one or more distinct column names for aggregation."""
-        self._keys(columns)
-        if len(set(columns)) != len(columns):
+    def group_by(
+        self,
+        *columns: str | list[str] | tuple[str, ...],
+        maintain_order: bool = False,
+    ) -> GroupBy:
+        """Group by column names, keeping groups in first-seen order."""
+        if not isinstance(maintain_order, bool):
+            raise TypeError("maintain_order must be a bool")
+        single = columns[0] if len(columns) == 1 else None
+        keys = (
+            tuple(single)
+            if isinstance(single, (list, tuple))
+            else cast("tuple[str, ...]", columns)
+        )
+        self._keys(keys)
+        if len(set(keys)) != len(keys):
             raise ValueError("group_by expects distinct column names")
-        return GroupBy(self, columns)
+        return GroupBy(self, keys)
+
+    def __getitem__(self, name: str) -> _Column:
+        """Return a column by name."""
+        self._keys((name,))
+        return _Column(name, self._schema[name], self._columns[name])
+
+    def _export_columns(self) -> dict[str, list[Value]]:
+        # Scalar columns are reused until export builds the outer containers.
+        return {
+            name: (
+                [_export_cell(value) for value in values]
+                if self._schema[name].startswith("List(")
+                else cast("list[Value]", values)
+            )
+            for name, values in self._columns.items()
+        }
 
     def rows(
         self, *, named: bool = False
-    ) -> list[tuple[Scalar, ...]] | list[dict[str, Scalar]]:
+    ) -> list[tuple[Value, ...]] | list[dict[str, Value]]:
         """Return all rows as tuples, or as dictionaries with `named=True`."""
         if named:
             return self.to_dicts()
         if not self._columns:
             return [()] * self._height
-        return list(zip(*self._columns.values()))
+        return list(zip(*self._export_columns().values()))
 
-    def to_dicts(self) -> list[dict[str, Scalar]]:
+    def to_dicts(self) -> list[dict[str, Value]]:
         """Return all rows as dictionaries in frame order, with nulls as `None`."""
+        columns = self._export_columns()
         return [
-            {name: values[i] for name, values in self._columns.items()}
+            {name: values[i] for name, values in columns.items()}
             for i in range(self._height)
         ]
 
-    def to_dict(self, *, as_series: bool = True) -> Columns:
+    def to_dict(self, *, as_series: bool = True) -> dict[str, list[Value]]:
         """Return a dictionary of copied column lists with `as_series=False`."""
         if as_series is not False:
             raise TypeError("to_dict requires as_series=False")
-        return {name: values.copy() for name, values in self._columns.items()}
+        return {
+            name: values.copy()
+            for name, values in self._export_columns().items()
+        }
+
+
+class _Column:
+    """A column view that exports values as a Python list."""
+
+    def __init__(self, name: str, dtype: str, values: list[Cell]) -> None:
+        self.name = name
+        self.dtype = dtype
+        self._values = values
+
+    def to_list(self) -> list[Value]:
+        """Return a copy of the column's values in row order."""
+        return [_export_cell(value) for value in self._values]
 
 
 class GroupBy:
@@ -427,36 +504,53 @@ class GroupBy:
         self._frame = frame
         self._keys = keys
 
-    def agg(self, **columns: Expr) -> DataFrame:
-        """Evaluate named expressions and return one row per group in first-seen order.
+    def agg(
+        self, *columns: _ExpressionArg, **named_columns: _ColumnExpr
+    ) -> DataFrame:
+        """Evaluate expressions and return one row per group in first-seen order.
 
         The output starts with the grouping columns. Keyword names label
         the remaining columns and must be distinct from the grouping keys.
-        Column references in each expression must be inside `sum()` or `mean()`.
+        Row expressions collect a list of values, and reductions return scalars.
         """
-        if not columns:
-            raise ValueError("expected at least one named aggregation")
         frame = self._frame
         schema = {name: frame._schema[name] for name in self._keys}
         readers: dict[str, _Reader] = {}
-        for name, expr in columns.items():
-            _name(name)
+        positional = [
+            (_output_name(expr), expr) for expr in _expressions(columns)
+        ]
+        named = [
+            (_name(name), _expression(expr))
+            for name, expr in named_columns.items()
+        ]
+        for name, expr in (*positional, *named):
             if name in schema:
                 raise ValueError(f"duplicate output column {name!r}")
-            if not isinstance(expr, Expr):
-                raise TypeError("agg expects a Piko expression")
-            schema[name], readers[name] = _compile(
-                expr, frame._schema, grouped=True
-            )
+            schema[name], readers[name] = _compile_group(expr, frame._schema)
 
-        groups: dict[tuple[Scalar, ...], list[int]] = {}
+        groups: dict[_RowKey, list[int]] = {}
+        keys = [frame._columns[name] for name in self._keys]
         for i in range(frame._height):
-            key = tuple(frame._columns[name][i] for name in self._keys)
-            groups.setdefault(key, []).append(i)
+            groups.setdefault(_row_key(keys, i), []).append(i)
         data: Columns = {name: [] for name in schema}
-        for key, rows in groups.items():
-            for name, value in zip(self._keys, key):
-                data[name].append(value)
+        for rows in groups.values():
+            # Use the first row's values rather than the normalized lookup key.
+            for name, values in zip(self._keys, keys):
+                data[name].append(values[rows[0]])
             for name, read in readers.items():
                 data[name].append(read(frame._columns, rows))
         return _frame(data, schema, len(groups))
+
+    def mean(self) -> DataFrame:
+        """Return the mean of each non-key column for every group."""
+        return self.agg(
+            *(
+                col(name).mean()
+                for name in self._frame._columns
+                if name not in self._keys
+            )
+        )
+
+    def len(self, name: str | None = None) -> DataFrame:
+        """Return the number of rows in each group."""
+        return self.agg(row_count().alias("len" if name is None else name))

@@ -9,6 +9,10 @@ These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-r
 - [`test_none_comparison_4773`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_queries.py#L344-L352)
 - [`test_sort_multicolumn_null`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_sort.py#L1180-L1182)
 - [`test_expr_sort_by_multi_nulls_last`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_sort.py#L162-L193)
+- [`test_group_by_args`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_group_by.py#L531-L554)
+- [`test_maintain_order_after_sampling`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_queries.py#L105-L117)
+- [`test_partitioned_group_by_nulls_mean_21838`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_group_by.py#L1183-L1191)
+- [`test_group_count_over_null_column_15705`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/aggregation/test_aggregations.py#L1603-L1608)
 
 The unit tests keep the upstream assertions.
 

@@ -4,6 +4,8 @@ from typing import cast
 
 from piko._schema import Scalar, _name
 
+_REDUCTIONS = ("sum", "mean", "count", "len")
+
 
 class Expr:
     """A column expression evaluated by a dataframe operation.
@@ -116,6 +118,10 @@ class Expr:
         """Build a grouped mean that skips nulls and returns null for all-null groups."""
         return Expr("mean", self)
 
+    def count(self) -> Expr:
+        """Count the non-null values in this expression."""
+        return Expr("count", self)
+
 
 def col(name: str) -> Expr:
     """Build a reference to a column by its exact, non-empty name."""
@@ -127,6 +133,17 @@ def lit(value: Scalar) -> Expr:
     return Expr("lit", value)
 
 
+def len() -> Expr:
+    """Count all rows, including those with null values."""
+    return Expr("len")
+
+
+def _contains_op(expr: Expr, ops: tuple[str, ...]) -> bool:
+    return expr._op in ops or any(
+        isinstance(arg, Expr) and _contains_op(arg, ops) for arg in expr._args
+    )
+
+
 def _output_name(expr: Expr) -> str:
     """Resolve the leftmost operand's name, unless an alias supplies one."""
     if expr._op == "col":
@@ -135,4 +152,6 @@ def _output_name(expr: Expr) -> str:
         return cast(str, expr._args[1])
     if expr._op == "lit":
         return "literal"
+    if expr._op == "len":
+        return "len"
     return _output_name(cast(Expr, expr._args[0]))

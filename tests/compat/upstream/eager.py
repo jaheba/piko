@@ -93,3 +93,71 @@ def test_expr_sort_by_multi_nulls_last() -> None:
         "x": [None, None, 3, 1],
         "y": [3, None, 1, 2],
     }
+
+
+def test_group_by_args() -> None:
+    df = pl.DataFrame(
+        {
+            "a": ["a", "b", "a", "b", "b", "c"],
+            "b": [1, 2, 3, 4, 5, 6],
+            "c": [6, 5, 4, 3, 2, 1],
+        }
+    )
+
+    # Single column name
+    assert df.group_by("a").agg("b").columns == ["a", "b"]
+    # Column names as list
+    expected = ["a", "b", "c"]
+    assert df.group_by(["a", "b"]).agg("c").columns == expected
+    # Column names as positional arguments
+    assert df.group_by("a", "b").agg("c").columns == expected
+    # With keyword argument
+    assert (
+        df.group_by("a", "b", maintain_order=True).agg("c").columns == expected
+    )
+    # Multiple aggregations as list
+    assert df.group_by("a").agg(["b", "c"]).columns == expected
+    # Multiple aggregations as positional arguments
+    assert df.group_by("a").agg("b", "c").columns == expected
+    # Multiple aggregations as keyword arguments
+    assert df.group_by("a").agg(q="b", r="c").columns == ["a", "q", "r"]
+
+
+def test_maintain_order_after_sampling() -> None:
+    # internally samples cardinality
+    # check if the maintain_order kwarg is dispatched
+    df = pl.DataFrame(
+        {
+            "type": ["A", "B", "C", "D", "A", "B", "C", "D"],
+            "value": [1, 3, 2, 3, 4, 5, 3, 4],
+        }
+    )
+
+    result = df.group_by("type", maintain_order=True).agg(
+        pl.col("value").sum()
+    )
+    expected = {"type": ["A", "B", "C", "D"], "value": [5, 8, 5, 7]}
+    assert result.to_dict(as_series=False) == expected
+
+
+def test_partitioned_group_by_nulls_mean_21838() -> None:
+    size = 10
+    a = (
+        [1 for i in range(size)]
+        + [2 for i in range(size)]
+        + [3 for i in range(size)]
+    )
+    b = [1 for i in range(size)] + [None for i in range(size * 2)]
+    df = pl.DataFrame({"a": a, "b": b})
+    assert df.group_by("a").mean().sort("a").to_dict(as_series=False) == {
+        "a": [1, 2, 3],
+        "b": [1.0, None, None],
+    }
+
+
+def test_group_count_over_null_column_15705() -> None:
+    df = pl.DataFrame(
+        {"a": [1, 1, 2, 2, 3, 3], "c": [None, None, None, None, None, None]}
+    )
+    out = df.group_by("a", maintain_order=True).agg(pl.col("c").count())
+    assert out["c"].to_list() == [0, 0, 0]

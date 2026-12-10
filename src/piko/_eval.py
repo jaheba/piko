@@ -3,10 +3,18 @@
 # Monty exposes Callable through typing.
 from typing import Callable, cast  # noqa: UP035
 
-from piko._expr import Expr
-from piko._schema import Columns, Scalar, _check_int, _scalar_type
+from piko._expr import _REDUCTIONS, Expr, _contains_op
+from piko._schema import (
+    _DTYPES,
+    Cell,
+    Columns,
+    Scalar,
+    _check_int,
+    _scalar_type,
+)
 
-_Reader = Callable[[Columns, int | list[int]], Scalar]
+_Rows = list[int] | range
+_Reader = Callable[[Columns, int | _Rows], Cell]
 _NumericReader = Callable[[Columns, int], int | float | None]
 
 _COMPARISONS = ("eq", "ne", "lt", "le", "gt", "ge")
@@ -17,6 +25,8 @@ _NUMERIC = ("Int64", "Float64", "Null")
 
 def _binary_type(op: str, left: str, right: str) -> str:
     """Resolve the result dtype or reject incompatible operand dtypes."""
+    if left not in _DTYPES or right not in _DTYPES:
+        raise TypeError(f"cannot apply {op} to {left} and {right}")
     if op in ("and", "or"):
         if left in ("Boolean", "Null") and right in ("Boolean", "Null"):
             return "Boolean"
@@ -85,7 +95,7 @@ def _reduce(
     op: str,
     read: _NumericReader,
     columns: Columns,
-    rows: list[int],
+    rows: _Rows,
     dtype: str,
 ) -> int | float | None:
     """Reduce the non-null values read from the rows in a group."""
@@ -108,8 +118,8 @@ def _compile(
 ) -> tuple[str, _Reader]:
     """Return the inferred dtype and a callable for a schema-checked expression.
 
-    The callable takes the frame's column data and either a single row index
-    or, when grouped, the list of row indices for one group.
+    The callable takes the column data and either a row index or the indices of
+    the rows being reduced. Whole-frame reductions use the same readers.
     """
     op = expr._op
     args = expr._args
@@ -120,9 +130,9 @@ def _compile(
                 f"unknown column {name!r}. Available columns: {list(schema)}"
             )
         if grouped:
-            raise ValueError(f"column {name!r} in agg() needs sum() or mean()")
+            raise ValueError(f"column {name!r} must be inside a reduction")
 
-        def read_column(columns: Columns, row: int) -> Scalar:
+        def read_column(columns: Columns, row: int) -> Cell:
             return columns[name][row]
 
         # A column reference can only be evaluated in row mode.
@@ -132,16 +142,22 @@ def _compile(
         return _scalar_type(value), lambda columns, row: value
     if op == "alias":
         return _compile(cast(Expr, args[0]), schema, grouped)
-    if op in ("sum", "mean"):
+    if op in _REDUCTIONS:
         if not grouped:
-            raise ValueError(f"{op}() requires group_by().agg()")
+            raise ValueError(f"{op}() requires select() or group_by().agg()")
+        if op == "len":
+            return "Int64", lambda columns, rows: len(cast("_Rows", rows))
         dtype, read = _compile(cast(Expr, args[0]), schema)
-        if dtype not in _NUMERIC:
+        if op == "count":
+            return "Int64", lambda columns, rows: sum(
+                read(columns, row) is not None for row in cast("_Rows", rows)
+            )
+        if dtype not in _NUMERIC and not (op == "mean" and dtype == "Boolean"):
             raise TypeError(f"{op}() requires a numeric expression")
         dtype = "Float64" if op == "mean" or dtype == "Float64" else "Int64"
         read_number = cast("_NumericReader", read)
 
-        def read_group(columns: Columns, rows: list[int]) -> Scalar:
+        def read_group(columns: Columns, rows: _Rows) -> Scalar:
             return _reduce(op, read_number, columns, rows, dtype)
 
         return dtype, cast("_Reader", read_group)
@@ -149,7 +165,9 @@ def _compile(
         dtype, read = _compile(cast(Expr, args[0]), schema, grouped)
         if dtype not in ("Boolean", "Null"):
             raise TypeError(f"cannot invert {dtype}")
-        return "Boolean", lambda columns, row: _invert(read(columns, row))
+        return "Boolean", lambda columns, row: _invert(
+            cast("Scalar", read(columns, row))
+        )
     if op == "is_null":
         _, read = _compile(cast(Expr, args[0]), schema, grouped)
         return "Boolean", lambda columns, row: read(columns, row) is None
@@ -157,10 +175,27 @@ def _compile(
     right_type, right = _compile(cast(Expr, args[1]), schema, grouped)
     dtype = _binary_type(op, left_type, right_type)
     return dtype, lambda columns, row: _binary(
-        op, left(columns, row), right(columns, row)
+        op,
+        cast("Scalar", left(columns, row)),
+        cast("Scalar", right(columns, row)),
     )
 
 
 def _invert(value: Scalar) -> bool | None:
     """Negate a Boolean scalar while preserving null."""
     return None if value is None else not value
+
+
+def _compile_group(expr: Expr, schema: dict[str, str]) -> tuple[str, _Reader]:
+    """Compile a scalar reduction or collect a row expression's values per group."""
+    if _contains_op(expr, _REDUCTIONS) or not _contains_op(expr, ("col",)):
+        return _compile(expr, schema, grouped=True)
+
+    dtype, read = _compile(expr, schema)
+    if dtype not in _DTYPES:
+        raise TypeError("group collection requires scalar values")
+
+    def collect(columns: Columns, rows: _Rows) -> Cell:
+        return tuple(cast("Scalar", read(columns, row)) for row in rows)
+
+    return f"List({dtype})", cast("_Reader", collect)

@@ -1,8 +1,15 @@
 """Validation for column names and scalar values."""
 
+from math import isnan
+
 # Monty supports assignment-style aliases.
 Scalar = bool | int | float | str | None
-Columns = dict[str, list[Scalar]]
+# Collected group values are immutable internally so frames can share columns.
+Cell = Scalar | tuple[Scalar, ...]
+Value = Scalar | list[Scalar]
+Columns = dict[str, list[Cell]]
+_KeyScalar = Scalar | tuple[()]
+_RowKey = tuple[Scalar | tuple[_KeyScalar, ...], ...]
 
 Boolean = "Boolean"
 Int64 = "Int64"
@@ -13,6 +20,27 @@ Null = "Null"
 _DTYPES = (Boolean, Int64, Float64, String, Null)
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
+
+
+def _export_cell(value: Cell) -> Value:
+    return list(value) if isinstance(value, tuple) else value
+
+
+def _key_scalar(value: Scalar) -> _KeyScalar:
+    # An empty tuple cannot be a scalar value and gives all NaNs the same key.
+    return () if isinstance(value, float) and isnan(value) else value
+
+
+def _row_key(columns: list[list[Cell]], row: int) -> _RowKey:
+    """Build a hashable row key, preserving nulls for the caller to handle."""
+    key: list[Scalar | tuple[_KeyScalar, ...]] = []
+    for column in columns:
+        value = column[row]
+        if isinstance(value, tuple):
+            key.append(tuple(_key_scalar(item) for item in value))
+        else:
+            key.append(_key_scalar(value))
+    return tuple(key)
 
 
 def _name(value: object) -> str:
