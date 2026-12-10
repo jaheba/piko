@@ -1,10 +1,19 @@
 """Eager dataframes and grouped operations."""
 
-from typing import cast
+from typing import Literal, cast
 
 from piko._eval import _compile, _Reader
 from piko._expr import Expr, _output_name, col, lit
-from piko._schema import Boolean, Columns, Null, Scalar, _name, _scalar_type
+from piko._join import JoinValidation, _left_join_indices
+from piko._schema import (
+    _DTYPES,
+    Boolean,
+    Columns,
+    Null,
+    Scalar,
+    _column_type,
+    _name,
+)
 
 _DISPLAY_TYPES = {
     "Boolean": "bool",
@@ -37,6 +46,54 @@ def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     frame._height = height
     frame.shape = (height, len(columns))
     return frame
+
+
+def from_dicts(
+    records: list[dict[str, Scalar]], *, schema: dict[str, str] | None = None
+) -> DataFrame:
+    """Build a frame from row dictionaries, filling missing fields with null.
+
+    Inferred columns follow first appearance. An explicit schema fixes column
+    order and types, including for empty inputs, and rejects unknown fields.
+    """
+    if not isinstance(records, list):
+        raise TypeError("from_dicts expects a list of row dictionaries")
+
+    dtypes: dict[str, str] = {}
+    if schema is not None:
+        if not isinstance(schema, dict):
+            raise TypeError("schema must be a dict of column names to types")
+        for name, dtype in schema.items():
+            _name(name)
+            if dtype not in _DTYPES:
+                raise ValueError(f"unknown type {dtype!r} for column {name!r}")
+        dtypes = schema.copy()
+
+    columns: Columns = {name: [] for name in dtypes}
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise TypeError(f"record {index} must be a dict")
+        for name in record:
+            _name(name)
+            if name not in columns:
+                if schema is not None:
+                    raise ValueError(
+                        f"unknown column {name!r} in record {index}"
+                    )
+                # Earlier records are missing this newly discovered field.
+                columns[name] = [None] * index
+        for name, values in columns.items():
+            values.append(record.get(name))
+
+    for name, values in columns.items():
+        dtype = _column_type(name, values)
+        if schema is None:
+            dtypes[name] = dtype
+        elif dtype != Null and dtype != dtypes[name]:
+            raise TypeError(
+                f"column {name!r} has type {dtype}, expected {dtypes[name]}"
+            )
+    return _frame(columns, dtypes, len(records))
 
 
 def _sort_flags(
@@ -82,16 +139,7 @@ class DataFrame:
             if self._columns and len(values) != self._height:
                 raise ValueError("Piko columns must all have the same length")
             self._height = len(values)
-            dtype = Null
-            for value in values:
-                current = _scalar_type(value)
-                if current != Null:
-                    if dtype != Null and dtype != current:
-                        raise ValueError(
-                            f"column {name!r} contains mixed types"
-                        )
-                    dtype = current
-            self._schema[name] = dtype
+            self._schema[name] = _column_type(name, values)
             self._columns[name] = list(values)
         # A plain attribute works in Monty. Keep it separate from expression types.
         self.schema = self._schema.copy()
@@ -274,6 +322,72 @@ class DataFrame:
         """Return a frame with its rows in reverse order."""
         return self._take(range(self._height - 1, -1, -1))
 
+    def join(
+        self,
+        other: DataFrame,
+        on: str | list[str] | tuple[str, ...],
+        how: Literal["left"] = "left",
+        *,
+        suffix: str = "_right",
+        validate: JoinValidation = "m:m",
+    ) -> DataFrame:
+        """Left join on shared, equally typed column names.
+
+        Preserve left row order and expand multiple matches in right row
+        order. Null keys never match. Use `validate` to require unique keys.
+        """
+        if not isinstance(other, DataFrame):
+            raise TypeError("join expects a DataFrame on the right")
+        if how != "left":
+            raise ValueError("join supports how='left'")
+        if validate not in ("m:m", "1:1", "1:m", "m:1"):
+            raise ValueError(f"invalid join validation {validate!r}")
+        if not isinstance(suffix, str):
+            raise TypeError("join suffix must be a string")
+        if not isinstance(on, (str, list, tuple)):
+            raise TypeError(
+                "join keys must be a name or a list or tuple of names"
+            )
+
+        keys = (on,) if isinstance(on, str) else tuple(on)
+        self._keys(keys)
+        other._keys(keys)
+        if len(set(keys)) != len(keys):
+            raise ValueError("join expects distinct column names")
+        for name in keys:
+            left_type = self._schema[name]
+            right_type = other._schema[name]
+            if left_type != right_type:
+                raise TypeError(
+                    f"join key {name!r} has types {left_type} and {right_type}"
+                )
+
+        schema = self._schema.copy()
+        right_columns: Columns = {}
+        for name, values in other._columns.items():
+            if name in keys:
+                continue
+            output = name + suffix if name in self._schema else name
+            if output in schema:
+                raise ValueError(f"duplicate join output column {output!r}")
+            schema[output] = other._schema[name]
+            right_columns[output] = values
+
+        left_rows, right_rows = _left_join_indices(
+            [self._columns[name] for name in keys],
+            [other._columns[name] for name in keys],
+            validate,
+        )
+        columns = {
+            name: [values[row] for row in left_rows]
+            for name, values in self._columns.items()
+        }
+        for name, values in right_columns.items():
+            columns[name] = [
+                values[row] if row is not None else None for row in right_rows
+            ]
+        return _frame(columns, schema, len(left_rows))
+
     def group_by(self, *columns: str) -> GroupBy:
         """Group rows by one or more distinct column names for aggregation."""
         self._keys(columns)
@@ -287,6 +401,8 @@ class DataFrame:
         """Return all rows as tuples, or as dictionaries with `named=True`."""
         if named:
             return self.to_dicts()
+        if not self._columns:
+            return [()] * self._height
         return list(zip(*self._columns.values()))
 
     def to_dicts(self) -> list[dict[str, Scalar]]:

@@ -102,14 +102,17 @@ Piko should cover small, eager, in-memory workflows that turn tool results into 
 
 | Capability | Target behavior |
 | --- | --- |
-| Load and inspect records | `pk.from_dicts(records, schema=...)` accepts a list of row dictionaries. With inference, columns follow first appearance and missing fields become null. An explicit schema fixes column order and types. Missing fields become null, while unknown fields and type mismatches raise errors. `DataFrame(columns, schema=...)` also supports typed empty and all-null columns. `.columns`, `.height`, and `.width` expose frame metadata. |
+| Load and inspect records | [`pk.from_dicts()`](docs/api.md#dataframe) loads row dictionaries with optional explicit types. Extend `DataFrame(columns, schema=...)` to support typed empty and all-null columns, and expose `.columns`, `.height`, and `.width`. |
 | Inspect and reshape results | `slice(offset, length)` supports paging with non-negative offsets and lengths, stopping at the end of the frame. `rename(mapping)` and `drop(*columns)` preserve column order and reject unknown names. Renaming to a duplicate output name raises an error. |
 | Stack batches | `pk.concat(frames)` appends rows from frames with the same ordered names and types. It preserves frame order and row order. |
-| Match tables | `join(other, on=..., how=..., suffix="_right", validate="m:m")` supports `inner`, `left`, `semi`, and `anti` joins on one or more shared column names with matching types. A key with any null component never matches. Output follows left row order, then right match order within each left row. `semi` and `anti` filter the left frame. For `inner` and `left`, shared keys appear once, overlapping right-side non-key names receive the suffix, and unresolved name collisions raise an error. Cardinality checks support `1:1`, `1:m`, and `m:1` for matchable keys. |
+| Match tables | Left joins support shared keys, suffixes, and cardinality validation. Add `inner`, `semi`, and `anti` joins. `semi` and `anti` filter the left frame. |
 | Keep one row per key | `unique(subset=None, keep="first")` compares all columns by default and supports `keep="last"`. Nulls compare equal for deduplication, and retained rows stay in input order. |
 | Summarize and count | `pk.len()` counts rows, while `Expr.count()` counts non-null values. `Expr.min()` and `Expr.max()` accept numeric expressions, skip nulls, and return null when no values remain. Support these reductions and the existing `sum()` and `mean()` in both `group_by().agg()` and a reduction-only `select()`. A reduction-only `select()` returns one summary row even for an empty frame. |
 
-This milestone should let the invoice reconciliation example match independently fetched invoices and payments and report invoices with no matching payment. It should also let the ticket triage example combine batches and keep the latest record per ticket after a stable sort.
+The [invoice reconciliation example](examples/invoice_reconciliation.py) joins
+independently fetched invoices and payments and reports invoices that need
+review. The ticket triage example will use batch concatenation and keep the
+latest record per ticket after a stable sort.
 
 ### Second milestone — clean and classify rows
 
@@ -131,6 +134,13 @@ uv run pytest
 ```
 
 GitHub Actions runs the same tests on pull requests and pushes to `main`.
+
+To also run the record-loading and join cases in Monty, install the optional
+Monty runtime and client in the test environment.
+
+```sh
+uv run --with pydantic-monty pytest tests/test_record_joins.py
+```
 
 Add a shared query for each new operation that targets Polars compatibility.
 

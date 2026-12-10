@@ -6,6 +6,7 @@ from piko._expr import col as col
 from piko._expr import lit as lit
 from piko._frame import DataFrame as DataFrame
 from piko._frame import GroupBy as GroupBy
+from piko._frame import from_dicts as from_dicts
 from piko._schema import Boolean as Boolean
 from piko._schema import Float64 as Float64
 from piko._schema import Int64 as Int64
@@ -23,5 +24,6 @@ __all__ = [
     "Null",
     "String",
     "col",
+    "from_dicts",
     "lit",
 ]

@@ -1,8 +1,8 @@
 # Piko API reference
 
-Import `DataFrame`, `Expr`, `GroupBy`, `col`, and `lit` from `piko`. The examples use
-`import piko as pk`. See [Using Piko](usage.md) for complete CPython and Monty
-queries.
+Import `DataFrame`, `Expr`, `GroupBy`, `col`, `from_dicts`, and `lit` from
+`piko`. The examples use `import piko as pk`. See [Using Piko](usage.md) for
+complete CPython and Monty queries.
 
 ## Column types
 
@@ -29,6 +29,14 @@ copies the input values and rejects mixed types within a column, including
 mixed integers and floats. Use `DataFrame({})` for a frame with no columns or rows.
 
 Frame transformations run immediately and return a new frame.
+
+### `from_dicts(records, *, schema=None) → DataFrame`
+
+Convert a list of row dictionaries to a frame. Without a schema, columns follow
+the order in which their names first appear across records. Missing fields are
+filled with null. An explicit schema maps column names to [type names](#column-types)
+and fixes their order and types, even when the input is empty or all-null.
+Unknown fields and values that do not match the declared type raise errors.
 
 ### `select(*columns) → DataFrame`
 
@@ -68,6 +76,27 @@ Return up to the first `n` rows, where `n` is a non-negative integer.
 ### `reverse() → DataFrame`
 
 Reverse the row order while retaining the column order and types.
+
+### `join(other, on, how="left", *, suffix="_right", validate="m:m") → DataFrame`
+
+Left join two frames on one shared column name or a list or tuple of names.
+Each key column must have the same type in both frames. A key with any null
+component never matches. Float NaN keys match other NaNs.
+
+The result keeps left rows in input order, with duplicate matches expanded in
+right row order. Unmatched rows receive nulls in the right columns. Shared key
+columns appear once, and other right columns that overlap with the left get
+the suffix. Any remaining output-name collision raises `ValueError`.
+
+| `validate` | Required uniqueness |
+| --- | --- |
+| `"m:m"` | No uniqueness check |
+| `"1:1"` | Both frames |
+| `"1:m"` | Left frame |
+| `"m:1"` | Right frame |
+
+Uniqueness checks apply to keys without nulls. See the [invoice reconciliation
+example](../examples/invoice_reconciliation.py) for a one-to-one left join.
 
 ### `group_by(*columns) → GroupBy`
 

@@ -6,8 +6,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_RESULTS = {
     "invoice_reconciliation": {
-        "invoice": ["B", "C"],
-        "delta_cents": [250, -100],
+        "invoice": ["B", "C", "D"],
+        "expected_cents": [1000, 900, 400],
+        "charged_cents": [1250, 800, None],
+        "delta_cents": [250, -100, None],
     },
     "ticket_triage": {
         "ticket": ["T5", "T2", "T1"],

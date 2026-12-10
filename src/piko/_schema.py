@@ -10,6 +10,7 @@ Float64 = "Float64"
 String = "String"
 Null = "Null"
 
+_DTYPES = (Boolean, Int64, Float64, String, Null)
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 
@@ -42,3 +43,16 @@ def _scalar_type(value: object) -> str:
     if type(value) is str:
         return String
     raise TypeError("expected a bool, int, float, str, or None")
+
+
+def _column_type(name: str, values: list[Scalar] | tuple[Scalar, ...]) -> str:
+    """Infer a column type and reject mixed non-null values."""
+    dtype = Null
+    for value in values:
+        current = _scalar_type(value)
+        if current == Null:
+            continue
+        if dtype != Null and dtype != current:
+            raise ValueError(f"column {name!r} contains mixed types")
+        dtype = current
+    return dtype
