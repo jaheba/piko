@@ -1,6 +1,6 @@
 """Column expressions and their output names."""
 
-from typing import cast
+from typing import Literal, cast
 
 from piko._schema import Scalar, _name
 
@@ -14,7 +14,14 @@ _REDUCTIONS = (
     "first",
     "last",
     "n_unique",
+    "median",
+    "quantile",
 )
+
+_QuantileMethod = Literal[
+    "nearest", "higher", "lower", "midpoint", "linear", "equiprobable"
+]
+_Quantiles = list[float | None] | tuple[float | None, ...]
 
 
 def _ignore_nulls_flag(value: bool) -> bool:
@@ -134,6 +141,18 @@ class Expr:
         """Build a grouped mean that skips nulls and returns null for all-null groups."""
         return Expr("mean", self)
 
+    def median(self) -> Expr:
+        """Return the median, skipping nulls."""
+        return Expr("median", self)
+
+    def quantile(
+        self,
+        quantile: float | _Quantiles | Expr | None,
+        interpolation: _QuantileMethod = "nearest",
+    ) -> Expr:
+        """Return quantiles using the selected interpolation method."""
+        return Expr("quantile", self, *_quantile_args(quantile, interpolation))
+
     def min(self) -> Expr:
         """Return the smallest value, skipping nulls."""
         return Expr("min", self)
@@ -167,6 +186,38 @@ def col(name: str) -> Expr:
 def lit(value: Scalar) -> Expr:
     """Build a scalar expression, including `None` for a null literal."""
     return Expr("lit", value)
+
+
+def _quantile_fraction(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("quantile requires numeric fractions or None")
+    if not 0 <= value <= 1:
+        raise ValueError(
+            f"quantile fraction must be between 0 and 1, got {value}"
+        )
+    return float(value)
+
+
+def _quantile_args(
+    quantile: float | _Quantiles | Expr | None, interpolation: _QuantileMethod
+) -> tuple[Expr, _QuantileMethod]:
+    if interpolation not in (
+        "nearest",
+        "higher",
+        "lower",
+        "midpoint",
+        "linear",
+        "equiprobable",
+    ):
+        raise ValueError(f"unknown quantile interpolation {interpolation!r}")
+    if isinstance(quantile, Expr):
+        return quantile, interpolation
+    if isinstance(quantile, (list, tuple)):
+        fractions = (_quantile_fraction(value) for value in quantile)
+        return Expr("quantile_list", *fractions), interpolation
+    return lit(_quantile_fraction(quantile)), interpolation
 
 
 def len() -> Expr:

@@ -1,5 +1,7 @@
 from math import copysign, isnan
 
+from tests._assertions import error_message
+
 
 def test_existing_reductions_handle_nulls_and_empty_inputs(pk):
     frame = pk.DataFrame({"team": ["a", "a", "b"], "score": [2, None, None]})
@@ -228,3 +230,116 @@ def test_n_unique_uses_signed_count_dtype(piko):
     frame = piko.DataFrame({"value": [1, 1, None]})
     result = frame.select(piko.col("value").n_unique())
     assert result.schema == {"value": piko.Int64}
+
+
+def test_median_and_quantile_interpolations_skip_nulls(pk):
+    frame = pk.DataFrame({"value": [4, None, 1, 3, 2, None]})
+    value = pk.col("value")
+    methods = (
+        "nearest",
+        "higher",
+        "lower",
+        "midpoint",
+        "linear",
+        "equiprobable",
+    )
+    result = frame.select(
+        value.median().alias("median"),
+        *(value.quantile(0.25, method).alias(method) for method in methods),
+    )
+
+    assert result.rows() == [(2.5, 2.0, 2.0, 1.0, 1.5, 1.75, 1.0)]
+    assert list(result.schema.values()) == [pk.Float64] * 7
+    ties = frame.select(value.quantile(0.5).alias("nearest"))
+    assert ties.rows() == [(3.0,)]
+
+
+def test_quantile_list_and_grouped_fraction_expression(pk):
+    frame = pk.DataFrame(
+        {
+            "team": ["b", "a", "a", "b", "b", "c"],
+            "value": [3.0, 10.0, 14.0, None, 7.0, 4.0],
+            "fraction": [0.25, 0.75, 0.75, 0.25, 0.25, None],
+        }
+    )
+    value = pk.col("value")
+
+    assert frame.select(
+        value.quantile([1.0, None, 0.0, 0.5], "linear")
+    ).rows() == [([14.0, None, 3.0, 7.0],)]
+    assert frame.select(value.quantile([])).rows() == [([],)]
+    assert frame.head(0).select(value.quantile([0.0, 1.0])).rows() == [
+        ([None, None],)
+    ]
+    grouped = frame.group_by("team", maintain_order=True).agg(
+        value.quantile(pk.col("fraction").first(), "linear")
+    )
+    assert grouped.rows() == [("b", 4.0), ("a", 13.0), ("c", None)]
+
+
+def test_median_and_quantile_handle_empty_boolean_and_nan_columns(pk):
+    nan = float("nan")
+    frame = pk.DataFrame(
+        {
+            "value": [nan, 2.0, 1.0],
+            "flag": [True, False, None],
+            "missing": [None] * 3,
+        }
+    )
+    expressions = (
+        pk.col("value").median(),
+        pk.col("flag").quantile(0.5, "linear"),
+        pk.col("missing").median(),
+    )
+    assert frame.select(*expressions).rows() == [(2.0, 0.5, None)]
+    empty = frame.head(0).select(*expressions)
+    assert empty.rows() == [(None, None, None)]
+    assert empty.schema == {
+        "value": pk.Float64,
+        "flag": pk.Float64,
+        "missing": pk.Null,
+    }
+    value = pk.col("value")
+    high = frame.select(value.quantile(1.0)).rows()[0][0]
+    assert isnan(high)
+
+
+def test_dataframe_median_and_quantile_preserve_column_layout(pk):
+    frame = pk.DataFrame(
+        {"label": ["x", "y"], "value": [1, 4], "flag": [True, False]}
+    )
+    median = frame.median()
+    quantile = frame.quantile(0.5)
+
+    assert median.rows() == [(None, 2.5, 0.5)]
+    assert median.schema == {
+        "label": pk.String,
+        "value": pk.Float64,
+        "flag": pk.Float64,
+    }
+    assert quantile.rows() == [(None, 4.0, None)]
+    assert quantile.schema == {
+        "label": pk.String,
+        "value": pk.Float64,
+        "flag": pk.Boolean,
+    }
+
+
+def test_quantile_rejects_invalid_fractions_and_interpolation(piko):
+    value = piko.col("value")
+    for fraction in (-0.1, 1.1, float("nan")):
+        assert "between 0 and 1" in error_message(
+            ValueError, lambda fraction=fraction: value.quantile(fraction)
+        )
+    assert "numeric" in error_message(TypeError, lambda: value.quantile(True))
+    assert "interpolation" in error_message(
+        ValueError, lambda: value.quantile(0.5, "invalid")
+    )
+    assert "scalar" in error_message(
+        TypeError,
+        lambda: (
+            piko.DataFrame({"g": [1], "value": [2]})
+            .group_by("g")
+            .agg(value.quantile([0.5]))
+        ),
+    )

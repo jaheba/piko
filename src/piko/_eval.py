@@ -1,12 +1,12 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
 from itertools import repeat
-from math import isnan
+from math import ceil, isnan
 
 # Monty exposes Callable and Iterable through typing.
 from typing import Callable, Iterable, cast  # noqa: UP035
 
-from piko._expr import _REDUCTIONS, Expr, _contains_op
+from piko._expr import _REDUCTIONS, Expr, _contains_op, _quantile_fraction
 from piko._schema import (
     _DTYPES,
     _INT64_MAX,
@@ -158,6 +158,89 @@ def _endpoint(
     return None
 
 
+def _quantile_at(
+    values: list[float], quantile: float | None, interpolation: str
+) -> float | None:
+    if not values or quantile is None:
+        return None
+    if interpolation == "equiprobable":
+        # Equiprobable uses the inverse empirical distribution, including at ties.
+        return values[max(0, ceil(len(values) * quantile) - 1)]
+
+    rank = (len(values) - 1) * quantile
+    lower = int(rank)
+    upper = ceil(rank)
+    weight = rank - lower
+    if interpolation == "nearest":
+        return values[upper if weight >= 0.5 else lower]
+    if interpolation == "lower":
+        return values[lower]
+    if interpolation == "higher":
+        return values[upper]
+
+    low, high = values[lower], values[upper]
+    if lower == upper or low == high:
+        return low
+    if interpolation == "midpoint":
+        return (low + high) / 2
+    return low + weight * (high - low)
+
+
+def _compile_quantile(
+    expr: Expr, schema: dict[str, str]
+) -> tuple[str, _Reader]:
+    operand = cast(Expr, expr._args[0])
+    dtype, read = _compile(operand, schema)
+    if dtype not in _NUMERIC and dtype != "Boolean":
+        raise TypeError(
+            f"{expr._op}() requires a numeric or Boolean expression"
+        )
+    result_type = "Null" if dtype == "Null" else "Float64"
+    scalar = not _contains_op(operand, ("col",))
+
+    def sorted_values(columns: Columns, rows: int | _Rows) -> list[float]:
+        values: list[float] = []
+        for row in range(1) if scalar else cast("_Rows", rows):
+            value = read(columns, row)
+            if value is not None:
+                values.append(float(cast("int | float | bool", value)))
+        # NaNs participate in quantiles and sort after all numeric values.
+        values.sort(key=lambda value: (isnan(value), value))
+        return values
+
+    if expr._op == "median":
+        return result_type, lambda columns, rows: _quantile_at(
+            sorted_values(columns, rows), 0.5, "linear"
+        )
+
+    fraction = cast(Expr, expr._args[1])
+    interpolation = cast(str, expr._args[2])
+    if fraction._op == "quantile_list":
+        fractions = cast("tuple[float | None, ...]", fraction._args)
+
+        def read_quantiles(columns: Columns, rows: int | _Rows) -> Cell:
+            values = sorted_values(columns, rows)
+            return tuple(
+                _quantile_at(values, q, interpolation) for q in fractions
+            )
+
+        return f"List({result_type})", read_quantiles
+
+    fraction_type, read_fraction = _compile(fraction, schema, grouped=True)
+    if fraction_type not in _NUMERIC:
+        raise TypeError("quantile requires a numeric fraction expression")
+
+    def read_quantile(columns: Columns, rows: int | _Rows) -> float | None:
+        quantile = _quantile_fraction(read_fraction(columns, rows))
+        if quantile is None:
+            return None
+        return _quantile_at(
+            sorted_values(columns, rows), quantile, interpolation
+        )
+
+    return result_type, read_quantile
+
+
 def _compile(
     expr: Expr, schema: dict[str, str], grouped: bool = False
 ) -> tuple[str, _Reader]:
@@ -192,6 +275,8 @@ def _compile(
             raise ValueError(f"{op}() requires select() or group_by().agg()")
         if op == "len":
             return "Int64", lambda columns, rows: len(cast("_Rows", rows))
+        if op in ("median", "quantile"):
+            return _compile_quantile(expr, schema)
         operand = cast(Expr, args[0])
         dtype, read = _compile(operand, schema)
         if op == "count":
@@ -375,6 +460,8 @@ def _evaluate_column(
 
 def _compile_group(expr: Expr, schema: dict[str, str]) -> tuple[str, _Reader]:
     """Compile a scalar reduction or collect a row expression's values per group."""
+    if _contains_op(expr, ("quantile_list",)):
+        raise TypeError("grouped quantile requires a scalar fraction")
     if _contains_op(expr, _REDUCTIONS) or not _contains_op(expr, ("col",)):
         return _compile(expr, schema, grouped=True)
 

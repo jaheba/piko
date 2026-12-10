@@ -71,6 +71,13 @@ Return one row with the smallest or largest value for each column. The
 result keeps the column names and types and follows the rules for
 `Expr.min()` and `Expr.max()`.
 
+### `median() → DataFrame` and `quantile(quantile, interpolation="nearest") → DataFrame`
+
+Return one summary row in the original column order. `median()` reduces numeric
+and Boolean columns, and `quantile()` reduces numeric columns. Other columns
+retain their types and return null. Pass a list or tuple of fractions to
+`quantile()` for a list of results per numeric column.
+
 ### `with_columns(*columns, **named_columns) → DataFrame`
 
 Add or replace columns using exact names or expressions. Matching output names
@@ -261,6 +268,20 @@ and NaN is returned when every non-null value is NaN.
 Lists compare element by element, with null elements before other values
 and NaN elements after numbers.
 
+### `Expr.median() → Expr` and `Expr.quantile(quantile, interpolation="nearest") → Expr`
+
+Compute the median or quantile of numeric or Boolean values, returning a
+Float64 result. Nulls are skipped and empty or all-null inputs return null.
+An expression with type Null retains that type. NaNs sort after numeric
+values and can be part of the result. The median uses linear interpolation
+at 0.5.
+
+Quantile fractions range from 0 to 1. Accepts a number, `None` for a null
+result, or an expression that produces one number or null per group or frame.
+In `select()`, a list or tuple of fractions produces a list of results in
+fraction order. Supported interpolation methods are `nearest`, `higher`,
+`lower`, `midpoint`, `linear`, and `equiprobable`.
+
 ### `Expr.first(*, ignore_nulls=False) → Expr` and `Expr.last(*, ignore_nulls=False) → Expr`
 
 Return the first or last value in input order within a group or the entire
@@ -313,6 +334,11 @@ assert result.to_dicts() == [
 
 Return the mean of each non-key column per group using the same rules as
 `Expr.mean()`.
+
+### `median() → DataFrame` and `quantile(quantile, interpolation="nearest") → DataFrame`
+
+Reduce each non-key column per group using the same rules as the corresponding
+expression. Grouped quantiles take one fraction per group.
 
 ### `min() → DataFrame` and `max() → DataFrame`
 

@@ -543,3 +543,105 @@ def test_group_by_agg_n_unique_floats() -> None:
 
     out = df.group_by("a", maintain_order=True).agg([pl.col("b").n_unique()])
     assert out["b"].to_list() == [2, 1]
+
+
+def expr_median_example() -> None:
+    """
+    >>> df = pl.DataFrame({"a": [-1, 0, 1]})
+    >>> df.select(pl.col("a").median())
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 0.0 │
+    └─────┘
+    """
+
+
+def expr_quantile_example() -> None:
+    """
+    >>> df = pl.DataFrame({"a": [0, 1, 2, 3, 4, 5]})
+    >>> df.select(pl.col("a").quantile(0.3))
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 2.0 │
+    └─────┘
+    >>> df.select(pl.col("a").quantile(0.3, interpolation="higher"))
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 2.0 │
+    └─────┘
+    >>> df.select(pl.col("a").quantile(0.3, interpolation="lower"))
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 1.0 │
+    └─────┘
+    >>> df.select(pl.col("a").quantile(0.3, interpolation="midpoint"))
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 1.5 │
+    └─────┘
+    >>> df.select(pl.col("a").quantile(0.3, interpolation="linear"))
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ f64 │
+    ╞═════╡
+    │ 1.5 │
+    └─────┘
+    """
+
+
+def test_quantile_list() -> None:
+    df = pl.DataFrame({"a": [1.0, 2.0, 3.0]})
+    expected = pl.DataFrame({"a": [[2.0]]})
+    assert_frame_equal(
+        df.select(pl.col("a").quantile([0.5], interpolation="linear")),
+        expected,
+    )
+
+
+@pytest.fixture
+def quantile_group_frame() -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "a": [1, 2, 3, 4, 5],
+            "b": ["a", "a", "b", "b", "b"],
+            "c": [None, 1, None, 1, None],
+        }
+    )
+
+
+def test_group_by_shorthand_median(quantile_group_frame: pl.DataFrame) -> None:
+    gb = quantile_group_frame.group_by("b", maintain_order=True)
+    result = gb.median()
+    assert result.rows() == [("a", 1.5, 1.0), ("b", 4.0, 1.0)]
+
+
+def test_group_by_shorthand_quantile(
+    quantile_group_frame: pl.DataFrame,
+) -> None:
+    result = quantile_group_frame.group_by("b", maintain_order=True).quantile(
+        0.5
+    )
+    expected = [("a", 2.0, 1.0), ("b", 4.0, 1.0)]
+    assert result.rows() == expected

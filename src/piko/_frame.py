@@ -16,6 +16,9 @@ from piko._expr import (
     _contains_op,
     _ignore_nulls_flag,
     _output_name,
+    _quantile_args,
+    _QuantileMethod,
+    _Quantiles,
     col,
     lit,
 )
@@ -431,6 +434,34 @@ class DataFrame:
         """Return one row with the largest value in each column."""
         return self._reduce_columns("max")
 
+    def _numeric_summary(self, op: str, *args: Expr | Scalar) -> DataFrame:
+        types = _NUMERIC_TYPES if op == "median" else (Int64, Float64)
+        expressions = tuple(
+            Expr(op, col(name), *args)
+            for name, dtype in self._schema.items()
+            if dtype in types
+        )
+        # Preserve the input layout and types of columns without a numeric result.
+        columns: Columns = {name: [None] for name in self._columns}
+        schema = self._schema.copy()
+        if not expressions:
+            return _frame(columns, schema, 1)
+        return self._project(expressions, columns, schema, reduce=True)
+
+    def median(self) -> DataFrame:
+        """Return one row with the median of each column."""
+        return self._numeric_summary("median")
+
+    def quantile(
+        self,
+        quantile: float | _Quantiles | None,
+        interpolation: _QuantileMethod = "nearest",
+    ) -> DataFrame:
+        """Return one row with the requested quantile of each numeric column."""
+        return self._numeric_summary(
+            "quantile", *_quantile_args(quantile, interpolation)
+        )
+
     def with_columns(
         self, *columns: str | Expr, **named_columns: Expr | Scalar
     ) -> DataFrame:
@@ -825,7 +856,7 @@ class GroupBy:
                 data[name].append(read(frame._columns, rows))
         return _frame(data, schema, len(groups))
 
-    def _reduce_columns(self, op: str, *args: Scalar) -> DataFrame:
+    def _reduce_columns(self, op: str, *args: Expr | Scalar) -> DataFrame:
         return self.agg(
             *(
                 Expr(op, col(name), *args)
@@ -837,6 +868,20 @@ class GroupBy:
     def mean(self) -> DataFrame:
         """Return the mean of each non-key column for every group."""
         return self._reduce_columns("mean")
+
+    def median(self) -> DataFrame:
+        """Return the median of each non-key column for every group."""
+        return self._reduce_columns("median")
+
+    def quantile(
+        self,
+        quantile: float | Expr | None,
+        interpolation: _QuantileMethod = "nearest",
+    ) -> DataFrame:
+        """Return the requested quantile of each non-key column per group."""
+        return self._reduce_columns(
+            "quantile", *_quantile_args(quantile, interpolation)
+        )
 
     def min(self) -> DataFrame:
         """Return the smallest value in each non-key column for every group."""

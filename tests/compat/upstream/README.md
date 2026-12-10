@@ -33,6 +33,10 @@ These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-r
 - [`test_agg_first_last_non_null_25405`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_group_by.py#L3155-L3194) (eager grouped cases)
 - [`Expr.n_unique` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3911-L3923) (checks output names and values; Piko counts use Int64)
 - [`test_group_by_agg_n_unique_floats`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/dataframe/test_df.py#L1947-L1955) (Float64 case)
+- [`Expr.median` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3858-L3867)
+- [`Expr.quantile` doctests](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L4863-L4908) (scalar cases)
+- [`test_quantile`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/aggregation/test_aggregations.py#L234-L238) (whole-frame list of quantiles)
+- [`test_group_by_shorthands` and `test_group_by_shorthand_quantile`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_group_by.py#L301-L341) (eager median and quantile cases)
 
 The unit tests keep the upstream assertions. A local `assert_frame_equal`
 helper compares column order, schema, and rows when running under either library.
