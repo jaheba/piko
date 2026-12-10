@@ -17,6 +17,7 @@ from piko._frame import concat as concat
 from piko._frame import from_dicts as from_dicts
 from piko._io import read_csv as read_csv
 from piko._io import read_json as read_json
+from piko._io import read_ndjson as read_ndjson
 from piko._schema import Boolean as Boolean
 from piko._schema import Date as Date
 from piko._schema import Datetime as Datetime
@@ -58,6 +59,7 @@ __all__ = [
     "mean_horizontal",
     "read_csv",
     "read_json",
+    "read_ndjson",
     "selectors",
     "struct",
     "sum_horizontal",

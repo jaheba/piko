@@ -168,6 +168,27 @@ def read_json(source, *, schema=None):
     return from_dicts(json.loads(_text(source)), schema=schema)
 
 
+def read_ndjson(source, *, schema=None):
+    """Read one JSON object per line from a path, bytes, or a readable stream."""
+    from piko._frame import from_dicts
+
+    records = []
+    # Only LF delimits records. Unicode line separators may occur inside JSON strings.
+    for number, line in enumerate(_text(source).split("\n"), start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError as error:
+            raise ValueError(
+                f"invalid NDJSON on line {number}: {error}"
+            ) from error
+        if not isinstance(record, dict):
+            raise TypeError(f"NDJSON line {number} must contain an object")
+        records.append(record)
+    return from_dicts(records, schema=schema)
+
+
 def _json_value(value):
     # JSON has no representations for NaN and infinity.
     if isinstance(value, float) and not isfinite(value):
@@ -183,11 +204,23 @@ def _json_value(value):
     return value
 
 
-def write_json(frame, file):
-    rows = [
+def _json_records(frame):
+    return (
         {name: _json_value(v) for name, v in record.items()}
         for record in frame.iter_rows(named=True)
-    ]
+    )
+
+
+def _json_dump(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def write_json(frame, file):
+    return _write(_json_dump(list(_json_records(frame))), file)
+
+
+def write_ndjson(frame, file):
     return _write(
-        json.dumps(rows, ensure_ascii=False, separators=(",", ":")), file
+        "".join(_json_dump(record) + "\n" for record in _json_records(frame)),
+        file,
     )

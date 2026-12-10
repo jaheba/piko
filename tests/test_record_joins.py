@@ -487,3 +487,35 @@ def test_relaxed_concat_merges_struct_fields_and_list_types(pk):
         {"item": {"id": 4.0, "stock": [2, 3], "in_sale": None}},
         {"item": {"id": 7.5, "stock": [], "in_sale": True}},
     ]
+
+
+def test_ndjson_round_trips_nested_rows_with_unicode_and_line_breaks(pk):
+    data = pk.from_dicts(
+        [
+            {
+                "id": 1,
+                "events": [{"text": 'a\u2028b\n"quote"'}, {"text": "ü"}],
+            },
+            {"id": 2, "events": []},
+            {"id": 3, "events": None},
+        ]
+    )
+    encoded = data.write_ndjson()
+    assert encoded.count("\n") == 3
+    assert (
+        pk.read_ndjson(encoded.encode("utf-8")).to_dicts() == data.to_dicts()
+    )
+    assert pk.read_ndjson(encoded.encode("utf-8")).schema == data.schema
+    assert data.head(0).write_ndjson() == ""
+
+
+def test_ndjson_handles_blank_lines_and_reports_invalid_records(piko):
+    assert piko.read_ndjson(b'\n{"x":1}\r\n\n{"x":2}\n').rows() == [(1,), (2,)]
+    schema = {"key": piko.Struct({"x": piko.Int64})}
+    assert piko.read_ndjson(b"\n\n", schema=schema).schema == schema
+    assert "line 3" in error_message(
+        ValueError, lambda: piko.read_ndjson(b'{"x":1}\n\n{"x"')
+    )
+    assert "line 2 must contain an object" in error_message(
+        TypeError, lambda: piko.read_ndjson(b'{"x":1}\n[2]')
+    )

@@ -520,3 +520,14 @@ def test_nested_list_explode_and_struct_projection_match_polars(piko, polars):
         )
 
     assert compute(piko) == compute(polars)
+
+
+def test_ndjson_nested_projection_matches_polars(piko, polars):
+    raw = b'{"group":"a","events":[{"units":1},{"units":2}]}\n{"group":"b","events":[{"units":3}]}\n'
+
+    def compute(api):
+        data = api.read_ndjson(raw)
+        output = data.explode("events").unnest("events")
+        return output.write_ndjson(), output.rows()
+
+    assert compute(piko) == compute(polars)

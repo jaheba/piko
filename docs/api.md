@@ -415,9 +415,15 @@ use a key index.
 schema_overrides=None)` and `pk.read_json(source, *, schema=None)` accept a
 path, UTF-8 bytes, or a readable stream. CSV infers Boolean, Int64, Float64,
 String and Null columns. An unquoted empty field is null and a quoted empty field is an empty string. JSON accepts an array
-of row dictionaries. JSON output encodes non-finite floats as null.
+of row dictionaries. `pk.read_ndjson(source, *, schema=None)` reads one JSON
+object per line and skips blank lines. Both JSON readers accept nested objects
+and arrays, including typed empty inputs. JSON output encodes non-finite
+floats as null.
 Use Python or mounted filesystem paths as appropriate for
 the host runtime.
+
+`write_ndjson(file=None)` writes one JSON record per line. Like `write_json()`,
+it returns text when no destination is supplied.
 
 `write_csv(file=None, *, include_header=True, separator=",")` accepts scalar
 columns. `write_json(file=None)` writes row records. Both return text if

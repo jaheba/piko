@@ -1575,6 +1575,12 @@ class DataFrame:
 
         return write_json(self, file)
 
+    def write_ndjson(self, file=None):
+        """Write one JSON record per line, or return the text when no file is supplied."""
+        from piko._io import write_ndjson
+
+        return write_ndjson(self, file)
+
     def cast(self, dtypes, *, strict=True):
         mapping = (
             dtypes
