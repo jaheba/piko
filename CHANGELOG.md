@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Calculate positional differences and relative changes with `diff()` and `pct_change()`.
+
 - Fill nulls by position or statistic and replace values by mapping in expressions and Series.
 
 - Sum or average values across rows and append columns with `hstack()` or horizontal `concat()`.

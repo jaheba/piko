@@ -1370,3 +1370,78 @@ def test_empty_group_preserves_replacement_schema(pk):
     data = pk.DataFrame({"team": ["a"], "x": [1]}).head(0)
     label = pk.col("x").replace_strict(1, "one")
     assert data.group_by("team").agg(label.first()).schema["x"] == pk.String
+
+
+def test_ordered_differences_respect_group_boundaries(pk):
+    data = pk.DataFrame(
+        {
+            "account": ["a", "b", "a", "b", "a"],
+            "t": [3, 2, 1, 1, 2],
+            "x": [40, 17, 10, 5, None],
+        }
+    )
+    x = pk.col("x").forward_fill()
+    result = data.select(
+        delta=x.diff().over("account", order_by="t"),
+        future=x.diff(-1).over("account", order_by="t"),
+        change=x.pct_change().over("account", order_by="t"),
+    )
+    assert result.rows() == [
+        (30, None, 3.0),
+        (12, None, 2.4),
+        (None, 0, None),
+        (None, -12, None),
+        (0, -30, 0.0),
+    ]
+    assert data["x"].diff(null_behavior="drop").to_list() == [
+        -23,
+        -7,
+        -5,
+        None,
+    ]
+
+
+def test_change_preserves_nulls_and_ieee_zero_denominators(pk):
+    from datetime import date, timedelta
+    from math import isinf, isnan
+
+    values = pk.Series("x", [0, 0, -2, 0, 3, None, 6])
+    change = values.pct_change().to_list()
+    assert change[0] is None
+    assert isnan(change[1])
+    assert isinf(change[2]) and change[2] < 0
+    assert change[3] == -1.0
+    assert isinf(change[4]) and change[4] > 0
+    assert change[5:] == [None, None]
+    dates = pk.Series("day", [date(2024, 1, 1), date(2024, 1, 4), None])
+    assert dates.diff().to_list() == [None, timedelta(days=3), None]
+
+
+def test_change_offsets_and_empty_schema(piko):
+    data = piko.DataFrame({"n": [2, 3], "offset": [1, 2]})
+    n = piko.col("n")
+    assert data.select(n.diff(piko.col("offset").last())).rows() == [
+        (None,),
+        (None,),
+    ]
+    assert "single offset" in error_message(
+        ValueError, lambda: data.select(n.diff(piko.col("offset")))
+    )
+    assert data.select(n.diff(5, null_behavior="drop")).shape == (0, 1)
+    assert data.head(0).select(n.pct_change()).schema["n"] == piko.Float64
+
+
+def test_percent_change_uses_epoch_for_temporal_values(pk):
+    from datetime import date, datetime, timedelta, timezone
+
+    days = pk.Series("t", [date(1970, 1, 2), date(1970, 1, 3)])
+    assert days.pct_change().to_list() == [None, 1.0]
+    offset = timezone(timedelta(hours=2))
+    timestamps = pk.Series(
+        "t",
+        [
+            datetime(1970, 1, 1, 2, 0, 2, tzinfo=offset),
+            datetime(1970, 1, 1, 2, 0, 4, tzinfo=offset),
+        ],
+    )
+    assert timestamps.pct_change().to_list() == [None, 1.0]

@@ -1,6 +1,7 @@
 import runpy
 import sys
 from importlib import import_module
+from math import isnan
 from pathlib import Path
 
 import pytest
@@ -342,5 +343,28 @@ def test_replace_matches_polars_for_nan_and_null_keys(piko, polars):
             ),
         )
         return result.rows(), [str(dtype) for dtype in result.schema.values()]
+
+    assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("offset", [-2, -1, 0, 1, 2])
+def test_positional_changes_match_polars(piko, polars, offset):
+    def compute(api):
+        data = api.Series("x", [None, 3, None, 5, 0, 0, -4, 2, None])
+        outputs = (
+            data.diff(offset),
+            data.diff(offset, null_behavior="drop"),
+            data.pct_change(offset),
+        )
+        return [
+            (
+                str(values.dtype),
+                [
+                    repr(v) if isinstance(v, float) and isnan(v) else v
+                    for v in values.to_list()
+                ],
+            )
+            for values in outputs
+        ]
 
     assert compute(piko) == compute(polars)

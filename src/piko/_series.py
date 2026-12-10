@@ -184,6 +184,12 @@ class Series:
             )
         )
 
+    def diff(self, n: int | Expr = 1, null_behavior: str = "ignore") -> Series:
+        return self._transform(_column("value").diff(n, null_behavior))
+
+    def pct_change(self, n: int | Expr = 1) -> Series:
+        return self._transform(_column("value").pct_change(n))
+
     def cast(self, dtype: str, *, strict: bool = True) -> Series:
         target, values, _ = self._evaluate("cast", dtype, strict)
         return _series(self.name, target, values)

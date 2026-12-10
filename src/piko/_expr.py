@@ -442,6 +442,16 @@ class Expr:
             "shift", self, n, _into_expr(fill_value, strings_as_columns=False)
         )
 
+    def diff(self, n: int | Expr = 1, null_behavior: str = "ignore") -> Expr:
+        """Subtract the value at a signed row offset."""
+        if null_behavior not in ("ignore", "drop"):
+            raise ValueError("diff null_behavior must be 'ignore' or 'drop'")
+        return Expr("diff", self, _into_expr(n), null_behavior)
+
+    def pct_change(self, n: int | Expr = 1) -> Expr:
+        """Return the relative change from the value at a signed row offset."""
+        return Expr("pct_change", self, _into_expr(n))
+
     def cum_sum(self, *, reverse: bool = False) -> Expr:
         return Expr("cum_sum", self, reverse)
 

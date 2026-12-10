@@ -416,6 +416,18 @@ result = frame.with_columns(
 )
 ```
 
+`diff(n=1, null_behavior="ignore")` subtracts the value `n` rows earlier.
+Negative offsets look ahead. With `null_behavior="drop"`, the result drops
+the leading or trailing rows that have no partner. A null at either paired
+position gives a null difference. In Piko, an offset that trims every row
+returns an empty result.
+
+`pct_change(n=1)` computes `(current - previous) / previous` at the same
+positional offset and returns Float64. Nulls at either position produce
+nulls. Division by zero yields infinity or NaN. Use a fill strategy before
+computing changes when missing observations should carry the last value.
+Both operations are also available on Series.
+
 `shift(n=1, fill_value=None)` supports positive and negative offsets.
 `cum_sum(reverse=False)` skips nulls while preserving their positions.
 `rank(method="average", descending=False)` supports average, dense, min,

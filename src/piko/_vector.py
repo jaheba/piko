@@ -10,7 +10,7 @@ from piko._expr import (
     _contains_op,
     lit,
 )
-from piko._order import _ordered, _sort_indices
+from piko._order import _changes, _ordered, _sort_indices
 from piko._schema import (
     _LIST_DTYPES,
     _cell_key,
@@ -26,6 +26,7 @@ _ORDERED = (
     "sort_values",
     "fill_strategy",
 )
+_CHANGES = ("diff", "pct_change")
 _ELEMENTWISE = (
     *_HORIZONTAL,
     "coalesce",
@@ -52,6 +53,7 @@ def _special(expr):
             and _contains_op(expr._args[0], _REDUCTIONS)
         )
         or op in _ORDERED
+        or op in _CHANGES
         or op in _ELEMENTWISE
         or op in ("over", "filter_values", "replace")
         or op.startswith(("str_", "dt_", "list_"))
@@ -62,7 +64,10 @@ def _special(expr):
 def _scalar(expr):
     if expr._op in _REDUCTIONS:
         return True
-    if expr._op in ("col", "over", "filter_values") or expr._op in _ORDERED:
+    if expr._op in ("col", "over", "filter_values") or expr._op in (
+        *_ORDERED,
+        *_CHANGES,
+    ):
         return False
     return all(_scalar(arg) for arg in expr._args if isinstance(arg, Expr))
 
@@ -148,6 +153,13 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         evaluate(child, columns, schema, height, schema_only=schema_only)
         for child in children
     ]
+    if op in _CHANGES:
+        source, offset = operands
+        dtype, values = _changes(
+            expr, source[0], source[1], offset[1], schema_only=schema_only
+        )
+        scalar = source[2] and (op != "diff" or args[2] != "drop")
+        return dtype, values, scalar
     if op == "replace":
         source, old, new, default = operands
         # The replacement table has its own length. Only the source and fallback align by row.

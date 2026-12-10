@@ -1,6 +1,6 @@
 """Stable ordering of row indices for frames, expressions, and windows."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable, cast  # noqa: UP035
 
 from piko._schema import (
@@ -142,6 +142,70 @@ def _fill_strategy(dtype, values, strategy, limit):
                 choose = min if strategy == "min" else max
                 fill = choose(ordered or present, key=_order_key)
     return dtype, [fill if value is None else value for value in values]
+
+
+def _temporal_number(value, dtype):
+    if dtype == "Date":
+        return (value - date(1970, 1, 1)).days
+    if dtype == "Datetime":
+        tz = None if value.tzinfo is None else timezone(timedelta(0))
+        value = value - datetime(1970, 1, 1, tzinfo=tz)
+    return (
+        value.days * 86_400 + value.seconds
+    ) * 1_000_000 + value.microseconds
+
+
+def _changes(expr, dtype, values, offsets, *, schema_only):
+    from piko._eval import _binary_type, _eager_arithmetic
+
+    op, args = expr._op, expr._args
+    difference = op == "diff"
+    if difference:
+        output = _binary_type("sub", dtype, dtype)
+    else:
+        if dtype not in (
+            *_NUMERIC_TYPES,
+            "Null",
+            "Date",
+            "Datetime",
+            "Duration",
+        ):
+            raise TypeError(f"pct_change does not accept {dtype}")
+        output = "Float64"
+    if schema_only:
+        return output, []
+    if len(offsets) != 1:
+        raise ValueError(f"{op} requires a single offset")
+    n = offsets[0]
+    if n is None and not difference:
+        return output, [None] * len(values)
+    if type(n) is not int:
+        raise TypeError(f"{op} requires an integer offset")
+
+    drop = difference and args[2] == "drop"
+    rows = (
+        range(max(0, n), len(values) + min(0, n))
+        if drop
+        else range(len(values))
+    )
+    result = []
+    for i in rows:
+        current = values[i]
+        previous = values[i - n] if 0 <= i - n < len(values) else None
+        if current is None or previous is None:
+            result.append(None)
+        elif difference:
+            result.append(_eager_arithmetic("sub", current, previous, output))
+        else:
+            if dtype in ("Date", "Datetime", "Duration"):
+                current = _temporal_number(current, dtype)
+                previous = _temporal_number(previous, dtype)
+            # Use IEEE division so a zero denominator yields a signed infinity
+            # or NaN, including when both observations are zero.
+            result.append(
+                _eager_arithmetic("div", current - previous, previous, output)
+            )
+    return output, result
 
 
 def _ordered(expr, operands, arrays):
