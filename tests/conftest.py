@@ -5,4 +5,4 @@ import pytest
 
 @pytest.fixture
 def piko():
-    return import_module('piko')
+    return import_module("piko")

@@ -8,19 +8,19 @@ import piko as pk
 
 orders = pk.DataFrame(
     {
-        'country': ['GB', 'DE', 'GB'],
-        'status': ['paid', 'refunded', 'paid'],
-        'amount': [12, 50, 15],
+        "country": ["GB", "DE", "GB"],
+        "status": ["paid", "refunded", "paid"],
+        "amount": [12, 50, 15],
     }
 )
 result = (
-    orders.filter(pk.col('status').eq('paid'))
-    .group_by('country')
-    .agg(revenue=pk.col('amount').sum())
-    .sort('revenue', descending=True)
+    orders.filter(pk.col("status").eq("paid"))
+    .group_by("country")
+    .agg(revenue=pk.col("amount").sum())
+    .sort("revenue", descending=True)
     .rows()
 )
-assert result == [{'country': 'GB', 'revenue': 27}]
+assert result == [{"country": "GB", "revenue": 27}]
 ```
 
 Frames accept a dictionary of equal-length lists or tuples. A column holds one type and can contain `None`.

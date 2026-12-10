@@ -5,193 +5,209 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_RESULTS = {
-    'invoice_reconciliation': [
-        {'invoice': 'B', 'delta_cents': 250},
-        {'invoice': 'C', 'delta_cents': -100},
+    "invoice_reconciliation": [
+        {"invoice": "B", "delta_cents": 250},
+        {"invoice": "C", "delta_cents": -100},
     ],
-    'ticket_triage': [
-        {'ticket': 'T5', 'severity': 4, 'age_hours': 36},
-        {'ticket': 'T2', 'severity': 4, 'age_hours': 30},
-        {'ticket': 'T1', 'severity': 2, 'age_hours': 48},
+    "ticket_triage": [
+        {"ticket": "T5", "severity": 4, "age_hours": 36},
+        {"ticket": "T2", "severity": 4, "age_hours": 30},
+        {"ticket": "T1", "severity": 2, "age_hours": 48},
     ],
-    'tool_costs': [
-        {'tool': 'search', 'cost_cents': 15, 'calls': 5, 'cents_per_call': 3.0},
-        {'tool': 'extract', 'cost_cents': 4, 'calls': 1, 'cents_per_call': 4.0},
+    "tool_costs": [
+        {
+            "tool": "search",
+            "cost_cents": 15,
+            "calls": 5,
+            "cents_per_call": 3.0,
+        },
+        {
+            "tool": "extract",
+            "cost_cents": 4,
+            "calls": 1,
+            "cents_per_call": 4.0,
+        },
     ],
-    'model_evals': [
-        {'model': 'large', 'mean_score': 1.0},
-        {'model': 'small', 'mean_score': 0.75},
+    "model_evals": [
+        {"model": "large", "mean_score": 1.0},
+        {"model": "small", "mean_score": 0.75},
     ],
-    'latency_regressions': [{'endpoint': '/search', 'latency_ratio': 1.6}],
-    'stock_reorders': [{'sku': 'cable', 'reorder_units': 7}],
-    'missing_evidence': [
-        {'claim': 'B', 'source_url': None, 'quote': 'Excerpt B'},
-        {'claim': 'C', 'source_url': 'https://example.test/c', 'quote': None},
+    "latency_regressions": [{"endpoint": "/search", "latency_ratio": 1.6}],
+    "stock_reorders": [{"sku": "cable", "reorder_units": 7}],
+    "missing_evidence": [
+        {"claim": "B", "source_url": None, "quote": "Excerpt B"},
+        {"claim": "C", "source_url": "https://example.test/c", "quote": None},
     ],
-    'failed_runs': [
-        {'workflow': 'extract', 'failed_seconds': 60},
-        {'workflow': 'sync', 'failed_seconds': 35},
+    "failed_runs": [
+        {"workflow": "extract", "failed_seconds": 60},
+        {"workflow": "sync", "failed_seconds": 35},
     ],
-    'normalized_expenses': [
-        {'category': 'compute', 'total_usd': 110.0},
-        {'category': 'storage', 'total_usd': 10.0},
+    "normalized_expenses": [
+        {"category": "compute", "total_usd": 110.0},
+        {"category": "storage", "total_usd": 10.0},
     ],
-    'search_evidence': [
-        {'document': 'doc-a', 'score': 0.875},
-        {'document': 'doc-b', 'score': 0.8125},
+    "search_evidence": [
+        {"document": "doc-a", "score": 0.875},
+        {"document": "doc-b", "score": 0.8125},
     ],
 }
 
 
-@pytest.mark.parametrize('name', EXAMPLE_RESULTS)
+@pytest.mark.parametrize("name", EXAMPLE_RESULTS)
 def test_agent_workflow(name):
-    result = runpy.run_path(str(ROOT / 'examples' / f'{name}.py'))['result']
+    result = runpy.run_path(str(ROOT / "examples" / f"{name}.py"))["result"]
     assert result == EXAMPLE_RESULTS[name]
 
 
 def test_select_and_filter(piko):
     scores = [10, None, 5]
-    frame = piko.DataFrame({'name': ['Ada', 'Lin', 'Sam'], 'score': scores})
+    frame = piko.DataFrame({"name": ["Ada", "Lin", "Sam"], "score": scores})
     scores[0] = 0
 
     result = frame.filter(
-        piko.col('score').ge(5) & ~piko.col('score').is_null()
-    ).select('name', (piko.col('score') / 10).alias('normalized'))
+        piko.col("score").ge(5) & ~piko.col("score").is_null()
+    ).select("name", (piko.col("score") / 10).alias("normalized"))
 
     assert result.rows() == [
-        {'name': 'Ada', 'normalized': 1.0},
-        {'name': 'Sam', 'normalized': 0.5},
+        {"name": "Ada", "normalized": 1.0},
+        {"name": "Sam", "normalized": 0.5},
     ]
-    assert result.schema() == {'name': 'String', 'normalized': 'Float64'}
-    assert frame.head(1).rows() == [{'name': 'Ada', 'score': 10}]
+    assert result.schema() == {"name": "String", "normalized": "Float64"}
+    assert frame.head(1).rows() == [{"name": "Ada", "score": 10}]
 
 
 def test_with_columns_and_empty_schema(piko):
-    frame = piko.DataFrame({'a': (1, 2), 'b': [2, 4]})
+    frame = piko.DataFrame({"a": (1, 2), "b": [2, 4]})
     result = frame.with_columns(
-        (piko.col('a') + 1).alias('a'), (piko.col('a') * piko.col('b')).alias('c')
+        (piko.col("a") + 1).alias("a"),
+        (piko.col("a") * piko.col("b")).alias("c"),
     )
-    empty = result.head(0).select('a', 'c')
+    empty = result.head(0).select("a", "c")
 
-    assert result.rows() == [{'a': 2, 'b': 2, 'c': 2}, {'a': 3, 'b': 4, 'c': 8}]
+    assert result.rows() == [
+        {"a": 2, "b": 2, "c": 2},
+        {"a": 3, "b": 4, "c": 8},
+    ]
     assert empty.rows() == []
-    assert empty.schema() == {'a': 'Int64', 'c': 'Int64'}
+    assert empty.schema() == {"a": "Int64", "c": "Int64"}
 
 
 def test_comparisons_and_null_logic(piko):
-    frame = piko.DataFrame({'n': [1, 2, None], 'b': [False, True, None]})
+    frame = piko.DataFrame({"n": [1, 2, None], "b": [False, True, None]})
     result = frame.select(
-        piko.col('n').lt(2).alias('lt'),
-        piko.col('n').le(2).alias('le'),
-        piko.col('n').gt(1).alias('gt'),
-        piko.col('n').ne(1).alias('ne'),
-        piko.col('n').eq(1).alias('eq'),
-        (piko.col('b') & None).alias('and'),
-        (piko.col('b') | None).alias('or'),
-        piko.col('b').is_null().alias('null'),
+        piko.col("n").lt(2).alias("lt"),
+        piko.col("n").le(2).alias("le"),
+        piko.col("n").gt(1).alias("gt"),
+        piko.col("n").ne(1).alias("ne"),
+        piko.col("n").eq(1).alias("eq"),
+        (piko.col("b") & None).alias("and"),
+        (piko.col("b") | None).alias("or"),
+        piko.col("b").is_null().alias("null"),
     )
 
     assert result.rows() == [
         {
-            'lt': True,
-            'le': True,
-            'gt': False,
-            'ne': False,
-            'eq': True,
-            'and': False,
-            'or': None,
-            'null': False,
+            "lt": True,
+            "le": True,
+            "gt": False,
+            "ne": False,
+            "eq": True,
+            "and": False,
+            "or": None,
+            "null": False,
         },
         {
-            'lt': False,
-            'le': True,
-            'gt': True,
-            'ne': True,
-            'eq': False,
-            'and': None,
-            'or': True,
-            'null': False,
+            "lt": False,
+            "le": True,
+            "gt": True,
+            "ne": True,
+            "eq": False,
+            "and": None,
+            "or": True,
+            "null": False,
         },
         {
-            'lt': None,
-            'le': None,
-            'gt': None,
-            'ne': None,
-            'eq': None,
-            'and': None,
-            'or': None,
-            'null': True,
+            "lt": None,
+            "le": None,
+            "gt": None,
+            "ne": None,
+            "eq": None,
+            "and": None,
+            "or": None,
+            "null": True,
         },
     ]
 
 
 def test_group_by(piko):
     frame = piko.DataFrame(
-        {'country': ['GB', 'DE', 'GB', None], 'amount': [4, 9, 6, None]}
+        {"country": ["GB", "DE", "GB", None], "amount": [4, 9, 6, None]}
     )
-    grouped = frame.group_by('country').agg(
-        revenue=piko.col('amount').sum(),
-        average=piko.col('amount').mean(),
-        adjusted=piko.col('amount').sum() - 1,
+    grouped = frame.group_by("country").agg(
+        revenue=piko.col("amount").sum(),
+        average=piko.col("amount").mean(),
+        adjusted=piko.col("amount").sum() - 1,
     )
-    empty = frame.head(0).group_by('country').agg(revenue=piko.col('amount').sum())
+    empty = (
+        frame.head(0).group_by("country").agg(revenue=piko.col("amount").sum())
+    )
 
     assert grouped.rows() == [
-        {'country': 'GB', 'revenue': 10, 'average': 5.0, 'adjusted': 9},
-        {'country': 'DE', 'revenue': 9, 'average': 9.0, 'adjusted': 8},
-        {'country': None, 'revenue': 0, 'average': None, 'adjusted': -1},
+        {"country": "GB", "revenue": 10, "average": 5.0, "adjusted": 9},
+        {"country": "DE", "revenue": 9, "average": 9.0, "adjusted": 8},
+        {"country": None, "revenue": 0, "average": None, "adjusted": -1},
     ]
     assert empty.rows() == []
-    assert empty.schema() == {'country': 'String', 'revenue': 'Int64'}
+    assert empty.schema() == {"country": "String", "revenue": "Int64"}
 
 
 def test_sort_stability_and_exact_names(piko):
     frame = piko.DataFrame(
         {
-            '*': [None, 1, 1, 2, 2],
-            '^x$': ['a', 'b', 'c', 'd', 'e'],
-            'second': [0, 1, 1, 0, 1],
+            "*": [None, 1, 1, 2, 2],
+            "^x$": ["a", "b", "c", "d", "e"],
+            "second": [0, 1, 1, 0, 1],
         }
     )
-    result = frame.sort('*', 'second', descending=True).select('^x$', '*')
+    result = frame.sort("*", "second", descending=True).select("^x$", "*")
 
     assert result.rows() == [
-        {'^x$': 'e', '*': 2},
-        {'^x$': 'd', '*': 2},
-        {'^x$': 'b', '*': 1},
-        {'^x$': 'c', '*': 1},
-        {'^x$': 'a', '*': None},
+        {"^x$": "e", "*": 2},
+        {"^x$": "d", "*": 2},
+        {"^x$": "b", "*": 1},
+        {"^x$": "c", "*": 1},
+        {"^x$": "a", "*": None},
     ]
 
 
 def test_exports_all_rows(piko):
-    frame = piko.DataFrame({'a': list(range(150))})
-    rows = [{'a': i} for i in range(150)]
+    frame = piko.DataFrame({"a": list(range(150))})
+    rows = [{"a": i} for i in range(150)]
 
     assert frame.rows() == rows
     assert frame.to_dicts() == rows
 
 
 def test_validation(piko):
-    frame = piko.DataFrame({'a': [1]})
+    frame = piko.DataFrame({"a": [1]})
 
-    with pytest.raises(ValueError, match='same length'):
-        piko.DataFrame({'a': [1], 'b': []})
-    with pytest.raises(ValueError, match='mixed types'):
-        piko.DataFrame({'a': [1, 'x']})
-    with pytest.raises(ValueError, match='unknown column'):
-        frame.select('missing')
-    with pytest.raises(TypeError, match='filter expects a Piko expression'):
-        frame.filter(piko.col('a') == 1)
-    with pytest.raises(TypeError, match='Boolean expression'):
-        frame.filter(piko.col('a'))
-    with pytest.raises(ValueError, match=r'needs sum\(\) or mean\(\)'):
-        frame.group_by('a').agg(values=piko.col('a'))
-    with pytest.raises(ValueError, match='duplicate output'):
-        frame.select('a', piko.col('a'))
-    with pytest.raises(TypeError, match='cannot apply add'):
-        frame.select(piko.col('a') + 'x')
-    with pytest.raises(OverflowError, match='signed 64 bits'):
-        frame.select(piko.col('a') + (2**63 - 1))
-    with pytest.raises(TypeError, match='must be a list or tuple'):
-        piko.DataFrame({'a': range(10)})
+    with pytest.raises(ValueError, match="same length"):
+        piko.DataFrame({"a": [1], "b": []})
+    with pytest.raises(ValueError, match="mixed types"):
+        piko.DataFrame({"a": [1, "x"]})
+    with pytest.raises(ValueError, match="unknown column"):
+        frame.select("missing")
+    with pytest.raises(TypeError, match="filter expects a Piko expression"):
+        frame.filter(piko.col("a") == 1)
+    with pytest.raises(TypeError, match="Boolean expression"):
+        frame.filter(piko.col("a"))
+    with pytest.raises(ValueError, match=r"needs sum\(\) or mean\(\)"):
+        frame.group_by("a").agg(values=piko.col("a"))
+    with pytest.raises(ValueError, match="duplicate output"):
+        frame.select("a", piko.col("a"))
+    with pytest.raises(TypeError, match="cannot apply add"):
+        frame.select(piko.col("a") + "x")
+    with pytest.raises(OverflowError, match="signed 64 bits"):
+        frame.select(piko.col("a") + (2**63 - 1))
+    with pytest.raises(TypeError, match="must be a list or tuple"):
+        piko.DataFrame({"a": range(10)})

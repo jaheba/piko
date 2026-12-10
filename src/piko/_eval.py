@@ -9,65 +9,69 @@ from piko._schema import Columns, Scalar, _check_int, _scalar_type
 _Reader = Callable[[Columns, int | list[int]], Scalar]
 _NumericReader = Callable[[Columns, int], int | float | None]
 
-_COMPARISONS = ('eq', 'ne', 'lt', 'le', 'gt', 'ge')
+_COMPARISONS = ("eq", "ne", "lt", "le", "gt", "ge")
 
 # All-null columns can participate in arithmetic and numeric reductions.
-_NUMERIC = ('Int64', 'Float64', 'Null')
+_NUMERIC = ("Int64", "Float64", "Null")
 
 
 def _binary_type(op: str, left: str, right: str) -> str:
     """Resolve the result dtype or reject incompatible operand dtypes."""
-    if op in ('and', 'or'):
-        if left in ('Boolean', 'Null') and right in ('Boolean', 'Null'):
-            return 'Boolean'
+    if op in ("and", "or"):
+        if left in ("Boolean", "Null") and right in ("Boolean", "Null"):
+            return "Boolean"
     elif op in _COMPARISONS:
         if (
             left == right
-            or 'Null' in (left, right)
+            or "Null" in (left, right)
             or (left in _NUMERIC and right in _NUMERIC)
         ):
-            return 'Boolean'
-    elif op in ('add', 'sub', 'mul', 'div') and left in _NUMERIC and right in _NUMERIC:
-        if op == 'div' or 'Float64' in (left, right):
-            return 'Float64'
-        if 'Int64' in (left, right):
-            return 'Int64'
-        return 'Null'
-    raise TypeError(f'cannot apply {op} to {left} and {right}')
+            return "Boolean"
+    elif (
+        op in ("add", "sub", "mul", "div")
+        and left in _NUMERIC
+        and right in _NUMERIC
+    ):
+        if op == "div" or "Float64" in (left, right):
+            return "Float64"
+        if "Int64" in (left, right):
+            return "Int64"
+        return "Null"
+    raise TypeError(f"cannot apply {op} to {left} and {right}")
 
 
 def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
     """Apply a validated binary operation to two scalar values."""
     # A decisive Boolean operand takes precedence over null propagation.
-    if op == 'and' and (left is False or right is False):
+    if op == "and" and (left is False or right is False):
         return False
-    if op == 'or' and (left is True or right is True):
+    if op == "or" and (left is True or right is True):
         return True
     if left is None or right is None:
         return None
 
     # Compilation validates the operand pair before these operators run.
-    if op == 'add':
+    if op == "add":
         result = left + right  # type: ignore
-    elif op == 'sub':
+    elif op == "sub":
         result = left - right  # type: ignore
-    elif op == 'mul':
+    elif op == "mul":
         result = left * right  # type: ignore
-    elif op == 'div':
+    elif op == "div":
         return left / right  # type: ignore
-    elif op == 'eq':
+    elif op == "eq":
         return left == right
-    elif op == 'ne':
+    elif op == "ne":
         return left != right
-    elif op == 'lt':
+    elif op == "lt":
         return left < right  # type: ignore
-    elif op == 'le':
+    elif op == "le":
         return left <= right  # type: ignore
-    elif op == 'gt':
+    elif op == "gt":
         return left > right  # type: ignore
-    elif op == 'ge':
+    elif op == "ge":
         return left >= right  # type: ignore
-    elif op == 'and':
+    elif op == "and":
         return left and right
     else:
         return left or right
@@ -85,14 +89,14 @@ def _reduce(
     dtype: str,
 ) -> int | float | None:
     """Reduce the non-null values read from the rows in a group."""
-    total = 0.0 if dtype == 'Float64' else 0
+    total = 0.0 if dtype == "Float64" else 0
     count = 0
     for row in rows:
         value = read(columns, row)
         if value is not None:
             total += value
             count += 1
-    if op == 'mean':
+    if op == "mean":
         return total / count if count else None
     if type(total) is int:
         return _check_int(total)
@@ -109,46 +113,46 @@ def _compile(
     """
     op = expr._op
     args = expr._args
-    if op == 'col':
+    if op == "col":
         name = cast(str, args[0])
         if name not in schema:
             raise ValueError(
-                f'unknown column {name!r}. Available columns: {list(schema)}'
+                f"unknown column {name!r}. Available columns: {list(schema)}"
             )
         if grouped:
-            raise ValueError(f'column {name!r} in agg() needs sum() or mean()')
+            raise ValueError(f"column {name!r} in agg() needs sum() or mean()")
 
         def read_column(columns: Columns, row: int) -> Scalar:
             return columns[name][row]
 
         # A column reference can only be evaluated in row mode.
-        return schema[name], cast('_Reader', read_column)
-    if op == 'lit':
-        value = cast('Scalar', args[0])
+        return schema[name], cast("_Reader", read_column)
+    if op == "lit":
+        value = cast("Scalar", args[0])
         return _scalar_type(value), lambda columns, row: value
-    if op == 'alias':
+    if op == "alias":
         return _compile(cast(Expr, args[0]), schema, grouped)
-    if op in ('sum', 'mean'):
+    if op in ("sum", "mean"):
         if not grouped:
-            raise ValueError(f'{op}() requires group_by().agg()')
+            raise ValueError(f"{op}() requires group_by().agg()")
         dtype, read = _compile(cast(Expr, args[0]), schema)
         if dtype not in _NUMERIC:
-            raise TypeError(f'{op}() requires a numeric expression')
-        dtype = 'Float64' if op == 'mean' or dtype == 'Float64' else 'Int64'
-        read_number = cast('_NumericReader', read)
+            raise TypeError(f"{op}() requires a numeric expression")
+        dtype = "Float64" if op == "mean" or dtype == "Float64" else "Int64"
+        read_number = cast("_NumericReader", read)
 
         def read_group(columns: Columns, rows: list[int]) -> Scalar:
             return _reduce(op, read_number, columns, rows, dtype)
 
-        return dtype, cast('_Reader', read_group)
-    if op == 'not':
+        return dtype, cast("_Reader", read_group)
+    if op == "not":
         dtype, read = _compile(cast(Expr, args[0]), schema, grouped)
-        if dtype not in ('Boolean', 'Null'):
-            raise TypeError(f'cannot invert {dtype}')
-        return 'Boolean', lambda columns, row: _invert(read(columns, row))
-    if op == 'is_null':
+        if dtype not in ("Boolean", "Null"):
+            raise TypeError(f"cannot invert {dtype}")
+        return "Boolean", lambda columns, row: _invert(read(columns, row))
+    if op == "is_null":
         _, read = _compile(cast(Expr, args[0]), schema, grouped)
-        return 'Boolean', lambda columns, row: read(columns, row) is None
+        return "Boolean", lambda columns, row: read(columns, row) is None
     left_type, left = _compile(cast(Expr, args[0]), schema, grouped)
     right_type, right = _compile(cast(Expr, args[1]), schema, grouped)
     dtype = _binary_type(op, left_type, right_type)

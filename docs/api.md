@@ -145,13 +145,13 @@ the grouping and aggregation schema.
 ```python
 import piko as pk
 
-frame = pk.DataFrame({'team': ['b', 'a', 'b'], 'score': [2, None, 4]})
-result = frame.group_by('team').agg(
-    total=pk.col('score').sum(),
-    average=pk.col('score').mean(),
+frame = pk.DataFrame({"team": ["b", "a", "b"], "score": [2, None, 4]})
+result = frame.group_by("team").agg(
+    total=pk.col("score").sum(),
+    average=pk.col("score").mean(),
 )
 assert result.to_dicts() == [
-    {'team': 'b', 'total': 6, 'average': 3.0},
-    {'team': 'a', 'total': 0, 'average': None},
+    {"team": "b", "total": 6, "average": 3.0},
+    {"team": "a", "total": 0, "average": None},
 ]
 ```
