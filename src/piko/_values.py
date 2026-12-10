@@ -8,6 +8,7 @@ from piko._expr import _HORIZONTAL, _output_name
 from piko._schema import (
     _DTYPES,
     _NUMERIC_TYPES,
+    _TEXT_TYPES,
     Struct,
     _cell_key,
     _check_int,
@@ -17,6 +18,7 @@ from piko._schema import (
     _promote_cell,
     _scalar_type,
     _struct_fields,
+    _text_value,
     _valid_dtype,
 )
 
@@ -139,38 +141,6 @@ def _replace_values(
         else:
             raise ValueError("incomplete mapping for replace_strict")
     return output, result
-
-
-def _text_value(value):
-    if isinstance(value, datetime):
-        return value.isoformat(" ", "microseconds")
-    if isinstance(value, float):
-        if isnan(value):
-            return "NaN"
-        mantissa, marker, exponent = str(value).partition("e")
-        # Match the exponent spelling used when Polars casts a float to text.
-        if marker:
-            if int(exponent) == -5:
-                sign = "-" if mantissa.startswith("-") else ""
-                return sign + "0.0000" + mantissa.lstrip("-").replace(".", "")
-            return (
-                mantissa
-                + "e"
-                + ("+" if exponent.startswith("+") else "")
-                + str(int(exponent))
-            )
-    return _cast(value, "String")
-
-
-_TEXT_TYPES = (
-    "Boolean",
-    "Int64",
-    "Float64",
-    "String",
-    "Date",
-    "Datetime",
-    "Null",
-)
 
 
 def _horizontal_boolean(op, types, arrays):
@@ -328,8 +298,6 @@ def _elementwise(expr, operands, arrays):
                     if candidate is not None:
                         value = candidate
                         break
-            if output == "String" and value is not None:
-                value = _text_value(value)
             result.append(_promote_cell(value, output))
         return output, result
     if op == "cast":

@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 from tests._assertions import error_message
 
 
@@ -844,4 +846,103 @@ def test_gather_reports_invalid_indices_without_a_fallback(piko):
     )
     assert "positive integer step" in error_message(
         ValueError, lambda: frame.gather_every(0)
+    )
+
+
+def test_relaxed_diagonal_concat_reads_schema_evolution(pk):
+    first = pk.DataFrame(
+        {
+            "id": [1, 2],
+            "label": [10, 20],
+            "arrived": [date(2025, 1, 1), None],
+            "items": [[{"sku": 10, "count": 1}], None],
+        }
+    )
+    second = pk.DataFrame(
+        {
+            "id": [3.5],
+            "label": ["backorder"],
+            "arrived": [datetime(2025, 1, 2, 1)],
+            "items": [[{"sku": "A", "count": 2, "staged": True}]],
+            "verified": [True],
+        }
+    )
+    result = pk.concat((first, second), how="diagonal_relaxed")
+    assert result.columns == ["id", "label", "arrived", "items", "verified"]
+    assert result.rows() == [
+        (
+            1.0,
+            "10",
+            datetime(2025, 1, 1),
+            [{"sku": "10", "count": 1, "staged": None}],
+            None,
+        ),
+        (2.0, "20", None, None, None),
+        (
+            3.5,
+            "backorder",
+            datetime(2025, 1, 2, 1),
+            [{"sku": "A", "count": 2, "staged": True}],
+            True,
+        ),
+    ]
+    assert first["label"].to_list() == [10, 20]
+
+
+def test_aligned_concat_joins_multiple_tables_in_key_order(pk):
+    sales = pk.DataFrame(
+        {"team": ["east", "west"], "day": [1, 1], "revenue": [5, 7]}
+    )
+    costs = pk.DataFrame(
+        {"day": [2, 1], "team": ["east", "west"], "cost": [2, 4]}
+    )
+    goals = pk.DataFrame(
+        {"team": ["west", "east"], "day": [1, 2], "target": [8, 3]}
+    )
+    frames = [sales, costs, goals]
+
+    assert pk.concat(frames, how="align").rows() == [
+        ("east", 1, 5, None, None),
+        ("east", 2, None, 2, 3),
+        ("west", 1, 7, 4, 8),
+    ]
+    assert pk.concat(frames, how="align_left").rows() == [
+        ("east", 1, 5, None, None),
+        ("west", 1, 7, 4, 8),
+    ]
+    assert pk.concat(frames, how="align_inner").rows() == [
+        ("west", 1, 7, 4, 8),
+    ]
+    assert pk.concat(frames, how="align_right").rows() == [
+        ("east", 2, None, 2, 3),
+        ("west", 1, 7, 4, 8),
+    ]
+
+
+def test_vertical_stack_for_series_and_dataframes(pk):
+    first = pk.Series("source", [1, None], dtype=pk.Int64)
+    second = pk.Series("next", [3], dtype=pk.Int64)
+    result = pk.concat(series for series in (first, second))
+    assert result.name == "source"
+    assert result.dtype == pk.Int64
+    assert result.to_list() == [1, None, 3]
+    assert first.to_frame().vstack(
+        second.alias("source").to_frame()
+    ).rows() == [(1,), (None,), (3,)]
+    assert first.to_list() == [1, None]
+
+
+def test_aligned_concat_requires_keys_and_unambiguous_output_columns(piko):
+    first = piko.DataFrame({"id": [1], "amount": [1]})
+    second = piko.DataFrame({"id": [1], "amount": [2]})
+    third = piko.DataFrame({"id": [1], "other": [3]})
+    assert "duplicate non-key column" in error_message(
+        ValueError,
+        lambda: piko.concat([first, second, third], how="align_full"),
+    )
+    assert "at least one common column" in error_message(
+        ValueError,
+        lambda: piko.concat(
+            [first, piko.DataFrame({"name": ["x"]})], how="align"
+        ),
     )

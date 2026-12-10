@@ -769,3 +769,32 @@ def test_ranked_selection_matches_polars(piko, polars):
         )
 
     assert rank(piko) == rank(polars)
+
+
+def test_aligned_concat_duplicate_keys_matches_polars(piko, polars):
+    def align(api, how):
+        left = api.DataFrame({"batch": [2, 2, None, 1], "id": [1, 2, 3, 4]})
+        right = api.DataFrame(
+            {"batch": [2, 2, None, 3], "value": [10, 11, 12, 13]}
+        )
+        frame = api.concat([left, right], how=how)
+        return frame.columns, frame.rows()
+
+    for mode in ("align_full", "align_inner", "align_left", "align_right"):
+        assert align(piko, mode) == align(polars, mode)
+
+
+def test_diagonal_relaxed_concat_matches_polars(piko, polars):
+    def merge(api):
+        older = api.DataFrame({"id": [1], "quantity": [1], "location": [17]})
+        newer = api.DataFrame(
+            {"quantity": [1.25, 2.5], "location": ["remote", None]}
+        )
+        result = api.concat([older, newer], how="diagonal_relaxed")
+        return (
+            result.columns,
+            result.rows(),
+            [str(dtype) for dtype in result.dtypes],
+        )
+
+    assert merge(piko) == merge(polars)

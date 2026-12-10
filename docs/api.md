@@ -108,26 +108,45 @@ return independent copies of nested data.
 
 ### `concat(items, *, how="vertical") → DataFrame`
 
-Stack a non-empty iterable of frames. The result preserves frame order and row
-order. Typed empty frames contribute their schema and zero rows. `frames=` is
-also accepted as a keyword for the input iterable.
+Stack or align a non-empty iterable of frames. Stacking modes preserve frame
+and row order. Typed empty frames contribute their schema and zero rows.
+`frames=` is also accepted as a keyword for the input iterable.
 
 | `how` | Behavior |
 | --- | --- |
 | `"vertical"` (default) | Require identical ordered schemas. Leading schema-less empty frames let the first frame with a schema establish it. |
-| `"vertical_relaxed"` | Require identical ordered column names. A `Null` column takes the other type, and Boolean, integers, and floats promote in that order. The same rules apply to list elements. |
+| `"vertical_relaxed"` | Require identical ordered column names and promote compatible types. |
 | `"diagonal"` | Use the union of columns in first-seen order and fill missing values with nulls. Shared columns must have the same type. |
+| `"diagonal_relaxed"` | Use the union of columns and promote the types of shared columns. |
 | `"horizontal"` | Append columns from equal-height inputs in frame order. |
 | `"horizontal_extend"` | Append columns and pad shorter inputs with nulls up to the largest height. |
+| `"align"`, `"align_full"`, `"align_inner"`, `"align_left"`, `"align_right"` | Join horizontally on the column names common to all inputs. Sort rows by those keys and keep columns in first-seen order. `align` uses a full join. |
 
 Horizontal modes require distinct column names. A frame with no rows or
-columns can be included in either horizontal mode. An empty iterable or
-incompatible schemas raise `ValueError`.
+columns can be included in either horizontal mode. Alignment requires at
+least one common column and distinct output names outside the keys. Null key
+values stay unmatched. An empty iterable or incompatible schemas raise
+`ValueError`.
+
+In the relaxed modes, Null takes the other type, and Boolean, integers, and
+floats promote in that order. Text can absorb numbers, Booleans, dates, and
+datetimes. Dates combined with Datetime are converted to timezone-naive
+midnight. These rules also apply within lists and structs. Struct fields can
+be added, with nulls in earlier batches. Piko keeps temporal values typed
+when mixed with numbers and rejects incompatible schemas.
+
+Pass Series to the default `"vertical"` mode to concatenate equal-typed
+columns, using the name of the first Series.
 
 ### `hstack(columns) → DataFrame`
 
 Append columns from another DataFrame or a list or tuple of Series. Each added
 column must match the input height and have a distinct name.
+
+### `vstack(other) → DataFrame`
+
+Return a frame with the rows of `other` appended. Both frames must have the
+same ordered schema.
 
 ### `sum_horizontal(*, ignore_nulls=True)` and `mean_horizontal(*, ignore_nulls=True)`
 

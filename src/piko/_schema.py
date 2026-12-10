@@ -25,6 +25,7 @@ Datetime = "Datetime"
 Duration = "Duration"
 
 _DTYPES = (Boolean, Int64, Float64, String, Null, Date, Datetime, Duration)
+_TEXT_TYPES = (Boolean, Int64, Float64, String, Date, Datetime, Null)
 _ListOrderKey = tuple[tuple[int, Scalar | tuple], ...]
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
@@ -307,7 +308,7 @@ def _input_column(
 _NUMERIC_TYPES = (Boolean, Int64, Float64)
 
 
-def _relaxed_type(left: str, right: str) -> str | None:
+def _relaxed_type(left: str, right: str, *, widen_scalars=False) -> str | None:
     if left == right or right == Null:
         return left
     if left == Null:
@@ -316,8 +317,19 @@ def _relaxed_type(left: str, right: str) -> str | None:
         return _NUMERIC_TYPES[
             max(_NUMERIC_TYPES.index(left), _NUMERIC_TYPES.index(right))
         ]
+    if widen_scalars:
+        if (
+            String in (left, right)
+            and left in _TEXT_TYPES
+            and right in _TEXT_TYPES
+        ):
+            return String
+        if (left, right) in ((Date, Datetime), (Datetime, Date)):
+            return Datetime
     if _is_list(left) and _is_list(right):
-        inner = _relaxed_type(left[5:-1], right[5:-1])
+        inner = _relaxed_type(
+            left[5:-1], right[5:-1], widen_scalars=widen_scalars
+        )
         if inner is not None:
             return f"List({inner})"
     if _is_struct(left) and _is_struct(right):
@@ -326,12 +338,35 @@ def _relaxed_type(left: str, right: str) -> str | None:
         if len(other) > len(fields):
             fields, other = other, fields
         for name, dtype in other.items():
-            common = _relaxed_type(fields.get(name, Null), dtype)
+            common = _relaxed_type(
+                fields.get(name, Null), dtype, widen_scalars=widen_scalars
+            )
             if common is None:
                 return None
             fields[name] = common
         return Struct(fields)
     return None
+
+
+def _text_value(value):
+    if isinstance(value, datetime):
+        return value.isoformat(" ", "microseconds")
+    if isinstance(value, float):
+        if isnan(value):
+            return "NaN"
+        mantissa, marker, exponent = str(value).partition("e")
+        # Match the exponent spelling used when Polars casts a float to text.
+        if marker:
+            if int(exponent) == -5:
+                sign = "-" if mantissa.startswith("-") else ""
+                return sign + "0.0000" + mantissa.lstrip("-").replace(".", "")
+            return (
+                mantissa
+                + "e"
+                + ("+" if exponent.startswith("+") else "")
+                + str(int(exponent))
+            )
+    return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def _promote_cell(value: Cell, dtype: str) -> Cell:
@@ -348,6 +383,14 @@ def _promote_cell(value: Cell, dtype: str) -> Cell:
         return float(value)
     if dtype == Int64:
         return int(value)
+    if (
+        dtype == Datetime
+        and isinstance(value, date)
+        and not isinstance(value, datetime)
+    ):
+        return datetime(value.year, value.month, value.day)
+    if dtype == String and not isinstance(value, str):
+        return _text_value(value)
     return value
 
 
