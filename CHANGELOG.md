@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Build typed literals, combine columns with `concat_list()`, and use expressions for list positions and membership.
+- Compare DataFrames and Series with `equals()` and clean nulls and NaNs in eager operations.
+- Attach grouped list results or return groups in order with the `join` and `explode` window mappings.
+- Concatenate batches with changing schemas, align frames on common keys, and stack Series.
+- Gather rows and values by expression or stride, and rank them with `top_k()` and `bottom_k()`.
+- Chain conditional expressions, coalesce selectors, and compute row-wise Boolean tests, extrema, and text.
 - Upsample observations onto regular grids and fill interior gaps with interpolation.
 - Count value frequencies, identify duplicate rows, and split tables with `partition_by()`.
 - Match as-of joins on expressions and use fixed-duration string tolerances for temporal keys.
