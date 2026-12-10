@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "piko"
+version = "0.1.0"
+description = "A small dataframe library for CPython and Monty"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.package-data]
+piko = ["*.pyi", "py.typed"]
