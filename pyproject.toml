@@ -1,5 +1,5 @@
 [project]
-name = "piko"
+name = "piko-piko"
 version = "0.0.1"
 description = "A small dataframe library for CPython and Monty"
 readme = "README.md"
@@ -21,6 +21,9 @@ dev = [
 [build-system]
 requires = ["uv_build>=0.11.12,<0.12.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "piko"
 
 [tool.ruff]
 line-length = 79

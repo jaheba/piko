@@ -60,7 +60,7 @@ wheels = [
 ]
 
 [[package]]
-name = "piko"
+name = "piko-piko"
 version = "0.0.1"
 source = { editable = "." }
 
