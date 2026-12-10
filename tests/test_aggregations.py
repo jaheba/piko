@@ -1,4 +1,4 @@
-from math import isnan
+from math import copysign, isnan
 
 
 def test_existing_reductions_handle_nulls_and_empty_inputs(pk):
@@ -17,6 +17,34 @@ def test_existing_reductions_handle_nulls_and_empty_inputs(pk):
     assert grouped.rows() == [("a", 2, 2.0, 1, 2), ("b", 0, None, 0, 1)]
     empty = frame.head(0).group_by("team", maintain_order=True).agg(reductions)
     assert empty.schema == grouped.schema
+    assert empty.rows() == []
+
+
+def test_group_by_scalar_float_keeps_first_key_and_group_order(piko):
+    frame = piko.DataFrame(
+        {
+            "key": [None, float("nan"), -0.0, float("nan"), 0.0, None, 2.0],
+            "index": list(range(7)),
+        }
+    )
+
+    grouped = frame.group_by("key").agg("index")
+    empty = frame.head(0).group_by("key").agg("index")
+    null_group, nan_group, zero_group, other_group = grouped.rows()
+
+    assert null_group == (None, [0, 5])
+    assert isnan(nan_group[0]) and nan_group[1] == [1, 3]
+    assert copysign(1.0, zero_group[0]) == -1.0
+    assert zero_group == (0.0, [2, 4])
+    assert other_group == (2.0, [6])
+    assert (
+        empty.schema
+        == grouped.schema
+        == {
+            "key": piko.Float64,
+            "index": "List(Int64)",
+        }
+    )
     assert empty.rows() == []
 
 

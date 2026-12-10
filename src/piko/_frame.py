@@ -35,6 +35,8 @@ from piko._schema import (
     _column_type,
     _export_cell,
     _input_column,
+    _key_scalar,
+    _KeyScalar,
     _name,
     _row_key,
     _RowKey,
@@ -792,10 +794,23 @@ class GroupBy:
                 raise ValueError(f"duplicate output column {name!r}")
             schema[name], readers[name] = _compile_group(expr, frame._schema)
 
-        groups: dict[_RowKey, list[int]] = {}
+        groups: dict[_KeyScalar | _RowKey, list[int]] = {}
         keys = [frame._columns[name] for name in self._keys]
-        for i in range(frame._height):
-            groups.setdefault(_row_key(keys, i), []).append(i)
+        key_dtype = schema[self._keys[0]] if len(keys) == 1 else None
+        if key_dtype in _DTYPES:
+            # A single scalar needs no row tuple. Float keys still normalize NaNs.
+            normalize_nan = key_dtype == Float64
+            for i, value in enumerate(cast("list[Scalar]", keys[0])):
+                key = _key_scalar(value) if normalize_nan else value
+                group = groups.get(key)
+                if group is None:
+                    groups[key] = [i]
+                else:
+                    group.append(i)
+        else:
+            for i in range(frame._height):
+                groups.setdefault(_row_key(keys, i), []).append(i)
+
         data: Columns = {name: [] for name in schema}
         for rows in groups.values():
             # Use the first row's values rather than the normalized lookup key.
