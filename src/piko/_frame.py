@@ -834,6 +834,10 @@ class GroupBy:
         """Return the last value in each non-key column for every group."""
         return self._reduce_columns("last", _ignore_nulls_flag(ignore_nulls))
 
+    def n_unique(self) -> DataFrame:
+        """Count distinct values in each non-key column for every group."""
+        return self._reduce_columns("n_unique")
+
     def len(self, name: str | None = None) -> DataFrame:
         """Return the number of rows in each group."""
         return self.agg(row_count().alias("len" if name is None else name))

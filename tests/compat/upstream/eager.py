@@ -527,3 +527,19 @@ def test_agg_first_last_non_null_25405() -> None:
         }
     )
     assert_frame_equal(result, expected)
+
+
+def test_expr_n_unique_example() -> None:
+    df = pl.DataFrame({"x": [1, 1, 2, 2, 3], "y": [1, 1, 1, None, None]})
+    assert df.select(
+        pl.col("x").n_unique().alias("x_unique"),
+        pl.col("y").n_unique().alias("y_unique"),
+    ).to_dict(as_series=False) == {"x_unique": [3], "y_unique": [2]}
+
+
+def test_group_by_agg_n_unique_floats() -> None:
+    # tests proper dispatch
+    df = pl.DataFrame({"a": [1, 1, 3], "b": [1.0, 2.0, 2.0]})
+
+    out = df.group_by("a", maintain_order=True).agg([pl.col("b").n_unique()])
+    assert out["b"].to_list() == [2, 1]

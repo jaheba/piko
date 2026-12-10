@@ -4,7 +4,17 @@ from typing import cast
 
 from piko._schema import Scalar, _name
 
-_REDUCTIONS = ("sum", "mean", "count", "len", "min", "max", "first", "last")
+_REDUCTIONS = (
+    "sum",
+    "mean",
+    "count",
+    "len",
+    "min",
+    "max",
+    "first",
+    "last",
+    "n_unique",
+)
 
 
 def _ignore_nulls_flag(value: bool) -> bool:
@@ -143,6 +153,10 @@ class Expr:
     def count(self) -> Expr:
         """Count the non-null values in this expression."""
         return Expr("count", self)
+
+    def n_unique(self) -> Expr:
+        """Count distinct values, including null as a value."""
+        return Expr("n_unique", self)
 
 
 def col(name: str) -> Expr:

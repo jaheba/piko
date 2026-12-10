@@ -268,6 +268,13 @@ frame, preserving the expression's type. By default a null at the selected
 end is returned. Set `ignore_nulls=True` to choose the first or last non-null
 value. An empty column or a column with no eligible value returns null.
 
+### `Expr.n_unique() → Expr`
+
+Count distinct values in a group or the entire frame. Null counts as one
+distinct value, NaNs compare equal to one another, and positive and negative
+zero compare equal. Lists are compared element by element using the same
+rules. An empty column returns zero. The result has type Int64.
+
 ### `len() → Expr`
 
 Count all rows in a group or the entire frame, including rows with nulls. The
@@ -316,6 +323,11 @@ Return each group's smallest or largest value for every non-key column.
 Return the first or last value of each non-key column in every group. With
 `ignore_nulls=True`, each column skips its own nulls, so values can come
 from different rows of the group.
+
+### `n_unique() → DataFrame`
+
+Count the distinct values of each non-key column independently within
+each group, using the same rules as `Expr.n_unique()`.
 
 ### `len(name=None) → DataFrame`
 

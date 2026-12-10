@@ -68,6 +68,7 @@ def test_expression_aggregation(
         "max",
         "mean",
         "min",
+        "n_unique",
         "sum",
     }:
         request.node.add_marker(

@@ -160,3 +160,43 @@ def test_first_and_last_of_a_literal_on_an_empty_frame(pk):
     )
     assert result.rows() == [("constant", "constant")]
     assert result.schema == {"first": pk.String, "last": pk.String}
+
+
+def test_n_unique_counts_nulls_and_normalizes_floats_in_scalars_and_lists(pk):
+    nan = float("nan")
+    frame = pk.DataFrame(
+        {
+            "team": ["b", "b", "a", "a", "b", "b", "b", "b"],
+            "number": [nan, nan, None, None, -0.0, 0.0, None, None],
+            "items": [[None], [], None, None, [nan], [nan], [-0.0], [0.0]],
+        }
+    )
+    result = frame.select(
+        pk.col("number").n_unique(),
+        pk.col("items").n_unique(),
+        pk.col("number").is_null().n_unique().alias("null_states"),
+    )
+    assert result.rows() == [(3, 5, 2)]
+
+    grouped = frame.group_by("team", maintain_order=True).n_unique()
+    assert grouped.columns == ["team", "number", "items"]
+    assert grouped.rows() == [("b", 3, 4), ("a", 1, 1)]
+
+
+def test_n_unique_counts_literal_on_empty_frame_and_zero_for_empty_column(pk):
+    frame = pk.DataFrame({"team": ["a"], "value": [1]})
+    empty = frame.head(0)
+    result = empty.select(
+        pk.col("value").n_unique(),
+        pk.lit(None).n_unique().alias("constant"),
+    )
+    assert result.rows() == [(0, 1)]
+    grouped = empty.group_by("team").n_unique()
+    assert grouped.schema == frame.group_by("team").n_unique().schema
+    assert grouped.rows() == []
+
+
+def test_n_unique_uses_signed_count_dtype(piko):
+    frame = piko.DataFrame({"value": [1, 1, None]})
+    result = frame.select(piko.col("value").n_unique())
+    assert result.schema == {"value": piko.Int64}

@@ -10,7 +10,8 @@ Cell = Scalar | tuple[Scalar, ...]
 Value = Scalar | list[Scalar]
 Columns = dict[str, list[Cell]]
 _KeyScalar = Scalar | tuple[()]
-_RowKey = tuple[Scalar | tuple[_KeyScalar, ...], ...]
+_CellKey = Scalar | tuple[_KeyScalar, ...]
+_RowKey = tuple[_CellKey, ...]
 
 Boolean = "Boolean"
 Int64 = "Int64"
@@ -32,15 +33,18 @@ def _key_scalar(value: Scalar) -> _KeyScalar:
     return () if isinstance(value, float) and isnan(value) else value
 
 
+def _cell_key(value: Cell) -> _CellKey:
+    """Canonicalize NaNs in both scalar and list values for hashing."""
+    if isinstance(value, tuple):
+        return tuple(_key_scalar(item) for item in value)
+    return _key_scalar(value)
+
+
 def _row_key(columns: list[list[Cell]], row: int) -> _RowKey:
     """Build a hashable row key, preserving nulls for the caller to handle."""
-    key: list[Scalar | tuple[_KeyScalar, ...]] = []
+    key: list[_CellKey] = []
     for column in columns:
-        value = column[row]
-        if isinstance(value, tuple):
-            key.append(tuple(_key_scalar(item) for item in value))
-        else:
-            key.append(_key_scalar(value))
+        key.append(_cell_key(column[row]))
     return tuple(key)
 
 

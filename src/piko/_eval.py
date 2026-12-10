@@ -14,6 +14,7 @@ from piko._schema import (
     Cell,
     Columns,
     Scalar,
+    _cell_key,
     _check_int,
     _scalar_type,
 )
@@ -197,6 +198,15 @@ def _compile(
             return "Int64", lambda columns, rows: sum(
                 read(columns, row) is not None for row in cast("_Rows", rows)
             )
+        if op == "n_unique":
+            # A row-independent expression still contributes one value on an empty frame.
+            scalar = not _contains_op(operand, ("col",))
+
+            def count_distinct(columns: Columns, rows: int | _Rows) -> int:
+                indices = range(1) if scalar else cast("_Rows", rows)
+                return len({_cell_key(read(columns, row)) for row in indices})
+
+            return "Int64", count_distinct
         if op in ("min", "max"):
             return dtype, lambda columns, rows: _extremum(
                 op, read, columns, cast("_Rows", rows)
