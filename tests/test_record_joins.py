@@ -31,6 +31,42 @@ def test_from_dicts_infers_and_fills_missing_fields(pk):
     )
 
 
+def test_from_dicts_round_trips_list_columns(pk):
+    frame = pk.DataFrame({"tags": [[], ["one", None], None]})
+    records = frame.to_dicts()
+    restored = pk.from_dicts(records)
+    records[1]["tags"].append("two")
+    assert restored.rows() == frame.rows()
+    assert restored.schema == frame.schema
+
+    for batch in (
+        [],
+        [{}],
+        [{"tags": None}],
+        [{"tags": []}, {"tags": [None]}],
+    ):
+        typed = pk.from_dicts(batch, schema=frame.schema)
+        assert typed.schema == frame.schema
+        assert typed.rows() == [(record.get("tags"),) for record in batch]
+
+
+def test_from_dicts_validates_list_element_types(piko):
+    assert "expected List(String)" in error_message(
+        TypeError,
+        lambda: piko.from_dicts(
+            [{"tags": [1]}], schema={"tags": "List(String)"}
+        ),
+    )
+    assert "expected String" in error_message(
+        TypeError,
+        lambda: piko.from_dicts([{"tags": []}], schema={"tags": piko.String}),
+    )
+    assert "unknown type" in error_message(
+        ValueError,
+        lambda: piko.from_dicts([], schema={"tags": "List(Unknown)"}),
+    )
+
+
 def test_from_dicts_rejects_invalid_records(piko):
     assert "record 0 must be a dict" in error_message(
         TypeError, lambda: piko.from_dicts([1])

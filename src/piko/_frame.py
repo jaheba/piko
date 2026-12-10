@@ -1,7 +1,7 @@
 """Eager dataframes and grouped operations."""
 
-# Monty exposes Iterable through typing.
-from typing import Iterable, Literal, cast  # noqa: UP035
+# Monty exposes Callable and Iterable through typing.
+from typing import Callable, Iterable, Literal, cast  # noqa: UP035
 
 from piko._eval import (
     _compile,
@@ -34,6 +34,7 @@ from piko._join import (
 )
 from piko._schema import (
     _DTYPES,
+    _LIST_DTYPES,
     Boolean,
     Cell,
     Columns,
@@ -42,14 +43,16 @@ from piko._schema import (
     Null,
     Scalar,
     Value,
-    _column_type,
     _export_cell,
     _input_column,
     _key_scalar,
     _KeyScalar,
+    _list_order_key,
+    _ListOrderKey,
     _name,
     _row_key,
     _RowKey,
+    _scalar_order_key,
 )
 
 _DISPLAY_TYPES = {
@@ -108,7 +111,7 @@ def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
 
 
 def from_dicts(
-    records: list[dict[str, Scalar]], *, schema: dict[str, str] | None = None
+    records: list[dict[str, Value]], *, schema: dict[str, str] | None = None
 ) -> DataFrame:
     """Build a frame from row dictionaries, filling missing fields with null.
 
@@ -124,30 +127,34 @@ def from_dicts(
             raise TypeError("schema must be a dict of column names to types")
         for name, dtype in schema.items():
             _name(name)
-            if dtype not in _DTYPES:
+            if dtype not in _DTYPES and dtype not in _LIST_DTYPES:
                 raise ValueError(f"unknown type {dtype!r} for column {name!r}")
         dtypes = schema.copy()
 
-    columns: Columns = {name: [] for name in dtypes}
+    values_by_name: dict[str, list[Value]] = {name: [] for name in dtypes}
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise TypeError(f"record {index} must be a dict")
         for name in record:
             _name(name)
-            if name not in columns:
+            if name not in values_by_name:
                 if schema is not None:
                     raise ValueError(
                         f"unknown column {name!r} in record {index}"
                     )
                 # Earlier records are missing this newly discovered field.
-                columns[name] = [None] * index
-        for name, values in columns.items():
+                values_by_name[name] = [None] * index
+        for name, values in values_by_name.items():
             values.append(record.get(name))
 
-    for name, values in columns.items():
-        dtype = _column_type(name, cast("list[Scalar]", values))
+    columns: Columns = {}
+    for name, values in values_by_name.items():
+        dtype, columns[name] = _input_column(name, values)
         if schema is None:
             dtypes[name] = dtype
+        elif dtype == "List(Null)" and dtypes[name] in _LIST_DTYPES:
+            # Empty and all-null lists accept the declared element type.
+            continue
         elif dtype != Null and dtype != dtypes[name]:
             raise TypeError(
                 f"column {name!r} has type {dtype}, expected {dtypes[name]}"
@@ -264,6 +271,21 @@ def concat(
                     _promote_cell(value, dtype) for value in values
                 )
     return _frame(columns, schema, height)
+
+
+def _sort_key(
+    values: list[Cell], dtype: str
+) -> Callable[[int], Cell | _ListOrderKey]:
+    # Top-level nulls are partitioned separately so nulls_last works in either direction.
+    if dtype == Float64:
+        return lambda row: _scalar_order_key(cast(float, values[row]))
+    if dtype in _LIST_DTYPES:
+        return lambda row: _list_order_key(
+            cast("tuple[Scalar, ...]", values[row])
+        )
+
+    # Ordinary indexing works on Monty versions without a bound getter.
+    return getattr(values, "__getitem__", lambda row: values[row])
 
 
 def _sort_flags(
@@ -538,12 +560,10 @@ class DataFrame:
         rows = list(range(self._height))
         # Stable passes from the last key to the first preserve secondary order.
         for key_index in range(len(columns) - 1, -1, -1):
-            values = self._columns[columns[key_index]]
+            name = columns[key_index]
+            values = self._columns[name]
             reverse = directions[key_index]
-            # Ordinary indexing works on Monty versions without a bound getter.
-            key = getattr(
-                values, "__getitem__", lambda row, values=values: values[row]
-            )
+            key = _sort_key(values, self._schema[name])
             if None not in values:
                 rows.sort(key=key, reverse=reverse)
                 continue

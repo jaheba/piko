@@ -506,3 +506,33 @@ def test_ticket_triage_uses_latest_state_and_breaks_ties_by_batch(piko):
     # T3 closed, the later batch's T2 update is stale, and T1 ties on time.
     assert isinstance(result, piko.DataFrame)
     assert result.rows() == [("T5", 4, 36), ("T2", 4, 30), ("T1", 2, 48)]
+
+
+def test_sort_nan_and_null_keys_stably(pk):
+    nan = float("nan")
+    frame = pk.DataFrame(
+        {"value": [2.0, nan, 1.0, None, nan], "id": [0, 1, 2, 3, 4]}
+    )
+    assert frame.sort("value", maintain_order=True)["id"].to_list() == [
+        3,
+        2,
+        0,
+        1,
+        4,
+    ]
+    result = frame.sort(
+        "value", "id", descending=[True, True], nulls_last=True
+    )
+    assert result["id"].to_list() == [4, 1, 0, 2, 3]
+
+
+def test_sort_nullable_lists_lexicographically(pk):
+    frame = pk.DataFrame(
+        {
+            "items": [[1.0], [None], [], [float("nan")], None, [1.0, None]],
+            "id": list(range(6)),
+        }
+    )
+    assert frame.sort("items")["id"].to_list() == [4, 2, 1, 0, 5, 3]
+    descending = frame.sort("items", descending=True, nulls_last=True)
+    assert descending["id"].to_list() == [3, 5, 0, 1, 2, 4]

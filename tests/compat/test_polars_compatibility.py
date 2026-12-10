@@ -71,6 +71,21 @@ def test_polars_grouped_scores(piko, polars):
     assert grouped_scores(piko) == grouped_scores(polars)
 
 
+def test_grouped_literal_counts_after_sorting_list_records(piko, polars):
+    def summarize(api):
+        frame = api.from_dicts(
+            [{"key": [1]}, {"key": [None]}, {"key": [1]}, {"key": []}]
+        )
+        return (
+            frame.group_by("key")
+            .agg(rows=api.len(), literal=api.lit(1).count())
+            .sort("key")
+            .rows()
+        )
+
+    assert summarize(piko) == summarize(polars)
+
+
 def test_polars_full_and_empty_exports(piko, polars):
     columns = {"a": list(range(150))}
     actual = piko.DataFrame(columns)

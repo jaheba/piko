@@ -182,6 +182,24 @@ def test_first_and_last_keep_nan_when_ignoring_nulls(pk):
     assert isnan(last)
 
 
+def test_literal_reductions_have_one_input_per_group_or_frame(pk):
+    frame = pk.DataFrame({"group": ["b", "a", "b"]})
+    value = pk.lit(2) + 1
+    expressions = (
+        value.sum().alias("total"),
+        value.count().alias("count"),
+        value.mean().alias("mean"),
+        value.min().alias("min"),
+        value.max().alias("max"),
+        pk.lit(None).count().alias("null_count"),
+    )
+    expected = (3, 1, 3.0, 3, 3, 0)
+    assert frame.select(*expressions).rows() == [expected]
+    assert frame.head(0).select(*expressions).rows() == [expected]
+    grouped = frame.group_by("group", maintain_order=True).agg(*expressions)
+    assert grouped.rows() == [("b", *expected), ("a", *expected)]
+
+
 def test_first_and_last_of_a_literal_on_an_empty_frame(pk):
     frame = pk.DataFrame({})
     value = pk.lit("constant")
@@ -368,6 +386,39 @@ def test_group_std_and_var_use_non_null_counts_and_ddof(pk):
     )
     assert empty.schema == result.schema
     assert empty.rows() == []
+
+
+def test_integer_mean_preserves_small_terms_during_cancellation(piko):
+    large = 2**62
+    frame = piko.DataFrame({"value": [large, None, 1, -large]})
+    assert frame.select(piko.col("value").mean()).rows() == [(1 / 3,)]
+
+
+def test_integer_variance_preserves_unit_differences(piko):
+    large = 2**62
+    frame = piko.DataFrame({"value": [large, None, large + 1]})
+    assert frame.var().rows() == [(0.5,)]
+    assert frame.std().rows() == [(sqrt(0.5),)]
+
+
+def test_quantile_interpolation_at_float_extremes(piko):
+    frame = piko.DataFrame({"value": [-1e308, 1e308]})
+    assert frame.median().rows() == [(0.0,)]
+    result = frame.quantile(0.25, interpolation="linear").rows()[0][0]
+    assert abs(result / 1e308 + 0.5) < 1e-15
+
+    for sign in (-1, 1):
+        frame = piko.DataFrame({"value": [sign * 1e308, sign * 1.1e308]})
+        midpoint = frame.quantile(0.25, interpolation="midpoint").rows()[0][0]
+        assert abs(midpoint / 1e308 - sign * 1.05) < 1e-15
+
+
+def test_quantile_interpolation_with_negative_infinity(pk):
+    frame = pk.DataFrame({"value": [float("-inf"), 0.0]})
+    assert isnan(frame.median().rows()[0][0])
+    assert frame.quantile(0.25, interpolation="midpoint").rows() == [
+        (float("-inf"),)
+    ]
 
 
 def test_std_and_var_preserve_small_spread_at_large_offsets(pk):

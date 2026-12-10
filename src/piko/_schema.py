@@ -20,12 +20,27 @@ String = "String"
 Null = "Null"
 
 _DTYPES = (Boolean, Int64, Float64, String, Null)
+_LIST_DTYPES = tuple(f"List({dtype})" for dtype in _DTYPES)
+_ListOrderKey = tuple[tuple[int, Scalar], ...]
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 
 
 def _export_cell(value: Cell) -> Value:
     return list(value) if isinstance(value, tuple) else value
+
+
+def _scalar_order_key(value: Scalar) -> tuple[int, Scalar]:
+    # Null precedes ordinary values and all NaNs tie after them.
+    if value is None:
+        return (0, None)
+    if isinstance(value, float) and isnan(value):
+        return (2, None)
+    return (1, value)
+
+
+def _list_order_key(value: tuple[Scalar, ...]) -> _ListOrderKey:
+    return tuple(_scalar_order_key(item) for item in value)
 
 
 def _key_scalar(value: Scalar) -> _KeyScalar:

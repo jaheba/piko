@@ -16,13 +16,14 @@ from piko._schema import (
     Scalar,
     _cell_key,
     _check_int,
+    _list_order_key,
+    _ListOrderKey,
     _scalar_type,
 )
 
 _Rows = list[int] | range
 _Reader = Callable[[Columns, int | _Rows], Cell]
 _NumericReader = Callable[[Columns, int], int | float | None]
-_ListOrderKey = tuple[tuple[int, Scalar], ...]
 
 # Python operators keep the table portable across Monty versions.
 _COMPARISONS = {
@@ -99,6 +100,7 @@ def _reduce(
     dtype: str,
 ) -> int | float | None:
     """Reduce the non-null values read from the rows in a group."""
+    # Keep integer totals exact until the final division for a mean.
     total = 0.0 if dtype == "Float64" else 0
     count = 0
     for row in rows:
@@ -139,23 +141,23 @@ def _variance(
 ) -> float | None:
     """Accumulate the variance in one pass using Welford's algorithm."""
     count = 0
-    origin = mean = sum_squares = 0.0
+    origin: int | float = 0
+    mean = sum_squares = 0.0
     nonfinite = False
     for row in rows:
         value = read(columns, row)
         if value is None:
             continue
         count += 1
-        number = float(value)
-        if not isfinite(number):
+        if not isfinite(value):
             nonfinite = True
         if nonfinite:
             continue
 
-        # Centering first preserves small differences around a large offset.
+        # Subtract integer offsets before floating-point arithmetic rounds them.
         if count == 1:
-            origin = number
-        centered = number - origin
+            origin = value
+        centered = value - origin
         delta = centered - mean
         mean += delta / count
         sum_squares += delta * (centered - mean)
@@ -168,19 +170,6 @@ def _variance(
         # Keep accumulator overflow distinct from non-finite inputs.
         return float("inf")
     return sum_squares / (count - ddof)
-
-
-def _list_order_key(value: tuple[Scalar, ...]) -> _ListOrderKey:
-    # Lists compare lexicographically with nulls first and NaNs last.
-    key: list[tuple[int, Scalar]] = []
-    for item in value:
-        if item is None:
-            key.append((0, None))
-        elif isinstance(item, float) and isnan(item):
-            key.append((2, None))
-        else:
-            key.append((1, item))
-    return tuple(key)
 
 
 def _extremum(op: str, read: _Reader, columns: Columns, rows: _Rows) -> Cell:
@@ -238,9 +227,21 @@ def _quantile_at(
     low, high = values[lower], values[upper]
     if lower == upper or low == high:
         return low
-    if interpolation == "midpoint":
-        return (low + high) / 2
-    return low + weight * (high - low)
+    if interpolation == "linear" and not (isfinite(low) and isfinite(high)):
+        # Preserve the IEEE result of linear interpolation with infinite endpoints.
+        return low + weight * (high - low)
+    if interpolation == "midpoint" or weight == 0.5:
+        total = low + high
+        if isfinite(total):
+            return total / 2
+        # Large same-sign endpoints can overflow before division.
+        return low / 2 + high / 2
+
+    difference = high - low
+    if isfinite(difference):
+        return low + weight * difference
+    # Opposite-sign endpoints can span more than the largest finite float.
+    return (1 - weight) * low + weight * high
 
 
 def _compile_quantile(
@@ -336,9 +337,15 @@ def _compile(
             return _compile_quantile(expr, schema)
         operand = cast(Expr, args[0])
         dtype, read = _compile(operand, schema)
+        scalar = not _contains_op(operand, ("col",))
+
+        def operand_rows(rows: int | _Rows) -> _Rows:
+            # A row-independent operand contributes one value, even on an empty frame.
+            return range(1) if scalar else cast("_Rows", rows)
+
         if op == "count":
             return "Int64", lambda columns, rows: sum(
-                read(columns, row) is not None for row in cast("_Rows", rows)
+                read(columns, row) is not None for row in operand_rows(rows)
             )
         if op in ("all", "any"):
             if dtype not in _NUMERIC and dtype != "Boolean":
@@ -346,38 +353,31 @@ def _compile(
                     f"{op}() requires a Boolean or numeric expression"
                 )
             ignore_nulls = cast(bool, args[1])
-            scalar = not _contains_op(operand, ("col",))
             identity = op == "all"
 
             def read_boolean(
                 columns: Columns, rows: int | _Rows
             ) -> bool | None:
-                indices = range(1) if scalar else cast("_Rows", rows)
                 return _reduce_boolean(
-                    read, columns, indices, identity, ignore_nulls
+                    read, columns, operand_rows(rows), identity, ignore_nulls
                 )
 
             return "Boolean", read_boolean
         if op == "n_unique":
-            # A row-independent expression still contributes one value on an empty frame.
-            scalar = not _contains_op(operand, ("col",))
 
             def count_distinct(columns: Columns, rows: int | _Rows) -> int:
-                indices = range(1) if scalar else cast("_Rows", rows)
+                indices = operand_rows(rows)
                 return len({_cell_key(read(columns, row)) for row in indices})
 
             return "Int64", count_distinct
         if op in ("min", "max"):
             return dtype, lambda columns, rows: _extremum(
-                op, read, columns, cast("_Rows", rows)
+                op, read, columns, operand_rows(rows)
             )
         if op in ("first", "last"):
-            # A row-independent expression has one value even on an empty frame.
-            if not _contains_op(operand, ("col",)):
-                return dtype, lambda columns, rows: read(columns, 0)
             ignore_nulls = cast(bool, args[1])
             return dtype, lambda columns, rows: _endpoint(
-                op, read, columns, cast("_Rows", rows), ignore_nulls
+                op, read, columns, operand_rows(rows), ignore_nulls
             )
         if op in ("std", "var"):
             if dtype not in _NUMERIC and dtype != "Boolean":
@@ -385,14 +385,14 @@ def _compile(
                     f"{op}() requires a numeric or Boolean expression"
                 )
             ddof = cast(int, args[1])
-            scalar = not _contains_op(operand, ("col",))
             read_number = cast("_NumericReader", read)
 
             def read_variance(
                 columns: Columns, rows: int | _Rows
             ) -> float | None:
-                indices = range(1) if scalar else cast("_Rows", rows)
-                variance = _variance(read_number, columns, indices, ddof)
+                variance = _variance(
+                    read_number, columns, operand_rows(rows), ddof
+                )
                 if op == "std" and variance is not None:
                     return sqrt(variance)
                 return variance
@@ -400,13 +400,15 @@ def _compile(
             return "Null" if dtype == "Null" else "Float64", read_variance
         if dtype not in _NUMERIC and not (op == "mean" and dtype == "Boolean"):
             raise TypeError(f"{op}() requires a numeric expression")
-        dtype = "Float64" if op == "mean" or dtype == "Float64" else "Int64"
+        result_type = (
+            "Float64" if op == "mean" or dtype == "Float64" else "Int64"
+        )
         read_number = cast("_NumericReader", read)
 
-        def read_group(columns: Columns, rows: _Rows) -> Scalar:
-            return _reduce(op, read_number, columns, rows, dtype)
+        def read_group(columns: Columns, rows: int | _Rows) -> Scalar:
+            return _reduce(op, read_number, columns, operand_rows(rows), dtype)
 
-        return dtype, cast("_Reader", read_group)
+        return result_type, read_group
     if op == "not":
         dtype, read = _compile(cast(Expr, args[0]), schema, grouped)
         if dtype not in ("Boolean", "Null"):

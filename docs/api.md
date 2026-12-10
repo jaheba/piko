@@ -39,6 +39,9 @@ Convert a list of row dictionaries to a frame. Without a schema, columns follow
 the order in which their names first appear across records. Missing fields are
 filled with null. An explicit schema maps column names to [type names](#column-types)
 and fixes their order and types, even when the input is empty or all-null.
+List-valued fields accept the same values as list columns in `DataFrame(data)`.
+Use `from_dicts(frame.to_dicts(), schema=frame.schema)` to retain list element
+types when a batch contains only empty lists, null lists, or null elements.
 Unknown fields and values that do not match the declared type raise errors.
 
 ### `concat(items, *, how="vertical") → DataFrame`
@@ -63,7 +66,9 @@ name a computed output or avoid duplicate output names. An empty selection
 returns a frame with shape `(0, 0)`.
 
 A reduction-only selection, including any literal expressions, returns one
-summary row even for an empty frame.
+summary row even for an empty frame. A reduction over a literal or a
+literal-only expression has one input value per frame or group. For example,
+`pk.lit(2).sum()` returns `2` and `pk.lit(2).count()` returns `1`.
 
 ### `min() → DataFrame` and `max() → DataFrame`
 
@@ -106,6 +111,9 @@ tuple. The first name is the primary key. Both `descending` and `nulls_last`
 accept a Boolean applied to every key or a list or tuple with one Boolean per
 key. Nulls are first by default in either direction. Equal sort keys retain
 their input order with either value of `maintain_order`.
+NaNs sort after numbers in ascending order and before them in descending order.
+List keys compare element by element, with null elements first in ascending
+order. The `nulls_last` flag controls the placement of whole null cells.
 
 ### `head(n=5) → DataFrame`
 
@@ -273,6 +281,8 @@ null values. `sum()` returns zero for empty and all-null inputs and has type
 Float64 for Float64 inputs or Int64 for Int64 and Null inputs. `mean()` accepts
 numeric and Boolean expressions, returns Float64, and yields null when there
 are no non-null values. `count()` counts non-null values and returns Int64.
+Piko sums Int64 values exactly before dividing for the mean. Large integers
+that nearly cancel can therefore give a different result from Polars.
 
 ### `Expr.min() → Expr` and `Expr.max() → Expr`
 
@@ -291,6 +301,8 @@ Float64 result. Nulls are skipped and empty or all-null inputs return null.
 An expression with type Null retains that type. NaNs sort after numeric
 values and can be part of the result. The median uses linear interpolation
 at 0.5.
+Piko interpolates between finite endpoints even when their sum or difference
+exceeds the Float64 range. In those cases Polars can return infinity.
 
 Quantile fractions range from 0 to 1. Accepts a number, `None` for a null
 result, or an expression that produces one number or null per group or frame.
@@ -308,6 +320,9 @@ population calculation. The accepted integer range is 0 through 255.
 The result is Float64, except that an input of type Null retains that type.
 If `N <= ddof`, the result is null. Otherwise, a NaN or infinite input
 produces NaN.
+Piko subtracts the first Int64 observation before converting differences to
+Float64. This preserves small spreads that Polars can round to zero for
+large integer inputs.
 
 ### `Expr.first(*, ignore_nulls=False) → Expr` and `Expr.last(*, ignore_nulls=False) → Expr`
 

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   tests:
-    name: CPython with Polars comparisons
+    name: CPython, Polars comparisons, and Monty
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -23,3 +23,6 @@ jobs:
 
       - name: Run tests with Polars comparisons
         run: uv run --locked pytest
+
+      - name: Run shared dataframe tests under Monty
+        run: uv run --locked --with pydantic-monty==1.7.0 pytest tests/test_monty.py
