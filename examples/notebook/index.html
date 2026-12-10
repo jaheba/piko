@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Explore Piko dataframes in a browser notebook powered by Monty WebAssembly.">
+    <title>Piko Notebook</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"></span>
+        <span>Piko</span>
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-product">Notebook</span>
+      </div>
+      <div class="runtime" id="runtime" role="status" data-state="loading">Starting Monty</div>
+    </header>
+    <div class="workspace">
+      <aside class="sidebar">
+        <nav aria-labelledby="examples-label">
+          <h2 id="examples-label">Example notebooks</h2>
+          <div id="examples" class="examples"></div>
+        </nav>
+        <div class="sidebar-foot">
+          <a href="https://jaheba.github.io/piko/api/" id="docs-link" target="_blank" rel="noreferrer">Piko API reference</a>
+          <p>Python runs in this browser with Monty WebAssembly.</p>
+        </div>
+      </aside>
+      <main class="notebook" aria-labelledby="notebook-title">
+        <div class="notebook-heading">
+          <div>
+            <h1 id="notebook-title"></h1>
+            <p id="notebook-description"></p>
+          </div>
+          <div class="actions">
+            <button type="button" class="button secondary" id="restart">Restart kernel</button>
+            <button type="button" class="button primary" id="run-all" disabled>Run all</button>
+          </div>
+        </div>
+        <div class="cells" id="cells"></div>
+        <div class="notebook-footer">
+          <button type="button" class="button secondary" id="add-cell">Add cell</button>
+          <span class="shortcut"><kbd>Shift</kbd> + <kbd>Enter</kbd> to run a cell</span>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
