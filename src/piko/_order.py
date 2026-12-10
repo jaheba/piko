@@ -1,8 +1,10 @@
 """Stable ordering of row indices for frames, expressions, and windows."""
 
 from datetime import date, datetime, timedelta, timezone
+from math import isnan, sqrt
 from typing import Callable, cast  # noqa: UP035
 
+from piko._expr import _ROLLING
 from piko._schema import (
     _LIST_DTYPES,
     _NUMERIC_TYPES,
@@ -120,8 +122,6 @@ def _fill_strategy(dtype, values, strategy, limit):
                 f"fill_null strategy {strategy!r} does not accept {dtype}"
             )
         # Like min()/max(), skip NaNs if any ordinary values are present.
-        from math import isnan
-
         present = [value for value in values if value is not None]
         fill = None
         if present:
@@ -208,10 +208,63 @@ def _changes(expr, dtype, values, offsets, *, schema_only):
     return output, result
 
 
+def _rolling_values(op, dtype, values, window, minimum, center, ddof):
+    from piko._eval import _extra_reduce, _variance
+
+    extrema = op in ("rolling_min", "rolling_max")
+    valid_types = (*_NUMERIC_TYPES, "Null")
+    if extrema:
+        valid_types += ("Date", "Datetime", "Duration")
+    if dtype not in valid_types:
+        raise TypeError(f"{op} does not accept {dtype}")
+    output = "Float64" if op in ("rolling_mean", "rolling_std") else dtype
+    if op == "rolling_sum" and dtype == "Boolean":
+        output = "Int64"
+
+    def read(_columns, position):
+        return values[position]
+
+    result = []
+    # In a centered even window, the extra row is on the preceding side.
+    offset = 1 + ((window - 1) // 2 if center else 0)
+    for i in range(len(values)):
+        end = i + offset
+        start = max(0, end - window)
+        observed = [v for v in values[start:end] if v is not None]
+
+        if len(observed) < minimum or (
+            not observed and (op != "rolling_sum" or output == "Null")
+        ):
+            value = None
+        elif op == "rolling_sum":
+            if output == "Float64":
+                value = sum(observed, 0.0)
+            else:
+                value = _check_int(sum(observed))
+        elif op == "rolling_mean":
+            value = sum(observed) / len(observed)
+        elif op == "rolling_std":
+            variance = _variance(
+                read, {}, range(start, min(end, len(values))), ddof
+            )
+            value = None if variance is None else sqrt(variance)
+        else:
+            # Rolling extrema propagate NaN like nan_min()/nan_max().
+            _, value = _extra_reduce(
+                "nan_min" if op == "rolling_min" else "nan_max",
+                dtype,
+                observed,
+            )
+        result.append(value)
+    return output, result
+
+
 def _ordered(expr, operands, arrays):
     dtype = operands[0][0]
     op, args = expr._op, expr._args
     values = arrays[0]
+    if op in _ROLLING:
+        return _rolling_values(op, dtype, values, *args[1:])
     if op == "fill_strategy":
         return _fill_strategy(dtype, values, *args[1:])
     if op == "sort_values":
@@ -263,31 +316,10 @@ def _ordered(expr, operands, arrays):
         return ("Float64" if method == "average" else "Int64"), result
     if dtype not in ("Int64", "Float64", "Null", "Boolean"):
         raise TypeError(f"{op} requires numeric values")
-    if op == "cum_sum":
-        total = 0
-        result = [None] * len(values)
-        for i in (
-            reversed(range(len(values))) if args[1] else range(len(values))
-        ):
-            if values[i] is not None:
-                total += values[i]
-                result[i] = (
-                    _check_int(total) if isinstance(total, int) else total
-                )
-        return ("Int64" if dtype == "Boolean" else dtype), result
-    window, minimum, center = args[1:]
-    minimum = window if minimum is None else minimum
-    if not isinstance(window, int) or window < 1 or not 0 <= minimum <= window:
-        raise ValueError("invalid rolling window or min_samples")
-    result = []
-    for i in range(len(values)):
-        end = i + 1 + ((window - 1) // 2 if center else 0)
-        observed = [
-            v for v in values[max(0, end - window) : end] if v is not None
-        ]
-        result.append(
-            sum(observed) / len(observed)
-            if observed and len(observed) >= minimum
-            else None
-        )
-    return "Float64", result
+    total = 0
+    result = [None] * len(values)
+    for i in reversed(range(len(values))) if args[1] else range(len(values)):
+        if values[i] is not None:
+            total += values[i]
+            result[i] = _check_int(total) if isinstance(total, int) else total
+    return ("Int64" if dtype == "Boolean" else dtype), result

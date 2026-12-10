@@ -190,6 +190,72 @@ class Series:
     def pct_change(self, n: int | Expr = 1) -> Series:
         return self._transform(_column("value").pct_change(n))
 
+    def rolling_mean(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+    ) -> Series:
+        return self._transform(
+            _column("value").rolling_mean(
+                window_size, min_samples=min_samples, center=center
+            )
+        )
+
+    def rolling_sum(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+    ) -> Series:
+        return self._transform(
+            _column("value").rolling_sum(
+                window_size, min_samples=min_samples, center=center
+            )
+        )
+
+    def rolling_min(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+    ) -> Series:
+        return self._transform(
+            _column("value").rolling_min(
+                window_size, min_samples=min_samples, center=center
+            )
+        )
+
+    def rolling_max(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+    ) -> Series:
+        return self._transform(
+            _column("value").rolling_max(
+                window_size, min_samples=min_samples, center=center
+            )
+        )
+
+    def rolling_std(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+        ddof: int = 1,
+    ) -> Series:
+        return self._transform(
+            _column("value").rolling_std(
+                window_size, min_samples=min_samples, center=center, ddof=ddof
+            )
+        )
+
     def cast(self, dtype: str, *, strict: bool = True) -> Series:
         target, values, _ = self._evaluate("cast", dtype, strict)
         return _series(self.name, target, values)

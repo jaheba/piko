@@ -42,6 +42,14 @@ _REDUCTIONS = (
     *_EXTRA_REDUCTIONS,
 )
 
+_ROLLING = (
+    "rolling_mean",
+    "rolling_sum",
+    "rolling_min",
+    "rolling_max",
+    "rolling_std",
+)
+
 _HORIZONTAL = ("sum_horizontal", "mean_horizontal")
 
 _QuantileMethod = Literal[
@@ -460,6 +468,25 @@ class Expr:
     ) -> Expr:
         return Expr("rank", self, method, descending)
 
+    def _rolling(
+        self,
+        op: str,
+        window_size: int,
+        min_samples: int | None,
+        center: bool,
+        ddof: int = 1,
+    ) -> Expr:
+        if type(window_size) is not int or window_size < 1:
+            raise ValueError("rolling window_size must be a positive integer")
+        minimum = window_size if min_samples is None else min_samples
+        if type(minimum) is not int or not 0 <= minimum <= window_size:
+            raise ValueError(
+                "rolling min_samples must be between zero and window_size"
+            )
+        if not isinstance(center, bool):
+            raise TypeError("rolling center must be a bool")
+        return Expr(op, self, window_size, minimum, center, ddof)
+
     def rolling_mean(
         self,
         window_size: int,
@@ -467,7 +494,46 @@ class Expr:
         min_samples: int | None = None,
         center: bool = False,
     ) -> Expr:
-        return Expr("rolling_mean", self, window_size, min_samples, center)
+        return self._rolling("rolling_mean", window_size, min_samples, center)
+
+    def rolling_sum(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+    ) -> Expr:
+        return self._rolling("rolling_sum", window_size, min_samples, center)
+
+    def rolling_min(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+    ) -> Expr:
+        return self._rolling("rolling_min", window_size, min_samples, center)
+
+    def rolling_max(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+    ) -> Expr:
+        return self._rolling("rolling_max", window_size, min_samples, center)
+
+    def rolling_std(
+        self,
+        window_size: int,
+        *,
+        min_samples: int | None = None,
+        center: bool = False,
+        ddof: int = 1,
+    ) -> Expr:
+        return self._rolling(
+            "rolling_std", window_size, min_samples, center, _ddof_arg(ddof)
+        )
 
     def exclude(self, *names) -> Expr:
         return Expr("exclude", self, *_unpack(names))

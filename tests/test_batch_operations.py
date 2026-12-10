@@ -1445,3 +1445,102 @@ def test_percent_change_uses_epoch_for_temporal_values(pk):
         ],
     )
     assert timestamps.pct_change().to_list() == [None, 1.0]
+
+
+def test_fixed_windows_match_null_and_center_rules(pk):
+    s = pk.Series("x", [None, None, 5, None, None, 7], dtype=pk.Int64)
+    assert s.rolling_sum(2, min_samples=0).to_list() == [0, 0, 5, 5, 0, 7]
+    assert s.rolling_min(4, min_samples=1, center=True).to_list() == [
+        None,
+        5,
+        5,
+        5,
+        5,
+        7,
+    ]
+    assert s.rolling_max(4, min_samples=1, center=True).to_list() == [
+        None,
+        5,
+        5,
+        5,
+        7,
+        7,
+    ]
+    assert s.rolling_std(4, min_samples=1, center=True, ddof=0).to_list() == [
+        None,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+    ]
+    assert s.rolling_std(4, min_samples=1, ddof=1).to_list()[:5] == [None] * 5
+
+
+def test_rolling_extrema_preserve_temporal_types(pk):
+    from datetime import date
+
+    first, second = date(2024, 1, 1), date(2024, 1, 2)
+    s = pk.Series("day", [second, first, None, second])
+    assert s.rolling_min(2, min_samples=1).to_list() == [
+        second,
+        first,
+        first,
+        second,
+    ]
+    assert s.rolling_min(2).dtype == pk.Date
+
+
+def test_rolling_invalid_window_and_integer_overflow(piko):
+    s = piko.Series("x", [2**62, 2**62])
+    assert "positive integer" in error_message(
+        ValueError, lambda: s.rolling_sum(0)
+    )
+    assert "min_samples" in error_message(
+        ValueError, lambda: s.rolling_max(2, min_samples=3)
+    )
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: s.rolling_sum(2)
+    )
+    empty = piko.Series("x", [], dtype=piko.Int64)
+    assert empty.rolling_std(3).dtype == piko.Float64
+    assert empty.rolling_std(3).to_list() == []
+
+
+def test_account_balance_cleaning_and_rolling_pipeline(pk):
+    from datetime import datetime
+
+    frame = pk.DataFrame(
+        {
+            "account": ["a", "b", "a", "a", "b", "a", "b"],
+            "ts": [datetime(2025, 1, day) for day in [4, 2, 1, 3, 1, 2, 3]],
+            "balance": [20, 6, 10, None, 4, -999, 12],
+        }
+    )
+    ordered = {"order_by": "ts"}
+    clean = pk.col("clean")
+    result = (
+        frame.with_columns(
+            clean=pk.col("balance")
+            .replace(-999, None)
+            .forward_fill()
+            .over("account", **ordered),
+        )
+        .with_columns(
+            delta=clean.diff().over("account", **ordered),
+            relative=clean.pct_change().over("account", **ordered),
+            recent=clean.rolling_sum(2, min_samples=1).over(
+                "account", **ordered
+            ),
+        )
+        .select("account", "clean", "delta", "relative", "recent")
+    )
+    assert result.rows() == [
+        ("a", 20, 10, 1.0, 30),
+        ("b", 6, 2, 0.5, 10),
+        ("a", 10, None, None, 10),
+        ("a", 10, 0, 0.0, 20),
+        ("b", 4, None, None, 4),
+        ("a", 10, 0, 0.0, 20),
+        ("b", 12, 6, 1.0, 18),
+    ]

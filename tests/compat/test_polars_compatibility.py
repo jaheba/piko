@@ -368,3 +368,25 @@ def test_positional_changes_match_polars(piko, polars, offset):
         ]
 
     assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("operation", ["sum", "min", "max", "mean", "std"])
+@pytest.mark.parametrize("centre", [True, False])
+def test_rolling_numeric_windows_match_polars(piko, polars, operation, centre):
+    def compute(api):
+        data = api.Series(
+            "x", [None, 5.0, None, 8.0, float("nan"), 2.0, -1.0, None]
+        )
+        result = getattr(data, "rolling_" + operation)(
+            4, min_samples=1, center=centre
+        )
+        return str(result.dtype), [
+            "NaN"
+            if isinstance(value, float) and isnan(value)
+            else round(value, 12)
+            if isinstance(value, float)
+            else value
+            for value in result.to_list()
+        ]
+
+    assert compute(piko) == compute(polars)

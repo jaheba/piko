@@ -431,11 +431,22 @@ Both operations are also available on Series.
 `shift(n=1, fill_value=None)` supports positive and negative offsets.
 `cum_sum(reverse=False)` skips nulls while preserving their positions.
 `rank(method="average", descending=False)` supports average, dense, min,
-max, and ordinal ranks. `rolling_mean(window_size, min_samples=None,
-center=False)` uses a fixed row window and requires a full window of valid
-observations by default. `sort_by(by, *more, descending=False, nulls_last=False)`
+max, and ordinal ranks. `sort_by(by, *more, descending=False, nulls_last=False)`
 reorders expression values by keys. `expr.filter(predicate)` filters the
 input of a reduction, including within grouped aggregation.
+
+`rolling_mean()`, `rolling_sum()`, `rolling_min()`, `rolling_max()`, and
+`rolling_std()` use a fixed, unweighted row window. Each method accepts
+`window_size`, `min_samples=None`, and `center=False`. Nulls do not count
+toward the minimum, which defaults to the full window size. A centered
+even-sized window includes one extra preceding row.
+
+The rolling methods accept numeric and Boolean values. Rolling min and max
+also accept temporal values and propagate NaN. Rolling standard deviation
+uses `ddof=1` by default and returns null when the number of observations is
+at most `ddof`. A numeric window sum is zero for an empty window when
+`min_samples=0`. An untyped Null input yields nulls. Integer sums preserve
+Int64 and raise on overflow. These methods are also available on Series.
 
 ### String, temporal, and list expressions
 

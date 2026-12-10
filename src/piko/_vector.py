@@ -5,6 +5,7 @@ from piko._expr import (
     _EXTRA_REDUCTIONS,
     _HORIZONTAL,
     _REDUCTIONS,
+    _ROLLING,
     Expr,
     _column,
     _contains_op,
@@ -21,7 +22,7 @@ from piko._values import _elementwise, _replace_values, _replacement_sequence
 _ORDERED = (
     "shift",
     "cum_sum",
-    "rolling_mean",
+    *_ROLLING,
     "rank",
     "sort_values",
     "fill_strategy",

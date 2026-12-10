@@ -2,10 +2,9 @@
 
 ## Unreleased
 
+- Compute fixed-window sums, minima, maxima, and standard deviations in expressions and Series.
 - Calculate positional differences and relative changes with `diff()` and `pct_change()`.
-
 - Fill nulls by position or statistic and replace values by mapping in expressions and Series.
-
 - Sum or average values across rows and append columns with `hstack()` or horizontal `concat()`.
 
 - Select named groups of columns and wildcards with `col()`, and combine multiple predicates and equality constraints in `filter()`.
