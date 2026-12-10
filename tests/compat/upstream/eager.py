@@ -455,3 +455,75 @@ def test_nan_inf_aggregation() -> None:
             }
         ),
     )
+
+
+def expr_first_example() -> None:
+    """
+    >>> df = pl.DataFrame({"a": [None, 1, 2]})
+    >>> df.select(pl.col("a").first())
+    shape: (1, 1)
+    ┌──────┐
+    │ a    │
+    │ ---  │
+    │ i64  │
+    ╞══════╡
+    │ null │
+    └──────┘
+    >>> df.select(pl.col("a").first(ignore_nulls=True))
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ i64 │
+    ╞═════╡
+    │ 1   │
+    └─────┘
+    """
+
+
+def expr_last_example() -> None:
+    """
+    >>> df = pl.DataFrame({"a": [1, 3, 2]})
+    >>> df.select(pl.col("a").last())
+    shape: (1, 1)
+    ┌─────┐
+    │ a   │
+    │ --- │
+    │ i64 │
+    ╞═════╡
+    │ 2   │
+    └─────┘
+    """
+
+
+def test_agg_first_last_non_null_25405() -> None:
+    df = pl.DataFrame(
+        {
+            "a": [1, 1, 1, 1, 2, 2, 2, 2, 2],
+            "b": [1, 2, 3, None, None, 4, 5, 6, None],
+        }
+    )
+
+    # first
+    result = df.group_by("a", maintain_order=True).agg(
+        pl.col("b").first(ignore_nulls=True)
+    )
+    expected = pl.DataFrame(
+        {
+            "a": [1, 2],
+            "b": [1, 4],
+        }
+    )
+    assert_frame_equal(result, expected)
+
+    # last
+    result = df.group_by("a", maintain_order=True).agg(
+        pl.col("b").last(ignore_nulls=True)
+    )
+    expected = pl.DataFrame(
+        {
+            "a": [1, 2],
+            "b": [3, 6],
+        }
+    )
+    assert_frame_equal(result, expected)

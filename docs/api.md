@@ -261,6 +261,13 @@ and NaN is returned when every non-null value is NaN.
 Lists compare element by element, with null elements before other values
 and NaN elements after numbers.
 
+### `Expr.first(*, ignore_nulls=False) → Expr` and `Expr.last(*, ignore_nulls=False) → Expr`
+
+Return the first or last value in input order within a group or the entire
+frame, preserving the expression's type. By default a null at the selected
+end is returned. Set `ignore_nulls=True` to choose the first or last non-null
+value. An empty column or a column with no eligible value returns null.
+
 ### `len() → Expr`
 
 Count all rows in a group or the entire frame, including rows with nulls. The
@@ -303,6 +310,12 @@ Return the mean of each non-key column per group using the same rules as
 ### `min() → DataFrame` and `max() → DataFrame`
 
 Return each group's smallest or largest value for every non-key column.
+
+### `first(*, ignore_nulls=False) → DataFrame` and `last(*, ignore_nulls=False) → DataFrame`
+
+Return the first or last value of each non-key column in every group. With
+`ignore_nulls=True`, each column skips its own nulls, so values can come
+from different rows of the group.
 
 ### `len(name=None) → DataFrame`
 

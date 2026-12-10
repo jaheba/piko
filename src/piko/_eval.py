@@ -150,6 +150,17 @@ def _extremum(op: str, read: _Reader, columns: Columns, rows: _Rows) -> Cell:
     return best
 
 
+def _endpoint(
+    op: str, read: _Reader, columns: Columns, rows: _Rows, ignore_nulls: bool
+) -> Cell:
+    ordered = rows if op == "first" else reversed(rows)
+    for row in ordered:
+        value = read(columns, row)
+        if value is not None or not ignore_nulls:
+            return value
+    return None
+
+
 def _compile(
     expr: Expr, schema: dict[str, str], grouped: bool = False
 ) -> tuple[str, _Reader]:
@@ -184,7 +195,8 @@ def _compile(
             raise ValueError(f"{op}() requires select() or group_by().agg()")
         if op == "len":
             return "Int64", lambda columns, rows: len(cast("_Rows", rows))
-        dtype, read = _compile(cast(Expr, args[0]), schema)
+        operand = cast(Expr, args[0])
+        dtype, read = _compile(operand, schema)
         if op == "count":
             return "Int64", lambda columns, rows: sum(
                 read(columns, row) is not None for row in cast("_Rows", rows)
@@ -192,6 +204,14 @@ def _compile(
         if op in ("min", "max"):
             return dtype, lambda columns, rows: _extremum(
                 op, read, columns, cast("_Rows", rows)
+            )
+        if op in ("first", "last"):
+            # A row-independent expression has one value even on an empty frame.
+            if not _contains_op(operand, ("col",)):
+                return dtype, lambda columns, rows: read(columns, 0)
+            ignore_nulls = cast(bool, args[1])
+            return dtype, lambda columns, rows: _endpoint(
+                op, read, columns, cast("_Rows", rows), ignore_nulls
             )
         if dtype not in _NUMERIC and not (op == "mean" and dtype == "Boolean"):
             raise TypeError(f"{op}() requires a numeric expression")

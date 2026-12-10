@@ -4,7 +4,13 @@ from typing import cast
 
 from piko._schema import Scalar, _name
 
-_REDUCTIONS = ("sum", "mean", "count", "len", "min", "max")
+_REDUCTIONS = ("sum", "mean", "count", "len", "min", "max", "first", "last")
+
+
+def _ignore_nulls_flag(value: bool) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError("ignore_nulls must be a bool")
+    return value
 
 
 class Expr:
@@ -125,6 +131,14 @@ class Expr:
     def max(self) -> Expr:
         """Return the largest value, skipping nulls."""
         return Expr("max", self)
+
+    def first(self, *, ignore_nulls: bool = False) -> Expr:
+        """Return the first value, optionally skipping nulls."""
+        return Expr("first", self, _ignore_nulls_flag(ignore_nulls))
+
+    def last(self, *, ignore_nulls: bool = False) -> Expr:
+        """Return the last value, optionally skipping nulls."""
+        return Expr("last", self, _ignore_nulls_flag(ignore_nulls))
 
     def count(self) -> Expr:
         """Count the non-null values in this expression."""

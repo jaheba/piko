@@ -4,7 +4,15 @@
 from typing import Iterable, Literal, cast  # noqa: UP035
 
 from piko._eval import _compile, _compile_group, _evaluate_column, _Reader
-from piko._expr import _REDUCTIONS, Expr, _contains_op, _output_name, col, lit
+from piko._expr import (
+    _REDUCTIONS,
+    Expr,
+    _contains_op,
+    _ignore_nulls_flag,
+    _output_name,
+    col,
+    lit,
+)
 from piko._expr import len as row_count
 from piko._join import (
     JoinHow,
@@ -797,10 +805,10 @@ class GroupBy:
                 data[name].append(read(frame._columns, rows))
         return _frame(data, schema, len(groups))
 
-    def _reduce_columns(self, op: str) -> DataFrame:
+    def _reduce_columns(self, op: str, *args: Scalar) -> DataFrame:
         return self.agg(
             *(
-                Expr(op, col(name))
+                Expr(op, col(name), *args)
                 for name in self._frame._columns
                 if name not in self._keys
             )
@@ -817,6 +825,14 @@ class GroupBy:
     def max(self) -> DataFrame:
         """Return the largest value in each non-key column for every group."""
         return self._reduce_columns("max")
+
+    def first(self, *, ignore_nulls: bool = False) -> DataFrame:
+        """Return the first value in each non-key column for every group."""
+        return self._reduce_columns("first", _ignore_nulls_flag(ignore_nulls))
+
+    def last(self, *, ignore_nulls: bool = False) -> DataFrame:
+        """Return the last value in each non-key column for every group."""
+        return self._reduce_columns("last", _ignore_nulls_flag(ignore_nulls))
 
     def len(self, name: str | None = None) -> DataFrame:
         """Return the number of rows in each group."""

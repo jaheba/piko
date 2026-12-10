@@ -84,3 +84,79 @@ def test_list_min_and_max_compare_elements_in_order(pk):
     assert minimum == [None]
     assert len(maximum) == 1 and isnan(maximum[0])
     assert frame.head(2).select(score.max()).rows() == [([1.0, None],)]
+
+
+def test_select_first_and_last_handle_null_boundaries_and_empty_frames(pk):
+    frame = pk.DataFrame(
+        {"value": [None, 3, 5, None], "items": [None, [], [None], None]}
+    )
+    value = pk.col("value")
+    items = pk.col("items")
+    reductions = [
+        value.first().alias("first"),
+        value.last().alias("last"),
+        value.first(ignore_nulls=True).alias("first_valid"),
+        value.last(ignore_nulls=True).alias("last_valid"),
+        items.first(ignore_nulls=True).alias("first_items"),
+        items.last(ignore_nulls=True).alias("last_items"),
+    ]
+
+    result = frame.select(reductions)
+    assert result.rows() == [(None, None, 3, 5, [], [None])]
+    assert result.schema["first"] == result.schema["last"] == pk.Int64
+    assert result.schema["first_items"] == frame.schema["items"]
+    assert result.schema["last_items"] == frame.schema["items"]
+    for subset in (frame.head(0), frame.head(1)):
+        empty = subset.select(reductions)
+        assert empty.rows() == [(None, None, None, None, None, None)]
+        assert empty.schema == result.schema
+
+
+def test_group_first_and_last_respect_input_order_and_null_option(pk):
+    frame = pk.DataFrame(
+        {
+            "team": ["b", "a", "b", "a", "b", "b"],
+            "rank": [None, None, 8, None, 2, None],
+            "name": ["z", None, None, None, "a", "q"],
+        }
+    )
+    grouped = frame.group_by("team", maintain_order=True)
+
+    assert grouped.first().rows() == [("b", None, "z"), ("a", None, None)]
+    assert grouped.last().rows() == [("b", None, "q"), ("a", None, None)]
+    assert grouped.first(ignore_nulls=True).rows() == [
+        ("b", 8, "z"),
+        ("a", None, None),
+    ]
+    assert grouped.last(ignore_nulls=True).rows() == [
+        ("b", 2, "q"),
+        ("a", None, None),
+    ]
+    empty = frame.head(0).group_by("team", maintain_order=True)
+    for result in (empty.first(), empty.last(ignore_nulls=True)):
+        assert result.schema == frame.schema
+        assert result.rows() == []
+
+
+def test_first_and_last_keep_nan_when_ignoring_nulls(pk):
+    frame = pk.DataFrame(
+        {"value": [None, float("nan"), 1.0, float("nan"), None]}
+    )
+    value = pk.col("value")
+    result = frame.select(
+        value.first(ignore_nulls=True).alias("first"),
+        value.last(ignore_nulls=True).alias("last"),
+    )
+    first, last = result.rows()[0]
+    assert isnan(first)
+    assert isnan(last)
+
+
+def test_first_and_last_of_a_literal_on_an_empty_frame(pk):
+    frame = pk.DataFrame({})
+    value = pk.lit("constant")
+    result = frame.select(
+        value.first().alias("first"), value.last().alias("last")
+    )
+    assert result.rows() == [("constant", "constant")]
+    assert result.schema == {"first": pk.String, "last": pk.String}

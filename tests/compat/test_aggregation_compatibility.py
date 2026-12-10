@@ -63,6 +63,8 @@ def test_expression_aggregation(
     )
     if pk.__name__ == "piko" and method not in {
         "count",
+        "first",
+        "last",
         "max",
         "mean",
         "min",

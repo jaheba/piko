@@ -28,6 +28,9 @@ These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-r
 - [`Expr.min` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3698-L3707)
 - [`Expr.max` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3633-L3642)
 - [`test_nan_inf_aggregation`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/aggregation/test_aggregations.py#L1431-L1469) (column dictionaries and Python floats)
+- [`Expr.first` doctests](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L4238-L4256)
+- [`Expr.last` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L4275-L4284)
+- [`test_agg_first_last_non_null_25405`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_group_by.py#L3155-L3194) (eager grouped cases)
 
 The unit tests keep the upstream assertions. A local `assert_frame_equal`
 helper compares column order, schema, and rows when running under either library.
