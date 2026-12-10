@@ -9,6 +9,8 @@ The [interactive notebook](https://jaheba.github.io/piko/notebook/) runs Piko
 in Monty directly in your browser. Edit and run the Python cells to explore
 dataframe operations on historical stock prices or scatter-plot Iris petal
 measurements by species.
+Open **Files** to browse the bundled datasets and Python sources or copy their
+paths under `/data` for use in a cell.
 
 - [Usage guide](usage.md) for running Piko on CPython and in Monty.
 - [API reference](api.md) for supported types, expressions, and dataframe methods.

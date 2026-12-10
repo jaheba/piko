@@ -98,6 +98,7 @@ svg { display: block; width: 18px; height: 18px; flex: 0 0 auto; }
 .brand-icon svg { width: 22px; height: 22px; }
 .brand-divider { height: 19px; width: 1px; margin: 0 3px; background: var(--line); }
 .brand-product { font-size: .92rem; color: var(--muted); font-weight: 550; letter-spacing: 0; }
+.topbar-actions { display: flex; align-items: center; gap: 9px; }
 .runtime { display: flex; align-items: center; gap: 8px; padding: 6px 10px; white-space: nowrap; color: var(--muted); background: var(--inset); border-radius: 6px; font-size: .78rem; font-weight: 650; }
 .runtime::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .runtime[data-state='ready'] { color: var(--success); background: var(--success-surface); }
@@ -189,6 +190,38 @@ tbody tr:nth-child(even) { background: var(--sidebar); }
 .shortcut { color: var(--muted); font-size: .79rem; }
 kbd { display: inline-block; padding: 2px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font: .71rem var(--mono); }
 
+.file-viewer {
+  width: min(940px, calc(100% - 32px));
+  height: min(650px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 16px 70px #17112640;
+}
+.file-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.file-viewer::backdrop { background: #17112680; }
+.file-viewer-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.file-viewer-header h2 { margin: 0; font-size: 1.15rem; }
+.file-viewer-header p { margin: 4px 0 0; color: var(--muted); font-size: .88rem; }
+.file-viewer-body { display: grid; grid-template-columns: minmax(190px, 26%) minmax(0, 1fr); }
+.file-browser { overflow: auto; padding: 14px 10px; background: var(--sidebar); border-right: 1px solid var(--line); }
+.file-root { display: block; padding: 2px 9px 10px; color: var(--muted); font: 650 .85rem var(--mono); }
+.file-browser ul { list-style: none; margin: 0; padding: 0; }
+.file-browser details ul { padding-inline-start: 13px; }
+.file-entry, .file-browser summary { display: block; width: 100%; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: .82rem var(--mono); text-align: left; overflow-wrap: anywhere; }
+.file-browser summary { display: list-item; cursor: pointer; }
+.file-entry:hover, .file-browser summary:hover { background: var(--hover); }
+.file-entry[aria-current='true'] { background: var(--accent-surface); color: var(--accent-text); }
+.file-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.file-preview-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 13px; border-bottom: 1px solid var(--line); }
+.file-preview-header code { font: .82rem var(--mono); overflow-wrap: anywhere; }
+.file-content { flex: 1; min-height: 0; margin: 0; padding: 12px 14px; overflow: auto; background: var(--editor); font: .82rem/1.6 var(--mono); }
+.file-content code { font: inherit; }
+.file-browser :focus-visible, .file-content:focus-visible { outline-offset: -2px; }
+
 @media (max-width: 990px) {
   .workspace { grid-template-columns: 220px minmax(0, 1fr); }
   .notebook-heading { flex-wrap: wrap; gap: 12px; }
@@ -205,8 +238,12 @@ kbd { display: inline-block; padding: 2px 4px; border: 1px solid var(--line); bo
   .example-topic, .sidebar-foot { display: none; }
   .notebook { padding: 23px 14px 30px; }
 }
+@media (max-width: 560px) {
+  .file-viewer-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, max-content) minmax(0, 1fr); }
+  .file-browser { max-height: 25dvh; border-right: 0; border-bottom: 1px solid var(--line); }
+}
 @media (max-width: 380px) {
   .brand { gap: 7px; }
-  .brand-divider { margin: 0; }
+  .brand-divider, .brand-product, #open-files svg { display: none; }
   .runtime { font-size: .7rem; }
 }

@@ -1,5 +1,7 @@
 import { CollectString, Monty, NOT_HANDLED } from '@pydantic/monty/wasm'
 
+export const notebookRoot = '/data'
+
 export async function createKernel(sources) {
   const pool = await Monty.create({ maxProcesses: 1 })
   let session
@@ -28,7 +30,7 @@ export async function createKernel(sources) {
       let error = null
       try {
         value = await session.feedRun(code, {
-          cwd: '/data',
+          cwd: notebookRoot,
           printCallback: printed,
           // Serve bundled Python sources and datasets without reading host paths.
           os: (name, [path]) => name === 'Path.read_text' ? sources.get(path) ?? NOT_HANDLED : NOT_HANDLED,

@@ -8,16 +8,17 @@ import { minimalSetup } from 'codemirror'
 import stockPrices from '../data/dow_jones_2011.csv?raw'
 import irisData from '../data/iris.csv?raw'
 import { drawPlot } from './charts.js'
-import { createKernel, framePreview } from './kernel.js'
+import { mountFileViewer } from './files.js'
+import { createKernel, framePreview, notebookRoot } from './kernel.js'
 import plotSource from './notebook_plot.py?raw'
 import { notebooks } from './notebooks.js'
 import './style.css'
 
 const sourceFiles = import.meta.glob('../../src/piko/*.py', { eager: true, import: 'default', query: '?raw' })
-const sources = new Map(Object.entries(sourceFiles).map(([path, code]) => [path.replace('../../src', '/data'), code]))
-sources.set('/data/notebook_plot.py', plotSource)
-sources.set('/data/dow_jones_2011.csv', stockPrices)
-sources.set('/data/iris.csv', irisData)
+const sources = new Map(Object.entries(sourceFiles).map(([path, code]) => [path.replace('../../src', notebookRoot), code]))
+sources.set(`${notebookRoot}/notebook_plot.py`, plotSource)
+sources.set(`${notebookRoot}/dow_jones_2011.csv`, stockPrices)
+sources.set(`${notebookRoot}/iris.csv`, irisData)
 const storageKey = 'piko-notebook-v1'
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map((node) => [node.id, node]))
 const icons = {
@@ -31,6 +32,7 @@ const icons = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   book: '<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4V5Zm16 0h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6V5Z"/>',
+  folder: '<path d="M3 19V5h6l2 3h10v11H3Z"/>',
 }
 const editable = new Compartment()
 const editorTheme = new Compartment()
@@ -385,9 +387,11 @@ function runCells(selection, fresh = false) {
 
 for (const [selector, name] of [
   ['.brand-icon', 'brand'], ['#run-all', 'play'], ['#restart', 'restart'], ['#add-cell', 'plus'], ['#docs-link', 'book'],
+  ['#open-files', 'folder'],
 ]) {
   document.querySelector(selector).prepend(icon(name))
 }
+mountFileViewer(ui['open-files'], ui['file-viewer'], sources, notebookRoot)
 ui['run-all'].addEventListener('click', () => runCells(cells, true))
 ui.restart.addEventListener('click', resetKernel)
 ui['add-cell'].addEventListener('click', () => {
