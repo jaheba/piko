@@ -1,11 +1,12 @@
 """Eager dataframes and grouped operations."""
 
+from datetime import timedelta
 from itertools import repeat, zip_longest
 
 # Monty exposes iterable and iterator types through typing.
 from typing import Iterable, Iterator, Literal, cast  # noqa: UP035
 
-from piko import _reshape
+from piko import _reshape, _time
 from piko._eval import (
     _compile_group,
     _eager_column,
@@ -1307,6 +1308,122 @@ class DataFrame:
         key_data = [self._key_values(key) for key in keys]
         return GroupBy(self, names, key_data)
 
+    def group_by_dynamic(
+        self,
+        index_column: _ColumnExpr,
+        *,
+        every: str | timedelta,
+        period: str | timedelta | None = None,
+        offset: str | timedelta | None = None,
+        include_boundaries: bool = False,
+        closed: str = "left",
+        label: str = "left",
+        group_by: _ExpressionArg | None = None,
+        start_by: str = "window",
+    ) -> _WindowGroupBy:
+        """Group sorted observations into fixed or calendar windows."""
+        return self._window_group_by(
+            index_column,
+            group_by,
+            include_boundaries,
+            lambda dtype: _time._dynamic_plan(
+                dtype, every, period, offset, closed, label, start_by
+            ),
+        )
+
+    def rolling(
+        self,
+        index_column: _ColumnExpr,
+        *,
+        period: str | timedelta,
+        offset: str | timedelta | None = None,
+        closed: str = "right",
+        group_by: _ExpressionArg | None = None,
+    ) -> _WindowGroupBy:
+        """Create a trailing window for each observation of a sorted index."""
+        return self._window_group_by(
+            index_column,
+            group_by,
+            False,
+            lambda dtype: _time._rolling_plan(dtype, period, offset, closed),
+        )
+
+    def _window_group_by(
+        self, index_column, group_by, include_boundaries, plan
+    ):
+        if not isinstance(include_boundaries, bool):
+            raise TypeError("include_boundaries must be a bool")
+        index = _expand(_expression(index_column), self._schema)
+        if len(index) != 1:
+            raise ValueError("window index must select exactly one column")
+        index_name = _output_name(index[0])
+        dtype, axis = self._key_values(index[0])
+        if dtype not in ("Date", "Datetime", "Int64"):
+            raise TypeError(
+                "window index must have type Date, Datetime, or Int64"
+            )
+        windows = plan(dtype)
+        keys = (
+            [
+                expr
+                for source in _expressions((group_by,))
+                for expr in _expand(source, self._schema)
+            ]
+            if group_by is not None
+            else []
+        )
+        names = [_output_name(key) for key in keys]
+        output_names = [*names, index_name]
+        boundaries = ("_lower_boundary", "_upper_boundary")
+        if include_boundaries:
+            output_names.extend(boundaries)
+        if len(set(output_names)) != len(output_names):
+            raise ValueError("window output names must be distinct")
+
+        key_data = [self._key_values(key) for key in keys]
+        schema = {
+            name: key_dtype for name, (key_dtype, _) in zip(names, key_data)
+        }
+        if include_boundaries:
+            # Polars exposes Date window bounds as midnight Datetime values.
+            schema.update(
+                {
+                    name: "Datetime" if dtype == "Date" else dtype
+                    for name in boundaries
+                }
+            )
+        schema[index_name] = dtype
+        data = {name: [] for name in schema}
+        if key_data:
+            partitions = _groups(
+                [values for _, values in key_data], self._height
+            ).values()
+        else:
+            # Slicing a range represents overlapping unpartitioned windows without copying indices.
+            partitions = (range(self._height),) if self._height else ()
+        groups = []
+        for partition in partitions:
+            values = [axis[row] for row in partition]
+            _time._check_axis(values, dtype)
+            for label, lower, upper, start, stop in windows(values):
+                groups.append(partition[start:stop])
+                for name, (_, column) in zip(names, key_data):
+                    data[name].append(column[partition[0]])
+                data[index_name].append(
+                    _check_int(label) if dtype == "Int64" else label
+                )
+                if include_boundaries:
+                    if dtype == "Date":
+                        lower, upper = (
+                            _time._midnight(lower),
+                            _time._midnight(upper),
+                        )
+                    elif dtype == "Int64":
+                        lower, upper = _check_int(lower), _check_int(upper)
+                    data[boundaries[0]].append(lower)
+                    data[boundaries[1]].append(upper)
+        return _WindowGroupBy(self, groups, data, schema)
+
     def get_column(self, name: str) -> Series:
         """Return a named column as a Series."""
         self._keys((name,))
@@ -1510,6 +1627,99 @@ class DataFrame:
         }
 
 
+def _aggregate_groups(frame, groups, data, schema, columns, named_columns):
+    readers: dict[str, _Reader] = {}
+    vector_exprs = {}
+    value_schema = {
+        name: dtype
+        for name, dtype in frame._schema.items()
+        if name not in schema
+    }
+    positional = [
+        (_output_name(expr), expr)
+        for source in _expressions(columns)
+        for expr in _expand(source, value_schema)
+    ]
+    named = []
+    for name, value in named_columns.items():
+        expanded = _expand(_expression(value), value_schema)
+        if len(expanded) != 1:
+            raise ValueError(
+                f"named aggregation {name!r} must select exactly one expression"
+            )
+        named.append((_name(name), expanded[0]))
+    for name, expr in (*positional, *named):
+        if name in schema:
+            raise ValueError(f"duplicate output column {name!r}")
+        if _special(expr) or (
+            not _scalar(expr) and _contains_op(expr, _REDUCTIONS)
+        ):
+            vector_exprs[name] = expr
+            schema[name] = (
+                Null  # Preserve output order until evaluation provides the dtype.
+            )
+        else:
+            schema[name], readers[name] = _compile_group(expr, frame._schema)
+
+    for name in schema:
+        if name not in data:
+            data[name] = []
+    for rows in groups:
+        for name, read in readers.items():
+            data[name].append(read(frame._columns, rows))
+    if vector_exprs:
+        # A real empty window emits a result. A dummy partition only infers types.
+        for rows in groups if groups else ([],):
+            subset = {
+                name: [values[i] for i in rows]
+                for name, values in frame._columns.items()
+            }
+            for name, expr in vector_exprs.items():
+                dtype, values, scalar = evaluate(
+                    expr,
+                    subset,
+                    frame._schema,
+                    len(rows),
+                    schema_only=not groups,
+                )
+                if scalar:
+                    schema[name] = dtype
+                    if groups:
+                        data[name].append(values[0])
+                else:
+                    if dtype not in _DTYPES:
+                        raise TypeError(
+                            "group collection requires scalar values"
+                        )
+                    schema[name] = f"List({dtype})"
+                    if groups:
+                        data[name].append(tuple(values))
+    return _frame(data, schema, len(groups))
+
+
+class _WindowGroupBy:
+    """A window plan can be reused for several grouped aggregations."""
+
+    def __init__(self, frame, groups, data, schema):
+        self._frame = frame
+        self._groups = groups
+        self._data = data
+        self._schema = schema
+
+    def agg(
+        self, *columns: _ExpressionArg, **named_columns: _ColumnExpr
+    ) -> DataFrame:
+        """Evaluate expressions once per time window."""
+        return _aggregate_groups(
+            self._frame,
+            self._groups,
+            self._data.copy(),
+            self._schema.copy(),
+            columns,
+            named_columns,
+        )
+
+
 class GroupBy:
     """A grouped dataframe created by `DataFrame.group_by()`."""
 
@@ -1538,41 +1748,6 @@ class GroupBy:
         schema = {
             name: dtype for name, (dtype, _) in zip(self._keys, self._key_data)
         }
-        readers: dict[str, _Reader] = {}
-        vector_exprs = {}
-        value_schema = {
-            name: dtype
-            for name, dtype in frame._schema.items()
-            if name not in self._keys
-        }
-        positional = [
-            (_output_name(expr), expr)
-            for source in _expressions(columns)
-            for expr in _expand(source, value_schema)
-        ]
-        named = []
-        for name, value in named_columns.items():
-            expanded = _expand(_expression(value), value_schema)
-            if len(expanded) != 1:
-                raise ValueError(
-                    f"named aggregation {name!r} must select exactly one expression"
-                )
-            named.append((_name(name), expanded[0]))
-        for name, expr in (*positional, *named):
-            if name in schema:
-                raise ValueError(f"duplicate output column {name!r}")
-            if _special(expr) or (
-                not _scalar(expr) and _contains_op(expr, _REDUCTIONS)
-            ):
-                vector_exprs[name] = expr
-                schema[name] = (
-                    Null  # Preserve output order until evaluation provides the dtype.
-                )
-            else:
-                schema[name], readers[name] = _compile_group(
-                    expr, frame._schema
-                )
-
         groups: dict[_KeyScalar | _RowKey, list[int]] = {}
         keys = [values for _, values in self._key_data]
         key_dtype = schema[self._keys[0]] if len(keys) == 1 else None
@@ -1590,42 +1765,13 @@ class GroupBy:
             for i in range(frame._height):
                 groups.setdefault(_row_key(keys, i), []).append(i)
 
-        data: Columns = {name: [] for name in schema}
-        for rows in groups.values():
-            # Use the first row's values rather than the normalized lookup key.
-            for name, values in zip(self._keys, keys):
-                data[name].append(values[rows[0]])
-            for name, read in readers.items():
-                data[name].append(read(frame._columns, rows))
-        if vector_exprs:
-            # One compact partition is shared by all materialized expressions.
-            # Empty input still needs the schema of each aggregate.
-            for rows in groups.values() if groups else [[]]:
-                subset = {
-                    name: [values[i] for i in rows]
-                    for name, values in frame._columns.items()
-                }
-                for name, expr in vector_exprs.items():
-                    dtype, values, scalar = evaluate(
-                        expr,
-                        subset,
-                        frame._schema,
-                        len(rows),
-                        schema_only=not rows,
-                    )
-                    if scalar:
-                        schema[name] = dtype
-                        if rows:
-                            data[name].append(values[0])
-                    else:
-                        if dtype not in _DTYPES:
-                            raise TypeError(
-                                "group collection requires scalar values"
-                            )
-                        schema[name] = f"List({dtype})"
-                        if rows:
-                            data[name].append(tuple(values))
-        return _frame(data, schema, len(groups))
+        data = {
+            name: [values[rows[0]] for rows in groups.values()]
+            for name, values in zip(self._keys, keys)
+        }
+        return _aggregate_groups(
+            frame, list(groups.values()), data, schema, columns, named_columns
+        )
 
     def _reduce_columns(self, op: str, *args: Expr | Scalar) -> DataFrame:
         return self.agg(

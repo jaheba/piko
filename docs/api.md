@@ -323,6 +323,45 @@ in any selected column. `is_empty()` checks for zero rows. `count()` and
 | `unpivot(on=None, *, index=None, variable_name="variable", value_name="value")` | Keep identifier columns and stack the measured columns into name/value pairs in column order. Numeric value types promote as in relaxed concatenation. |
 | `pivot(on, *, index=None, values=None, aggregate_function=None, sort_columns=False, separator="_")` | Build columns from distinct keys in first-seen order. Duplicate cells require an aggregation. Supported names are `min`, `max`, `sum`, `mean`, `median`, `first`, `last`, and `len`. |
 
+### Time-based windows
+
+`group_by_dynamic(index_column, *, every, period=None, offset=None,
+include_boundaries=False, closed="left", label="left", group_by=None,
+start_by="window")` creates buckets for grouped aggregation. Set `every`
+for the spacing between windows and `period` for their length. Windows
+can overlap when the period exceeds the spacing. Empty windows are omitted.
+`label` selects the left boundary, right boundary, or first data point.
+With `include_boundaries=True`, Piko includes lower and upper boundary
+columns. Date boundaries are returned as Datetimes at midnight.
+`start_by="datapoint"` starts at the first observation and ignores the offset.
+For weekly intervals, a weekday such as `start_by="sunday"` sets the weekly
+anchor.
+
+`rolling(index_column, *, period, offset=None, closed="right", group_by=None)`
+creates a window for each observation. The default window extends from
+`index - period` to `index`, excluding its lower boundary. An explicit offset
+moves the lower boundary relative to the observation. Duplicate index
+values share the same window and each observation gets its own output row.
+Empty windows still produce an aggregation result.
+
+```python
+daily = balances.group_by_dynamic("timestamp", every="1d", group_by="account").agg(
+    total=pk.col("balance").sum(),
+)
+trailing = balances.rolling("timestamp", period="7d", group_by="account").agg(
+    total=pk.col("balance").sum(),
+)
+```
+
+Both methods require ascending, non-null indices within each group. They
+accept Date and Datetime values or Int64 indices. Use `"2i"` for two integer
+index units. Durations may be strings such as `"3h"`, `"1d"`, `"2w"`, and
+`"1mo"`, or Python timedeltas. Date windows require whole-day intervals.
+Month intervals use calendar arithmetic. Datetime groups require naive
+timestamps or a common fixed UTC offset. Set `closed` to `"left"`,
+`"right"`, `"both"`, or `"none"` to control endpoint inclusion. Piko emits
+groups in first-seen order and windows in index order within each group.
+
 ### As-of and predicate joins
 
 `join_asof(other, *, on=..., by=None, strategy="backward", tolerance=None)`

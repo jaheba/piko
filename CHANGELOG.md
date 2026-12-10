@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Bucket dates and datetimes by calendar boundaries with `dt.truncate()`.
+- Aggregate by calendar buckets and elapsed time with `group_by_dynamic()` and `rolling()`.
 
+- Bucket dates and datetimes by calendar boundaries with `dt.truncate()`.
 - Compute fixed-window sums, minima, maxima, and standard deviations in expressions and Series.
 - Calculate positional differences and relative changes with `diff()` and `pct_change()`.
 - Fill nulls by position or statistic and replace values by mapping in expressions and Series.

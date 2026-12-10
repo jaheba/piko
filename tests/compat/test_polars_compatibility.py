@@ -409,3 +409,92 @@ def test_temporal_buckets_match_polars(piko, polars, every):
         return data.select(api.col("ts").dt.truncate(every)).rows()
 
     assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("closed", ["left", "right", "both", "none"])
+@pytest.mark.parametrize("label", ["left", "right", "datapoint"])
+def test_overlapping_dynamic_groups_match_polars(piko, polars, closed, label):
+    from datetime import date
+
+    def compute(api):
+        data = api.DataFrame(
+            {
+                "d": [date(2025, 1, day) for day in [1, 2, 3, 7, 15]],
+                "x": [1, 2, 4, 8, 16],
+            }
+        )
+        return (
+            data.group_by_dynamic(
+                "d",
+                every="1d",
+                period="4d",
+                closed=closed,
+                label=label,
+                include_boundaries=True,
+            )
+            .agg(api.col("x"))
+            .rows()
+        )
+
+    assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize("closed", ["left", "right", "both", "none"])
+@pytest.mark.parametrize("offset", [None, "0d", "-2d"])
+def test_time_rolling_boundaries_match_polars(piko, polars, closed, offset):
+    from datetime import date
+
+    def compute(api):
+        data = api.DataFrame(
+            {
+                "d": [date(2025, 1, day) for day in [1, 1, 3, 5, 8]],
+                "x": [1, 2, 4, 8, 16],
+            }
+        )
+        return (
+            data.rolling("d", period="3d", closed=closed, offset=offset)
+            .agg(api.col("x"))
+            .rows()
+        )
+
+    assert compute(piko) == compute(polars)
+
+
+@pytest.mark.parametrize(
+    ("every", "start_by", "offset"),
+    [
+        ("2w", "sunday", "1d"),
+        ("1mo", "datapoint", "-5d"),
+        ("1mo", "window", "3d"),
+    ],
+)
+def test_dynamic_anchors_match_polars(piko, polars, every, start_by, offset):
+    from datetime import date
+
+    def compute(api):
+        data = api.DataFrame(
+            {
+                "d": [
+                    date(2025, 1, 29),
+                    date(2025, 1, 31),
+                    date(2025, 2, 28),
+                    date(2025, 3, 29),
+                    date(2025, 3, 31),
+                    date(2025, 4, 30),
+                ],
+                "x": [1, 2, 3, 4, 5, 6],
+            }
+        )
+        return (
+            data.group_by_dynamic(
+                "d",
+                every=every,
+                start_by=start_by,
+                offset=offset,
+                include_boundaries=True,
+            )
+            .agg(api.col("x"))
+            .rows()
+        )
+
+    assert compute(piko) == compute(polars)

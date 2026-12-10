@@ -176,3 +176,153 @@ def _truncate_values(dtype, values, every):
         interval.truncate(value) if value is not None else None
         for value in values
     ]
+
+
+def _check_axis(values, dtype):
+    previous = None
+    tz = None
+    for value in values:
+        if value is None:
+            raise ValueError("window indices cannot contain nulls")
+        if dtype == "Datetime":
+            current_tz = _timezone(value)
+            if previous is not None and current_tz != tz:
+                raise ValueError(
+                    "window indices must share a UTC offset within each group"
+                )
+            tz = current_tz
+        if previous is not None and value < previous:
+            raise ValueError("window indices must be sorted within each group")
+        previous = value
+
+
+def _window_interval(value, dtype, *, positive=False, stride=False):
+    interval = _Interval(value).validate(
+        dtype, positive=positive, stride=stride
+    )
+    if dtype == "Date" and interval.micros % _DAY:
+        raise ValueError("Date windows require whole-day intervals")
+    return interval
+
+
+def _window_bounds(closed):
+    from bisect import bisect_left, bisect_right
+
+    if closed not in ("left", "right", "both", "none"):
+        raise ValueError(f"unknown closed interval {closed!r}")
+    lower = bisect_left if closed in ("left", "both") else bisect_right
+    upper = bisect_right if closed in ("right", "both") else bisect_left
+    return lower, upper
+
+
+def _dynamic_plan(dtype, every, period, offset, closed, label, start_by):
+    stride = _window_interval(every, dtype, positive=True, stride=True)
+    length = (
+        stride
+        if period is None
+        else _window_interval(period, dtype, positive=True)
+    )
+    offset = (
+        _window_interval("0i" if dtype == "Int64" else "0us", dtype)
+        if offset is None
+        else _window_interval(offset, dtype)
+    )
+    lower_bound, upper_bound = _window_bounds(closed)
+    if label not in ("left", "right", "datapoint"):
+        raise ValueError(f"unknown window label {label!r}")
+    if start_by not in ("window", "datapoint", *_WEEKDAYS):
+        raise ValueError(f"unknown window start {start_by!r}")
+    if start_by in _WEEKDAYS and stride.units != {"week"}:
+        raise ValueError("a weekday start requires a weekly every interval")
+
+    def windows(values):
+        first, last = values[0], values[-1]
+        step = 0
+        if start_by == "datapoint":
+            anchor = first
+        else:
+            if start_by == "window":
+                start = stride.truncate(first)
+            else:
+                start = first - timedelta(days=first.weekday())
+                if dtype == "Datetime":
+                    start = _midnight(start, first.tzinfo)
+                start += timedelta(days=_WEEKDAYS.index(start_by))
+            anchor = offset.shift(start)
+            # An open lower endpoint at the first observation needs the preceding bucket.
+            if anchor > first or (
+                anchor == first and closed in ("right", "none")
+            ):
+                step = min(0, stride.steps_to(anchor, first))
+                candidate = stride.shift(anchor, step)
+                if candidate > first or (
+                    candidate == first and closed in ("right", "none")
+                ):
+                    step -= 1
+
+        result = []
+        lower = stride.shift(anchor, step)
+        while lower <= last:
+            upper = length.shift(lower)
+            start = lower_bound(values, lower)
+            stop = upper_bound(values, upper)
+            step += 1
+            if start < stop:
+                key = (
+                    lower
+                    if label == "left"
+                    else upper
+                    if label == "right"
+                    else values[start]
+                )
+                result.append((key, lower, upper, start, stop))
+            else:
+                if start == len(values):
+                    break
+                # Jump across a sparse gap. Undo the fixed part before the month part.
+                threshold = values[start]
+                if length.indices:
+                    threshold -= length.indices
+                if length.micros:
+                    threshold -= timedelta(microseconds=length.micros)
+                if length.months:
+                    threshold = _move_months(threshold, -length.months)
+                step = max(step, stride.steps_to(anchor, threshold))
+            lower = stride.shift(anchor, step)
+        return result
+
+    return windows
+
+
+def _rolling_plan(dtype, period, offset, closed):
+    length = _window_interval(period, dtype, positive=True)
+    if offset is not None:
+        offset = _window_interval(offset, dtype)
+    lower_bound, upper_bound = _window_bounds(closed)
+    trailing = offset is None or (
+        offset.indices == -length.indices
+        and offset.months == -length.months
+        and offset.micros == -length.micros
+    )
+
+    def windows(values):
+        result = []
+        for key in values:
+            if trailing:
+                # A calendar month's inverse can clamp the day, so keep the original end.
+                lower, upper = length.shift(key, -1), key
+            else:
+                lower = offset.shift(key)
+                upper = length.shift(lower)
+            result.append(
+                (
+                    key,
+                    lower,
+                    upper,
+                    lower_bound(values, lower),
+                    upper_bound(values, upper),
+                )
+            )
+        return result
+
+    return windows

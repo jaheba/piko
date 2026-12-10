@@ -48,7 +48,8 @@ assert revenue.to_dicts() == [
 - **Combine data.** Stack batches or columns with `concat()`, match records with
   `join()` or `join_asof()`, and reshape with `pivot()`, `unpivot()`, and `explode()`.
 - **Summarize and export.** Aggregate over a whole frame or by group, then
-  broadcast group results with `over()` or calculate ordered changes and rolling statistics.
+  broadcast group results with `over()`, calculate rolling statistics, or
+  aggregate over calendar and elapsed-time windows.
   Export rows as Python values, CSV, or JSON.
 
 The usage guide shows how to run Piko on CPython and how to mount it in a

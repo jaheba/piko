@@ -1576,3 +1576,226 @@ def test_calendar_truncation_preserves_date_and_fixed_offset_datetime(pk):
         (None, None, datetime(2025, 3, 1, 2, tzinfo=tz)),
     ]
     assert result.schema["week"] == pk.Date
+
+
+def test_dynamic_date_windows_have_explicit_boundaries(pk):
+    from datetime import date, datetime
+
+    frame = pk.DataFrame(
+        {
+            "team": ["a", "b", "a", "b", "a"],
+            "day": [date(2025, 1, d) for d in [1, 1, 2, 4, 4]],
+            "x": [1, 10, 2, 20, 4],
+        }
+    )
+    plan = frame.group_by_dynamic(
+        "day",
+        every="2d",
+        period="3d",
+        group_by="team",
+        include_boundaries=True,
+        label="right",
+    )
+    result = plan.agg(total=pk.col("x").sum(), n=pk.len()).sort("team", "day")
+    assert result.columns == [
+        "team",
+        "_lower_boundary",
+        "_upper_boundary",
+        "day",
+        "total",
+        "n",
+    ]
+    assert result.rows() == [
+        (
+            "a",
+            datetime(2024, 12, 31),
+            datetime(2025, 1, 3),
+            date(2025, 1, 3),
+            3,
+            2,
+        ),
+        (
+            "a",
+            datetime(2025, 1, 2),
+            datetime(2025, 1, 5),
+            date(2025, 1, 5),
+            6,
+            2,
+        ),
+        (
+            "a",
+            datetime(2025, 1, 4),
+            datetime(2025, 1, 7),
+            date(2025, 1, 7),
+            4,
+            1,
+        ),
+        (
+            "b",
+            datetime(2024, 12, 31),
+            datetime(2025, 1, 3),
+            date(2025, 1, 3),
+            10,
+            1,
+        ),
+        (
+            "b",
+            datetime(2025, 1, 2),
+            datetime(2025, 1, 5),
+            date(2025, 1, 5),
+            20,
+            1,
+        ),
+        (
+            "b",
+            datetime(2025, 1, 4),
+            datetime(2025, 1, 7),
+            date(2025, 1, 7),
+            20,
+            1,
+        ),
+    ]
+    assert plan.agg(pk.col("x").max()).sort("team", "day")["x"].to_list() == [
+        2,
+        4,
+        4,
+        10,
+        20,
+        20,
+    ]
+
+
+def test_rolling_month_windows_keep_ties_and_original_end(pk):
+    from datetime import date
+
+    frame = pk.DataFrame(
+        {
+            "day": [
+                date(2025, 1, 31),
+                date(2025, 2, 28),
+                date(2025, 3, 31),
+                date(2025, 3, 31),
+            ],
+            "x": [1, 2, 3, 4],
+        }
+    )
+    result = frame.rolling("day", period="1mo").agg(pk.col("x").sum())
+    assert result["x"].to_list() == [1, 3, 7, 7]
+
+
+def test_rolling_empty_windows_have_aggregation_results(pk):
+    from datetime import date
+
+    frame = pk.DataFrame(
+        {"day": [date(2025, 1, 1), date(2025, 1, 7)], "x": [1, 2]}
+    )
+    result = frame.rolling("day", period="1d", offset="0d").agg(
+        n=pk.len(),
+        total=pk.col("x").sum(),
+        values=pk.col("x").implode(),
+    )
+    assert result.rows() == [
+        (date(2025, 1, 1), 0, 0, []),
+        (date(2025, 1, 7), 0, 0, []),
+    ]
+    assert frame.head(0).rolling("day", period="1d").agg(n=pk.len()).shape == (
+        0,
+        2,
+    )
+
+
+def test_time_windows_reject_invalid_index_and_intervals(piko):
+    from datetime import date, timedelta
+
+    unsorted = piko.DataFrame({"day": [date(2025, 1, 2), date(2025, 1, 1)]})
+    assert "sorted" in error_message(
+        ValueError, lambda: unsorted.rolling("day", period="7d")
+    )
+    frame = unsorted.sort("day")
+    assert "whole-day" in error_message(
+        ValueError, lambda: frame.group_by_dynamic("day", every="3h")
+    )
+    assert "positive" in error_message(
+        ValueError, lambda: frame.rolling("day", period=timedelta(0))
+    )
+    missing = piko.DataFrame({"day": [date(2025, 1, 1), None]})
+    assert "cannot contain nulls" in error_message(
+        ValueError, lambda: missing.rolling("day", period="1d")
+    )
+    assert "exactly one" in error_message(
+        ValueError, lambda: frame.rolling(piko.col([]), period="1d")
+    )
+
+
+def test_sparse_integer_windows_skip_empty_intervals(pk):
+    frame = pk.DataFrame({"t": [1, 2, 10**12], "x": [1, 3, 2]})
+    result = frame.group_by_dynamic("t", every="1i").agg(pk.col("x").sum())
+    assert result.rows() == [(1, 1), (2, 3), (10**12, 2)]
+    assert frame.rolling("t", period="2i").agg(pk.col("x").sum())[
+        "x"
+    ].to_list() == [1, 4, 2]
+
+
+def test_irregular_daily_balances_and_trailing_time_windows(pk):
+    from datetime import datetime
+
+    frame = pk.DataFrame(
+        {
+            "account": ["b", "a", "a", "b", "a", "a", "b"],
+            "ts": [
+                datetime(2025, 1, d, h)
+                for d, h in [
+                    (8, 8),
+                    (1, 10),
+                    (8, 10),
+                    (1, 8),
+                    (1, 16),
+                    (4, 10),
+                    (5, 8),
+                ]
+            ],
+            "balance": [20, 10, None, 6, 12, 14, None],
+        }
+    ).sort("account", "ts")
+    clean = frame.with_columns(
+        pk.col("balance").forward_fill().over("account", order_by="ts"),
+        day=pk.col("ts").dt.truncate("1d"),
+    )
+
+    daily = (
+        clean.group_by_dynamic("day", every="1d", group_by="account")
+        .agg(total=pk.col("balance").sum())
+        .sort("account", "day")
+    )
+    assert daily.rows() == [
+        ("a", datetime(2025, 1, 1), 22),
+        ("a", datetime(2025, 1, 4), 14),
+        ("a", datetime(2025, 1, 8), 14),
+        ("b", datetime(2025, 1, 1), 6),
+        ("b", datetime(2025, 1, 5), 6),
+        ("b", datetime(2025, 1, 8), 20),
+    ]
+    trailing = (
+        clean.rolling("ts", period="7d", group_by="account")
+        .agg(total=pk.col("balance").sum())
+        .sort("account", "ts")
+    )
+    assert trailing["total"].to_list() == [10, 22, 36, 40, 6, 12, 26]
+
+
+def test_weekday_dynamic_windows_with_offset(pk):
+    from datetime import date, timedelta
+
+    frame = pk.DataFrame(
+        {
+            "day": [date(2025, 1, 1), date(2025, 1, 5), date(2025, 1, 6)],
+            "x": [1, 2, 4],
+        }
+    )
+    grouped = frame.group_by_dynamic(
+        "day",
+        every="1w",
+        offset=timedelta(days=1),
+        start_by="sunday",
+    ).agg(pk.col("x").sum())
+    assert grouped.rows() == [(date(2024, 12, 30), 3), (date(2025, 1, 6), 4)]
