@@ -6,19 +6,21 @@ It has no runtime dependencies.
 ```python
 import piko as pk
 
-orders = pk.DataFrame({
-    "country": ["GB", "DE", "GB"],
-    "status": ["paid", "refunded", "paid"],
-    "amount": [12, 50, 15],
-})
+orders = pk.DataFrame(
+    {
+        'country': ['GB', 'DE', 'GB'],
+        'status': ['paid', 'refunded', 'paid'],
+        'amount': [12, 50, 15],
+    }
+)
 result = (
-    orders.filter(pk.col("status").eq("paid"))
-    .group_by("country")
-    .agg(revenue=pk.col("amount").sum())
-    .sort("revenue", descending=True)
+    orders.filter(pk.col('status').eq('paid'))
+    .group_by('country')
+    .agg(revenue=pk.col('amount').sum())
+    .sort('revenue', descending=True)
     .rows()
 )
-assert result == [{"country": "GB", "revenue": 27}]
+assert result == [{'country': 'GB', 'revenue': 27}]
 ```
 
 Frames accept a dictionary of equal-length lists or tuples. A column holds one type and can contain `None`.
@@ -70,6 +72,10 @@ The tests mount the package source read-only and use Monty's normal import path.
 ```sh
 PIKO_TEST_MONTY=1 uv run --with pydantic-monty python -m unittest discover -s tests -v
 ```
+
+Run `prek install` once per checkout to format staged Python files and stubs
+with Ruff before committing. If Ruff reformats a file, stage it again before
+retrying the commit. You can also format manually with `uv run ruff format`.
 
 To use Piko in your own Monty session, mount the directory containing the `piko` package at `/data`.
 Pass the input columns as a dictionary of lists and use `pk.DataFrame(input_columns)` in the sandbox.
