@@ -64,6 +64,36 @@ To run an example with Polars, change `import piko as pk` to
 `import polars as pk`. The test suite compares the resulting column names,
 column order, and values.
 
+## Performance benchmarks
+
+Run the eager Piko and Polars comparison on CPython using the locked development dependencies.
+
+```sh
+uv run --locked python benchmarks/compare_polars.py
+uv run --locked python benchmarks/compare_polars.py --sizes 100 10000 --repeat 7
+uv run --locked python benchmarks/compare_polars.py --memory
+uv run --locked python benchmarks/compare_polars.py --memory --sizes 1000000 --workload sort to_dicts
+```
+
+The default timing sizes are 10, 100, 1,000, and 10,000 rows. The runner reports median
+microseconds per call and the Piko-to-Polars time ratio. A ratio above 1 means
+Piko took longer. It also reports the Python and Polars versions and Polars thread count.
+
+Both libraries use the same seeded invoice data. The timing run checks output
+schemas, values, and ordering. The filter, computed select, stable sort, grouped
+sums, and `to_dicts()` cases use prebuilt frames and expressions. The construction
+case converts Python columns into a frame. The invoice review case includes frame
+construction, expression creation, filtering, sorting, and export to Python row
+dictionaries. Input generation happens outside the timed calls.
+
+Memory mode runs on macOS and Linux and defaults to 100,000 and 1,000,000 rows.
+Each workload and backend runs in a fresh process. The two values in each cell
+are peak resident memory after setup and peak resident memory through the end of
+the call. These are process-wide peaks in MiB, including the interpreter, native
+allocations, and Python input columns kept alive throughout the run. The two
+values show whether the call raised the process peak. The runner checks that the
+backends return the same number of rows.
+
 ## Proposed dataframe subset
 
 Piko should cover small, eager, in-memory workflows that turn tool results into rows an agent can act on. The proposed API uses familiar Polars names. [Polars dataframe reference](https://docs.pola.rs/api/python/stable/reference/dataframe/index.html)
