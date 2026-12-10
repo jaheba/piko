@@ -18,6 +18,8 @@ _REDUCTIONS = (
     "quantile",
     "std",
     "var",
+    "all",
+    "any",
 )
 
 _QuantileMethod = Literal[
@@ -142,6 +144,14 @@ class Expr:
     def is_null(self) -> Expr:
         """Build a Boolean expression that is true for null values."""
         return Expr("is_null", self)
+
+    def all(self, *, ignore_nulls: bool = True) -> Expr:
+        """Return whether all values are true."""
+        return Expr("all", self, _ignore_nulls_flag(ignore_nulls))
+
+    def any(self, *, ignore_nulls: bool = True) -> Expr:
+        """Return whether any value is true."""
+        return Expr("any", self, _ignore_nulls_flag(ignore_nulls))
 
     def sum(self) -> Expr:
         """Build a grouped sum that skips nulls and returns zero for all-null groups."""

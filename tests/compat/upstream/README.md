@@ -40,6 +40,9 @@ These cases come from Polars 2.2.0 at [`08b2814ce638`](https://github.com/pola-r
 - [`Expr.std` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3580-L3589)
 - [`Expr.var` doctest](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L3608-L3617)
 - [`test_group_by_single_value_var_std_30712`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/aggregation/test_aggregations.py#L190-L224) (Float64 and Int64 cases with inferred schemas)
+- [`Expr.any` doctests](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L707-L734) (explicit column names)
+- [`Expr.all` doctests](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/src/polars/expr/expr.py#L768-L795) (explicit column names)
+- [`test_group_by_any_all`](https://github.com/pola-rs/polars/blob/08b2814ce6386c0efe0fea512912353f42a8b7b6/py-polars/tests/unit/operations/test_group_by.py#L2104-L2140) (eager column-key grouping with explicit column names)
 
 The unit tests keep the upstream assertions. A local `assert_frame_equal`
 helper compares column order, schema, and rows when running under either library.

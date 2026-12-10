@@ -113,6 +113,27 @@ def _reduce(
     return total
 
 
+def _reduce_boolean(
+    read: _Reader,
+    columns: Columns,
+    rows: _Rows,
+    identity: bool,
+    ignore_nulls: bool,
+) -> bool | None:
+    has_nulls = False
+    result = identity
+    for row in rows:
+        # A decisive value must not suppress errors in later computed operands.
+        value = read(columns, row)
+        if value is None:
+            has_nulls = True
+        elif bool(value) != identity:
+            result = not identity
+    if not ignore_nulls and has_nulls and result == identity:
+        return None
+    return result
+
+
 def _variance(
     read: _NumericReader, columns: Columns, rows: _Rows, ddof: int
 ) -> float | None:
@@ -319,6 +340,24 @@ def _compile(
             return "Int64", lambda columns, rows: sum(
                 read(columns, row) is not None for row in cast("_Rows", rows)
             )
+        if op in ("all", "any"):
+            if dtype not in _NUMERIC and dtype != "Boolean":
+                raise TypeError(
+                    f"{op}() requires a Boolean or numeric expression"
+                )
+            ignore_nulls = cast(bool, args[1])
+            scalar = not _contains_op(operand, ("col",))
+            identity = op == "all"
+
+            def read_boolean(
+                columns: Columns, rows: int | _Rows
+            ) -> bool | None:
+                indices = range(1) if scalar else cast("_Rows", rows)
+                return _reduce_boolean(
+                    read, columns, indices, identity, ignore_nulls
+                )
+
+            return "Boolean", read_boolean
         if op == "n_unique":
             # A row-independent expression still contributes one value on an empty frame.
             scalar = not _contains_op(operand, ("col",))

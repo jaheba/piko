@@ -255,6 +255,17 @@ expressions inherit their output name from the leftmost column reference.
 Return a Boolean expression that evaluates to true for null values and false
 for all other values.
 
+### `Expr.all(*, ignore_nulls=True) → Expr` and `Expr.any(*, ignore_nulls=True) → Expr`
+
+Return a Boolean indicating whether all values are true or whether at least
+one value is true, in a group or the entire frame. Numeric operands treat zero
+as false and other numbers as true.
+
+By default, nulls are ignored. When no values remain, `all()` returns true
+and `any()` returns false. With `ignore_nulls=False`, a false value still
+decides `all()` and a true value still decides `any()`. If nulls are present
+and there is no decisive value, the result is null.
+
 ### `Expr.sum() → Expr`, `Expr.mean() → Expr`, and `Expr.count() → Expr`
 
 Build a reduction for `group_by(...).agg(...)` or `select()`. Reductions skip

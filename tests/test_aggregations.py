@@ -431,3 +431,86 @@ def test_std_and_var_validate_ddof(piko):
     assert "ddof" in error_message(OverflowError, lambda: value.var(-1))
     assert "ddof" in error_message(OverflowError, lambda: value.std(256))
     assert "ddof" in error_message(TypeError, lambda: value.std(1.0))
+
+
+def test_group_all_and_any_distinguish_nulls_from_decisive_values(pk):
+    frame = pk.DataFrame(
+        {
+            "team": ["a", "b", "c", "a", "b", "c"],
+            "flag": [True, False, None, None, None, None],
+        }
+    )
+    flag = pk.col("flag")
+    reductions = (
+        flag.all().alias("all"),
+        flag.any().alias("any"),
+        flag.all(ignore_nulls=False).alias("all_known"),
+        flag.any(ignore_nulls=False).alias("any_known"),
+    )
+    grouped = frame.group_by("team", maintain_order=True).agg(*reductions)
+    assert grouped.rows() == [
+        ("a", True, True, None, True),
+        ("b", False, False, False, None),
+        ("c", True, False, None, None),
+    ]
+    assert list(grouped.schema.values()) == [pk.String] + [pk.Boolean] * 4
+    empty = frame.head(0).group_by("team").agg(*reductions)
+    assert empty.schema == grouped.schema
+    assert empty.rows() == []
+
+
+def test_all_and_any_distinguish_empty_columns_and_null_values(pk):
+    frame = pk.DataFrame({"flag": [None, None]})
+    flag = pk.col("flag")
+    reductions = (
+        flag.all().alias("all"),
+        flag.any().alias("any"),
+        flag.all(ignore_nulls=False).alias("all_known"),
+        flag.any(ignore_nulls=False).alias("any_known"),
+    )
+
+    result = frame.select(*reductions)
+    assert result.rows() == [(True, False, None, None)]
+    assert list(result.schema.values()) == [pk.Boolean] * 4
+    assert frame.head(0).select(*reductions).rows() == [
+        (True, False, True, False)
+    ]
+
+    literal = pk.lit(False)
+    assert pk.DataFrame({}).select(
+        literal.all().alias("all"), literal.any().alias("any")
+    ).rows() == [(False, False)]
+
+
+def test_all_and_any_accept_numeric_and_computed_boolean_values(pk):
+    frame = pk.DataFrame({"value": [0.0, -0.0, float("nan"), None]})
+    value = pk.col("value")
+    result = frame.select(
+        value.all(ignore_nulls=False).alias("all_nonzero"),
+        value.any(ignore_nulls=False).alias("any_nonzero"),
+        value.eq(0).any().alias("has_zero"),
+    )
+    assert result.rows() == [(False, True, True)]
+
+
+def test_all_and_any_reject_unsupported_operands_and_null_options(piko):
+    frame = piko.DataFrame({"label": ["x"], "flags": [[True]]})
+    label = piko.col("label")
+    flags = piko.col("flags")
+    assert "Boolean" in error_message(
+        TypeError, lambda: frame.select(label.all())
+    )
+    assert "Boolean" in error_message(
+        TypeError, lambda: frame.select(flags.any())
+    )
+    assert "ignore_nulls" in error_message(
+        TypeError, lambda: flags.any(ignore_nulls=1)
+    )
+
+
+def test_any_evaluates_computed_operands_after_a_true_value(piko):
+    frame = piko.DataFrame({"denominator": [1, 0]})
+    succeeds = (piko.lit(1) / piko.col("denominator")).gt(0)
+    assert "division by zero" in error_message(
+        ZeroDivisionError, lambda: frame.select(succeeds.any())
+    )

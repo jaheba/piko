@@ -698,3 +698,98 @@ def test_group_by_single_value_var_std_30712(
         {"g": [1, 2, 3, 4], "v": expected, "s": expected}
     )
     assert_frame_equal(out, expected_df)
+
+
+def expr_any_example() -> None:
+    """
+    >>> df = pl.DataFrame(
+    ...     {
+    ...         "a": [True, False],
+    ...         "b": [False, False],
+    ...         "c": [None, False],
+    ...     }
+    ... )
+    >>> columns = [pl.col(name) for name in ("a", "b", "c")]
+    >>> df.select(*(col.any() for col in columns))
+    shape: (1, 3)
+    ┌──────┬───────┬───────┐
+    │ a    ┆ b     ┆ c     │
+    │ ---  ┆ ---   ┆ ---   │
+    │ bool ┆ bool  ┆ bool  │
+    ╞══════╪═══════╪═══════╡
+    │ true ┆ false ┆ false │
+    └──────┴───────┴───────┘
+
+    Enable Kleene logic by setting `ignore_nulls=False`.
+
+    >>> df.select(*(col.any(ignore_nulls=False) for col in columns))
+    shape: (1, 3)
+    ┌──────┬───────┬──────┐
+    │ a    ┆ b     ┆ c    │
+    │ ---  ┆ ---   ┆ ---  │
+    │ bool ┆ bool  ┆ bool │
+    ╞══════╪═══════╪══════╡
+    │ true ┆ false ┆ null │
+    └──────┴───────┴──────┘
+    """
+
+
+def expr_all_example() -> None:
+    """
+    >>> df = pl.DataFrame(
+    ...     {
+    ...         "a": [True, True],
+    ...         "b": [False, True],
+    ...         "c": [None, True],
+    ...     }
+    ... )
+    >>> columns = [pl.col(name) for name in ("a", "b", "c")]
+    >>> df.select(*(col.all() for col in columns))
+    shape: (1, 3)
+    ┌──────┬───────┬──────┐
+    │ a    ┆ b     ┆ c    │
+    │ ---  ┆ ---   ┆ ---  │
+    │ bool ┆ bool  ┆ bool │
+    ╞══════╪═══════╪══════╡
+    │ true ┆ false ┆ true │
+    └──────┴───────┴──────┘
+
+    Enable Kleene logic by setting `ignore_nulls=False`.
+
+    >>> df.select(*(col.all(ignore_nulls=False) for col in columns))
+    shape: (1, 3)
+    ┌──────┬───────┬──────┐
+    │ a    ┆ b     ┆ c    │
+    │ ---  ┆ ---   ┆ ---  │
+    │ bool ┆ bool  ┆ bool │
+    ╞══════╪═══════╪══════╡
+    │ true ┆ false ┆ null │
+    └──────┴───────┴──────┘
+    """
+
+
+@pytest.mark.parametrize("method", ["any", "all"])
+@pytest.mark.parametrize("ignore_nulls", [True, False])
+def test_group_by_any_all(method: str, ignore_nulls: bool) -> None:
+    combinations = [
+        [True, None],
+        [None, None],
+        [False, None],
+        [True, True],
+        [False, False],
+        [True, False],
+    ]
+
+    names = [f"x{i}" for i in range(len(combinations))]
+    df = pl.DataFrame(
+        {"g": [1, 1], **dict(zip(names, combinations, strict=True))}
+    )
+    expressions = [
+        getattr(pl.col(name), method)(ignore_nulls=ignore_nulls)
+        for name in names
+    ]
+    assert len(df.select(expressions).schema) == len(combinations)
+    assert_frame_equal(
+        df.select(expressions),
+        df.group_by("g").agg(expressions).select(names),
+    )
