@@ -27,6 +27,8 @@ from piko._order import _changes, _extreme_indices, _ordered, _sort_indices
 from piko._positions import _gather_positions, _gather_values
 from piko._schema import (
     _cell_key,
+    _check_int,
+    _column_keys,
     _group_rows,
     _is_list,
     _validate_filter_dtype,
@@ -370,11 +372,30 @@ def evaluate(
     if not _special(expr):
         if _scalar(expr):
             dtype, read = _compile(expr, schema, grouped=True)
-            return (
-                dtype,
-                [] if schema_only else [read(columns, range(height))],
-                True,
-            )
+            if schema_only:
+                return dtype, [], True
+            if (
+                op in ("count", "n_unique", "sum", "mean")
+                and args[0]._op == "col"
+            ):
+                name = args[0]._args[0]
+                values = columns[name]
+                if op == "count":
+                    return dtype, [height - values.count(None)], True
+                if op == "n_unique":
+                    return (
+                        dtype,
+                        [len(set(_column_keys(schema[name], values)))],
+                        True,
+                    )
+                if schema[name] in ("Int64", "Boolean"):
+                    # Zeros and nulls both contribute nothing to an integer total.
+                    total = sum(filter(None, values))
+                    if op == "sum":
+                        return dtype, [_check_int(total)], True
+                    count = height - values.count(None)
+                    return dtype, [total / count if count else None], True
+            return dtype, [read(columns, range(height))], True
         if not _contains_op(expr, _REDUCTIONS):
             return (*_evaluate_column(expr, columns, schema, height), False)
     if op == "over":
