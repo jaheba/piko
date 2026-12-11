@@ -60,14 +60,16 @@ def _csv_type(values):
             # numbers, but those spellings can distinguish CSV identifiers.
             if value != value.strip() or "_" in value or not value.isascii():
                 return String
-            if re.fullmatch(r"[+-]?[0-9]+", value):
+            digits = value[1:] if value.startswith(("+", "-")) else value
+            if digits.isdigit():
                 if value.startswith("+"):
                     return String
                 try:
                     integer = _check_int(int(value))
                 except OverflowError, ValueError:
                     return String
-                lossy_float |= int(float(integer)) != integer
+                if not -(2**53) <= integer <= 2**53:
+                    lossy_float |= int(float(integer)) != integer
                 kind = Int64
             else:
                 try:
@@ -85,6 +87,25 @@ def _csv_type(values):
     if dtype == Float64 and lossy_float:
         return String
     return dtype
+
+
+def _csv_column(values, dtype):
+    if dtype == String:
+        return values
+    if dtype == Int64:
+        return [None if v is None else _check_int(int(v)) for v in values]
+    if dtype == Float64:
+        return [None if v is None else float(v) for v in values]
+    if dtype == Boolean:
+        result = []
+        for v in values:
+            if v is not None:
+                if v.lower() not in ("true", "false"):
+                    raise ValueError(f"invalid Boolean field {v!r}")
+                v = v.lower() == "true"
+            result.append(v)
+        return result
+    return [_typed_text(v, dtype) for v in values]
 
 
 def _csv_projection(columns, names):
@@ -385,14 +406,7 @@ def read_csv(
         if not _valid_dtype(dtype):
             raise ValueError(f"unknown type {dtype!r} for column {name!r}")
         types[name] = dtype
-        converted = []
-        for value in values:
-            if value is not None and dtype == Boolean:
-                if value.lower() not in ("true", "false"):
-                    raise ValueError(f"invalid Boolean field {value!r}")
-                value = value.lower() == "true"
-            converted.append(_typed_text(value, dtype))
-        data[name] = converted
+        data[name] = _csv_column(values, dtype)
 
     # Conversion has already validated each column. Going through row
     # dictionaries here would transpose and validate the same data again.
