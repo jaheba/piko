@@ -42,6 +42,8 @@ from piko._join import (
     _asof_tolerance,
     _join_indices,
     _join_keys,
+    _predicate_join_indices,
+    _range_join_indices,
 )
 from piko._order import _extreme_indices, _sort_indices
 from piko._positions import (
@@ -87,6 +89,7 @@ from piko._vector import (
     _broadcast,
     _groups,
     _partition_inputs,
+    _row_local,
     _scalar,
     _special,
     evaluate,
@@ -2042,13 +2045,64 @@ class DataFrame:
         )
 
     def join_where(self, other, *predicates, suffix="_right"):
+        """Return pairs of rows that satisfy all predicates."""
         if not predicates:
             raise ValueError("join_where requires at least one predicate")
-        result = self.join(other, how="cross", suffix=suffix)
-        predicate = predicates[0]
+        if not isinstance(other, DataFrame):
+            raise TypeError("join expects a DataFrame on the right")
+        if not isinstance(suffix, str):
+            raise TypeError("join suffix must be a string")
+
+        args = predicates[0] if len(predicates) == 1 else predicates
+        if (
+            isinstance(args, (list, tuple))
+            and args
+            and all(isinstance(arg, (str, Expr)) for arg in args)
+        ):
+            predicates = tuple(args)
+        if not all(isinstance(arg, (str, Expr, bool)) for arg in predicates):
+            predicate = predicates[0]
+            for extra in predicates[1:]:
+                predicate = predicate & extra
+            return self.join(other, how="cross", suffix=suffix).filter(
+                predicate
+            )
+
+        predicate = _into_expr(predicates[0])
         for extra in predicates[1:]:
-            predicate = predicate & extra
-        return result.filter(predicate)
+            predicate = predicate & _into_expr(extra)
+
+        template = self._joined(other, [], [], (), (), suffix)
+        expanded = _expand(predicate, template._schema)
+        if len(expanded) != 1:
+            raise ValueError(
+                "a filter predicate must select exactly one expression"
+            )
+        predicate = expanded[0]
+        if not self._height or not other._height:
+            return template.filter(predicate)
+        if not _row_local(predicate):
+            # Aggregates and shape-changing expressions see the entire cross join.
+            return self.join(other, how="cross", suffix=suffix).filter(
+                predicate
+            )
+
+        right_names = list(template._columns)[len(self._columns) :]
+        right = dict(zip(right_names, other._columns.values()))
+        pairs = _range_join_indices(
+            predicate, self._columns, right, template._schema
+        )
+        if pairs is None:
+            pairs = _predicate_join_indices(
+                predicate,
+                self._columns,
+                right,
+                template._schema,
+                self._height,
+                other._height,
+            )
+        left_rows, right_rows = pairs
+        return self._joined(other, left_rows, right_rows, (), (), suffix)
 
     def _export_columns(self) -> dict[str, list[Value]]:
         # Scalar columns are reused until export builds the outer containers.

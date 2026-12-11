@@ -525,8 +525,11 @@ the same name appear once. Set `coalesce=False` to retain both columns.
 NaN is invalid as an as-of key.
 
 `join_where(other, *predicates, suffix="_right")` keeps pairs that satisfy all
-predicates. Piko evaluates the cross product eagerly. Ordinary equality joins
-use a key index.
+predicates. Simple ranges use a sorted index when a point column and two bound
+columns from the other frame share a supported dtype. Other row-wise predicates
+can scan one left row at a time and retain only matches. Predicates that depend
+on the full input, such as reductions and shifts, evaluate over the cross
+product. Ordinary equality joins use a key index.
 
 ### Text input and output
 

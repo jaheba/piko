@@ -127,6 +127,17 @@ await test('imported notebook files can read added CSVs in the running kernel', 
   assert.match(legacy.value, /petal_length_cm/)
 })
 
+await test('range joins fit the notebook kernel memory limit', async (t) => {
+  const kernel = await createKernel(sources)
+  t.after(() => kernel.close())
+  const result = await kernel.run(`import piko as pk
+points = pk.DataFrame({"x": list(range(800))})
+bands = pk.DataFrame({"lo": list(range(800)), "hi": list(range(1, 801))})
+points.join_where(bands, pk.col("x").is_between("lo", "hi", closed="left")).height`)
+  assert.ifError(result.error)
+  assert.equal(result.value, 800)
+})
+
 await test('Series outputs keep dtype, names, nulls, and rows up to the preview limit', async (t) => {
   const kernel = await createKernel(sources)
   t.after(() => kernel.close())

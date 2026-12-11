@@ -346,6 +346,55 @@ def test_join_where_applies_all_range_predicates(pk):
     assert result.sort("x", "lo").rows() == [(2, 1, 3), (2, 2, 5), (4, 2, 5)]
 
 
+def test_join_where_accepts_reversed_range_operands(pk):
+    intervals = pk.DataFrame(
+        {
+            "id": ["a", "b", "c", "d", "e"],
+            "lo": [1, 2, 2, 4, None],
+            "hi": [4, 2, 3, 1, 4],
+        }
+    )
+    points = pk.DataFrame({"id": [0, 1, 2, 3, 4], "x": [3, 2, 2, 1, None]})
+    result = intervals.join_where(
+        points,
+        pk.col("hi").gt(pk.col("x")),
+        pk.col("lo").le(pk.col("x")),
+        suffix="_point",
+    )
+    assert result.select("id", "id_point").sort("id", "id_point").rows() == [
+        ("a", 0),
+        ("a", 1),
+        ("a", 2),
+        ("a", 3),
+        ("c", 1),
+        ("c", 2),
+    ]
+
+
+def test_join_where_preserves_left_then_right_order(piko):
+    left = piko.DataFrame({"x": [3, None, 1, 3, 2]})
+    right = piko.DataFrame(
+        {"lo": [2, 1, 3, 4], "hi": [4, 3, 3, None], "id": [0, 1, 2, 3]}
+    )
+    predicate = piko.col("x").is_between("lo", "hi", closed="both")
+    expected = left.join(right, how="cross").filter(predicate)
+    assert left.join_where(right, predicate).rows() == expected.rows()
+    empty = left.head(0).join_where(right, predicate)
+    assert empty.schema == expected.schema
+    assert empty.rows() == []
+
+
+def test_join_where_keeps_full_product_for_reductions_and_masks(piko):
+    left = piko.DataFrame({"x": [1, 3]})
+    right = piko.DataFrame({"y": [2, 4]})
+    cross = left.join(right, how="cross")
+    total = piko.col("x").sum()
+    predicate = total.eq(8) & piko.col("y").gt(piko.col("x"))
+    assert left.join_where(right, predicate).rows() == [(1, 2), (1, 4), (3, 4)]
+    mask = [False, True, True, False]
+    assert left.join_where(right, mask).rows() == cross.filter(mask).rows()
+
+
 def test_nested_record_ingestion_round_trips(pk):
     rows = [
         {

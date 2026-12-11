@@ -50,6 +50,28 @@ def test_mounted_writers_round_trip_unicode(monty, tmp_path):
         )
 
 
+@pytest.mark.parametrize("indexed", [True, False])
+def test_predicate_join_fits_memory_limit(monty, indexed):
+    pool, mounts = monty
+    n = 800 if indexed else 400
+    predicate = (
+        'pk.col("x").is_between("lo", "hi", closed="left")'
+        if indexed
+        else 'pk.col("x").eq(pk.col("hi") - 1)'
+    )
+    with pool.checkout(
+        limits={"max_memory": 16_000_000, "max_feed_duration_secs": 10}
+    ) as session:
+        session.feed_run(
+            "import piko as pk\n"
+            f"n = {n}\n"
+            'points = pk.DataFrame({"x": list(range(n))})\n'
+            'bands = pk.DataFrame({"lo": list(range(n)), "hi": list(range(1, n + 1))})\n'
+            f"assert points.join_where(bands, {predicate}).height == n",
+            mount=mounts,
+        )
+
+
 @pytest.mark.parametrize(
     ("module", "name"),
     [

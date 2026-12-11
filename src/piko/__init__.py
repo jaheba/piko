@@ -37,9 +37,9 @@ from piko._schema import Scalar as Scalar
 from piko._schema import String as String
 from piko._schema import Struct as Struct
 from piko._series import Series as Series
+from piko.selectors import Selector as Selector
 from piko.selectors import all as all
 from piko.selectors import exclude as exclude
-from piko.selectors import Selector as Selector
 
 __all__ = [
     "Boolean",

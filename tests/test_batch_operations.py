@@ -874,7 +874,7 @@ def test_csv_rejects_malformed_quotes_and_keeps_multiline_fields(pk):
         b'id,status\na,"paid\nb,refund\n',
         b'id,status\na,"paid"error\n',
     ):
-        assert error_message(Exception, lambda: pk.read_csv(data))
+        assert error_message(Exception, lambda data=data: pk.read_csv(data))
     data = b'id,status\na,"paid\r\nreviewed"\r\nb,refund\r\n'
     assert pk.read_csv(data).rows() == [
         ("a", "paid\r\nreviewed"),
@@ -1329,7 +1329,8 @@ def test_membership_rejects_mismatched_boolean_and_numeric_values(piko):
     frame = piko.DataFrame({"n": [1], "options": [[True]]})
     for domain in ([True], "options"):
         assert "is_in cannot check" in error_message(
-            TypeError, lambda: frame.select(piko.col("n").is_in(domain))
+            TypeError,
+            lambda domain=domain: frame.select(piko.col("n").is_in(domain)),
         )
 
 

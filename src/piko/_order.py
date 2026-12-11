@@ -20,7 +20,6 @@ from piko._schema import (
     _relaxed_type,
     _scalar_order_key,
 )
-
 from piko._time import _UTC, _temporal_number
 
 

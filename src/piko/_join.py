@@ -1,10 +1,11 @@
 """Row indices for eager joins."""
 
-from datetime import timedelta
+from bisect import bisect_left, bisect_right
+from datetime import timedelta, timezone
 from math import isfinite, isnan
 from typing import Literal
 
-from piko._schema import Cell, _row_key, _RowKey
+from piko._schema import Cell, _row_key, _RowKey, _scalar_order_key
 
 JoinValidation = Literal["m:m", "1:1", "1:m", "m:1"]
 JoinHow = Literal["inner", "left", "right", "full", "semi", "anti", "cross"]
@@ -90,6 +91,160 @@ def _join_indices(
     return left_rows, right_rows
 
 
+_RANGE_COMPARISONS = ("gt", "ge", "lt", "le")
+_RANGE_TYPES = (
+    "Boolean",
+    "Int64",
+    "Float64",
+    "String",
+    "Date",
+    "Datetime",
+    "Duration",
+)
+
+
+def _range_comparisons(predicate):
+    if predicate._op == "is_between":
+        point, lower, upper, closed = predicate._args
+        return (
+            ("ge" if closed in ("left", "both") else "gt", point, lower),
+            ("le" if closed in ("right", "both") else "lt", point, upper),
+        )
+    if predicate._op == "and" and all(
+        expr._op in _RANGE_COMPARISONS for expr in predicate._args
+    ):
+        return tuple((expr._op, *expr._args) for expr in predicate._args)
+    return ()
+
+
+def _range_bounds(comparisons, points, intervals, schema):
+    point = None
+    bounds = {}
+    for op, first, second in comparisons:
+        if first._op != "col" or second._op != "col":
+            return None
+
+        a, b = first._args[0], second._args[0]
+        if a in points and b in intervals:
+            name, bound, lower = a, b, op in ("ge", "gt")
+        elif b in points and a in intervals:
+            name, bound, lower = b, a, op in ("le", "lt")
+        else:
+            return None
+
+        dtype = schema[name]
+        if (point is not None and name != point) or (
+            dtype not in _RANGE_TYPES or dtype != schema[bound]
+        ):
+            return None
+        point = name
+        bounds[lower] = (bound, op in ("ge", "le"))
+
+    if len(bounds) == 2:
+        return point, bounds[True], bounds[False]
+    return None
+
+
+def _range_pairs(points, lower, upper, left_closed, right_closed, key, swap):
+    ordered = sorted(
+        (key(value), i) for i, value in enumerate(points) if value is not None
+    )
+    keys = [value for value, _ in ordered]
+    left_search = bisect_left if left_closed else bisect_right
+    right_search = bisect_right if right_closed else bisect_left
+    pairs = []
+    for j, (lo, hi) in enumerate(zip(lower, upper)):
+        if lo is None or hi is None:
+            continue
+        first = left_search(keys, key(lo))
+        stop = right_search(keys, key(hi))
+        for i in range(first, stop):
+            point_row = ordered[i][1]
+            pairs.append((j, point_row) if swap else (point_row, j))
+
+    # Binary search emits matches in key order. Preserve cross-join row order.
+    pairs.sort()
+    return [i for i, _ in pairs], [j for _, j in pairs]
+
+
+def _range_join_indices(predicate, left, right, schema):
+    """Return pairs for one point column and two bounds on the other side."""
+    comparisons = _range_comparisons(predicate)
+    if not comparisons:
+        return None
+
+    points, intervals = left, right
+    bounds = _range_bounds(comparisons, points, intervals, schema)
+    swap = bounds is None
+    if swap:
+        points, intervals = right, left
+        bounds = _range_bounds(comparisons, points, intervals, schema)
+        if bounds is None:
+            return None
+
+    point, (lower, left_closed), (upper, right_closed) = bounds
+    columns = (points[point], intervals[lower], intervals[upper])
+    dtype = schema[point]
+    if dtype == "Datetime":
+        # Mixed awareness and custom zones may raise during comparison.
+        # Keep their usual predicate evaluation order.
+        aware = set()
+        for column in columns:
+            for value in column:
+                if value is not None:
+                    zone = value.tzinfo
+                    if zone is not None and not isinstance(zone, timezone):
+                        return None
+                    aware.add(zone is not None)
+        if len(aware) > 1:
+            return None
+
+    # Float ordering matches the comparison kernel, including NaNs.
+    key = _scalar_order_key if dtype == "Float64" else lambda value: value
+    return _range_pairs(
+        *columns,
+        left_closed,
+        right_closed,
+        key,
+        swap,
+    )
+
+
+def _predicate_join_indices(
+    predicate, left, right, schema, left_size, right_size
+):
+    from piko._eval import _compile
+    from piko._vector import _broadcast, _partition_inputs, _special, evaluate
+
+    data = dict(_partition_inputs((predicate,), {**left, **right}))
+    left_inputs = tuple((name, left[name]) for name in data if name in left)
+    compiled = not _special(predicate)
+    if compiled:
+        dtype, check = _compile(predicate, schema)
+        if dtype not in ("Boolean", "Null"):
+            raise TypeError("filter expects a Boolean expression")
+
+    left_rows, right_rows = [], []
+    for i in range(left_size):
+        # Reuse the right columns and materialize at most one slice of pairs.
+        for name, values in left_inputs:
+            data[name] = [values[i]] * right_size
+        if compiled:
+            matches = [j for j in range(right_size) if check(data, j) is True]
+        else:
+            dtype, values, scalar = evaluate(
+                predicate, data, schema, right_size
+            )
+            if dtype not in ("Boolean", "Null"):
+                raise TypeError("filter expects a Boolean expression")
+            mask = _broadcast(values, scalar, right_size)
+            matches = [j for j, keep in enumerate(mask) if keep is True]
+
+        left_rows.extend([i] * len(matches))
+        right_rows.extend(matches)
+    return left_rows, right_rows
+
+
 def _asof_tolerance(dtype, tolerance):
     if tolerance is None:
         return None
@@ -126,8 +281,6 @@ def _asof_indices(
     allow_exact_matches,
     check_sortedness,
 ):
-    from bisect import bisect_left, bisect_right
-
     if strategy not in ("backward", "forward", "nearest"):
         raise ValueError(f"unknown as-of strategy {strategy!r}")
     # Separate sorted right-hand keys by partition; bisect also resolves ties.

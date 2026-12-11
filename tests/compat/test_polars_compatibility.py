@@ -75,6 +75,31 @@ def test_polars_top_scores(piko, polars):
     assert top_scores(piko) == top_scores(polars)
 
 
+@pytest.mark.parametrize("adjustment", [None, 1])
+def test_range_join_matches_polars(piko, polars, adjustment):
+    def joined(api):
+        readings = api.DataFrame({"reading": [6.0, 2.0, 4.0, 2.0, None, 7.0]})
+        bands = api.DataFrame(
+            {
+                "lower": [2.0, 2.0, 4.0, 5.0, None],
+                "upper": [4.0, 2.0, 7.0, 1.0, 8.0],
+            }
+        )
+        lower = api.col("lower")
+        if adjustment is not None:
+            lower = lower + adjustment
+        predicate = api.col("reading").is_between(
+            lower, api.col("upper"), closed="right"
+        )
+        return (
+            readings.join_where(bands, predicate)
+            .sort("reading", "lower")
+            .rows()
+        )
+
+    assert joined(piko) == joined(polars)
+
+
 def test_polars_grouped_scores(piko, polars):
     def grouped_scores(api):
         frame = api.DataFrame(

@@ -58,6 +58,27 @@ _ELEMENTWISE = (
     "abs",
     "clip",
 )
+_FULL_INPUT = (
+    *_REDUCTIONS,
+    *_DISTINCT_MASKS,
+    *_ORDERED,
+    *_CHANGES,
+    *_GATHER,
+    *_EXTREME,
+    *_FILTERED,
+    "materialized",
+    "over",
+    "interpolate",
+    "interpolate_by",
+    "value_counts",
+    "replace",
+    "is_in",
+)
+
+
+def _row_local(expr):
+    """Whether evaluation can use a slice without changing the result."""
+    return not _contains_op(expr, _FULL_INPUT)
 
 
 def _special(expr):
