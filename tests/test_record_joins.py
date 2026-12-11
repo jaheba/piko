@@ -740,6 +740,53 @@ def test_ndjson_handles_blank_lines_and_reports_invalid_records(piko):
     )
 
 
+def test_list_filter_uses_threshold_from_containing_row(pk):
+    data = pk.DataFrame(
+        {
+            "items": [[1, 3, None], [3, 5], [], None, [7]],
+            "minimum": [2, 4, 0, 0, None],
+            "keep": [True, False, True, True, None],
+        }
+    )
+    items = pk.col("items")
+    threshold = items.list.filter(pk.element().gt(pk.col("minimum")))
+    by_row = items.list.filter(pk.col("keep"))
+    assert data.select(threshold).rows() == [
+        ([3],),
+        ([5],),
+        ([],),
+        (None,),
+        ([],),
+    ]
+    assert data.select(by_row).rows() == [
+        ([1, 3, None],),
+        ([],),
+        ([],),
+        (None,),
+        ([],),
+    ]
+    assert data.head(0).select(threshold).schema == {
+        "items": pk.List(pk.Int64)
+    }
+
+
+def test_list_filter_broadcasts_literal_source_by_row_in_groups_and_windows(
+    pk,
+):
+    data = pk.DataFrame({"team": ["a", "b", "a"], "minimum": [2, 1, 4]})
+    expr = pk.lit([1, 3, 5]).list.filter(pk.element().gt(pk.col("minimum")))
+    assert data.select(result=expr).rows() == [([3, 5],), ([3, 5],), ([5],)]
+    assert (
+        data.select(result=expr.over("team")).rows()
+        == data.select(result=expr).rows()
+    )
+    grouped = data.group_by("team", maintain_order=True).agg(result=expr)
+    assert grouped.rows() == [("a", [[3, 5], [5]]), ("b", [[3, 5]])]
+    assert (
+        data.head(0).group_by("team").agg(result=expr).schema == grouped.schema
+    )
+
+
 def test_list_eval_filters_and_transforms_struct_elements(pk):
     data = pk.DataFrame(
         {
@@ -785,12 +832,90 @@ def test_list_eval_schema_and_independent_nested_cardinality(pk):
     assert empty.schema["n"] == pk.List(pk.Float64)
 
 
-def test_list_eval_rejects_parent_column_references(piko):
-    data = piko.DataFrame({"n": [[1]], "parent": [3]})
-    assert "unknown column 'parent'" in error_message(
-        ValueError,
-        lambda: data.select(piko.col("n").list.eval(piko.col("parent"))),
+def test_list_eval_reads_outer_values_and_preserves_struct_field_names(pk):
+    data = pk.DataFrame(
+        {"items": [[1, 3], [], None, [5, None]], "fee": [2, 4, 0, None]}
     )
+    items, fee = pk.col("items"), pk.col("fee")
+    element = pk.element()
+    result = data.select(
+        adjusted=items.list.eval(element + fee),
+        fee_only=items.list.eval(fee),
+        details=items.list.eval(pk.struct(fee, element.alias("item"))),
+    )
+    assert result.rows() == [
+        ([3, 5], [2], [{"fee": 2, "item": 1}, {"fee": 2, "item": 3}]),
+        ([], [4], []),
+        (None, None, None),
+        (
+            [None, None],
+            [None],
+            [{"fee": None, "item": 5}, {"fee": None, "item": None}],
+        ),
+    ]
+    assert result.schema["details"] == pk.List(
+        pk.Struct({"fee": pk.Int64, "item": pk.Int64})
+    )
+
+
+def test_list_eval_reductions_keep_outer_values_scalar(pk):
+    data = pk.DataFrame({"items": [[1, 3], [], None], "fee": [2, 4, 0]})
+    items, fee = pk.col("items"), pk.col("fee")
+    result = data.select(
+        total=items.list.eval(pk.element().sum() + fee),
+        fee_total=items.list.eval(fee.sum()),
+    )
+    assert result.rows() == [([6], [2]), ([4], [4]), (None, None)]
+
+
+def test_nested_list_eval_captures_original_row_through_named_selectors(pk):
+    data = pk.DataFrame(
+        {
+            "items": [[[1, 4], [3], [], None], [], None],
+            "minimum": [3, 0, 0],
+            "fallback": [2, 1, 0],
+        }
+    )
+    items, element = pk.col("items"), pk.element()
+    minimum = pk.coalesce(pk.col("minimum", "fallback"))
+    result = data.select(
+        kept=items.list.eval(element.list.filter(element.gt(minimum))),
+        adjusted=items.list.eval(element.list.eval(element + minimum)),
+    )
+    assert result.rows() == [
+        ([[4], [], [], None], [[4, 7], [6], [], None]),
+        ([], []),
+        (None, None),
+    ]
+
+
+def test_list_eval_validates_missing_names_and_parent_lengths(piko):
+    data = piko.DataFrame({"items": [[1], [2]], "fee": [3, 4]})
+    items = piko.col("items")
+    for frame in (data, data.head(0)):
+        assert "unknown column 'missing'" in error_message(
+            ValueError,
+            lambda frame=frame: frame.select(
+                items.list.eval(piko.col("missing"))
+            ),
+        )
+    short = items.gather_every(2).list.eval(piko.element() + piko.col("fee"))
+    assert "must match the source length" in error_message(
+        ValueError, lambda: data.select(short)
+    )
+
+
+def test_join_where_reads_columns_captured_in_list_filter(piko):
+    left = piko.DataFrame({"minimum": [3, 6]})
+    right = piko.DataFrame({"items": [[1, 4], [5, 7], [], None]})
+    kept = piko.col("items").list.filter(
+        piko.element().gt(piko.col("minimum"))
+    )
+    assert left.join_where(right, kept.list.len().gt(0)).rows() == [
+        (3, [1, 4]),
+        (3, [5, 7]),
+        (6, [5, 7]),
+    ]
 
 
 def test_join_eager_computed_keys_keep_original_columns(pk):

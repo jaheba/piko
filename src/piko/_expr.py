@@ -964,14 +964,14 @@ class _Structs(_Namespace):
 
 class _Lists(_Namespace):
     def eval(self, expr: Expr) -> Expr:
-        """Evaluate an expression independently inside each list."""
+        """Evaluate an expression inside each list with values from its row."""
         if not isinstance(expr, Expr):
             raise TypeError("list.eval expects an expression")
-        # Keep the inner expression out of the parent frame's selector expansion.
-        return Expr("list_eval", self._operand(), (expr,))
+        # Expand the body in the list's schema. Nested lists inherit row bindings.
+        return Expr("list_eval", self._operand(), (expr, {}))
 
     def filter(self, predicate: Expr) -> Expr:
-        """Keep list items for which element() matches the predicate."""
+        """Keep items that match a predicate on the element and its row."""
         return self.eval(element().filter(predicate))
 
     def len(self) -> Expr:

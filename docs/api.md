@@ -773,12 +773,17 @@ Intervals accept duration strings or `timedelta`. Datetimes can be naive
 or use a fixed UTC offset.
 
 Inside `expr.list.eval(expression)` and `expr.list.filter(predicate)`,
-`pk.element()` references the current list element. Each list is evaluated
-independently. For example, `pk.col("items").list.filter(
-pk.element().struct.field("quantity").gt(0))` retains positive-quantity
-items while preserving the original row count. A null list stays null.
-Ordinary transformations preserve an empty list, while reductions such as
-`sum()` can produce a single value even from an empty list.
+`pk.element()` references the current list element, and a named column
+reference reads one scalar value from the containing row. For example,
+`pk.col("items").list.filter(
+pk.element().struct.field("quantity").ge(pk.col("minimum")))`
+uses the corresponding minimum for each row. Filtering retains only
+elements whose predicate is true. A null list stays null.
+
+Expressions that operate on each element preserve empty lists. A scalar
+result derived from an outer column or a reduction such as `sum()`
+can produce one item even for an empty list. Nested list expressions can
+also read the containing frame's columns.
 Inside `list.eval()`, `element().get(i)` produces one item per list.
 With `null_on_oob=True`, a missing position produces a one-item list
 containing null.

@@ -700,6 +700,38 @@ def test_nested_list_explode_and_struct_projection_match_polars(piko, polars):
     assert compute(piko) == compute(polars)
 
 
+def test_list_expressions_read_row_context_like_polars(piko, polars):
+    def selected(api):
+        batches = api.DataFrame(
+            {
+                "team": ["a", "b", "a", "b"],
+                "items": [
+                    [{"quantity": 3}, {"quantity": 1}],
+                    [],
+                    None,
+                    [{"quantity": 8}],
+                ],
+                "minimum": [2, 5, 1, 5],
+                "multiplier": [10, 4, 20, 2],
+            }
+        )
+        item = api.element()
+        quantity = item.struct.field("quantity")
+        kept = api.col("items").list.filter(quantity.ge(api.col("minimum")))
+        return (
+            batches.with_columns(kept=kept)
+            .group_by("team", maintain_order=True)
+            .agg(
+                adjusted=api.col("kept").list.eval(
+                    quantity * api.col("multiplier")
+                )
+            )
+            .rows()
+        )
+
+    assert selected(piko) == selected(polars)
+
+
 def test_ndjson_nested_projection_matches_polars(piko, polars):
     raw = b'{"group":"a","events":[{"units":1},{"units":2}]}\n{"group":"b","events":[{"units":3}]}\n'
 

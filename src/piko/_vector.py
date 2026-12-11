@@ -108,6 +108,12 @@ def _special(expr):
 def _scalar(expr):
     if expr._op in _REDUCTIONS or expr._op == "get":
         return True
+    if expr._op == "list_eval":
+        source, (body, inherited) = expr._args
+        return _scalar(source) and not any(
+            name != _ELEMENT_COLUMN and name not in inherited
+            for name in _referenced_columns((body,))
+        )
     if expr._op in (
         "col",
         "materialized",
@@ -138,49 +144,133 @@ def _groups(keys, height):
     return groups
 
 
-def _partition_inputs(expressions, columns):
-    """Find the outer columns needed by already expanded partition expressions."""
+def _referenced_columns(expressions):
+    """Find explicit column names, including those captured by list bodies."""
     pending = list(expressions)
     selected = {}
     while pending:
         expr = pending.pop()
         if expr._op == "col":
-            name = expr._args[0]
-            # Evaluation validates missing names against the original schema.
-            if name in columns:
-                selected[name] = columns[name]
+            selected[expr._args[0]] = None
+        elif expr._op == "selector" and expr._args[0] == "names":
+            selected.update((name, None) for name in expr._args[1:])
         else:
+            if expr._op == "list_eval":
+                pending.append(expr._args[1][0])
             pending.extend(arg for arg in expr._args if isinstance(arg, Expr))
-    return tuple(selected.items())
+    return tuple(selected)
 
 
-def _list_eval(expr, dtype, values):
+def _partition_inputs(expressions, columns):
+    """Find the outer columns needed by already expanded partition expressions."""
+    return tuple(
+        (name, columns[name])
+        for name in _referenced_columns(expressions)
+        if name in columns
+    )
+
+
+def _bind_list_values(expr, bindings):
+    if not bindings:
+        return expr
+    if expr._op == "col":
+        return bindings.get(expr._args[0], expr)
+    if expr._op == "list_eval":
+        source, (body, inherited) = expr._args
+        # Expand nested selectors only after the nested element type is known.
+        return Expr(
+            "list_eval",
+            _bind_list_values(source, bindings),
+            (body, {**inherited, **bindings}),
+        )
+    return Expr(
+        expr._op,
+        *(
+            _bind_list_values(arg, bindings) if isinstance(arg, Expr) else arg
+            for arg in expr._args
+        ),
+    )
+
+
+def _list_eval(
+    body, inherited, source, columns, schema, height, *, schema_only
+):
     from piko.selectors import _expand
 
+    dtype, values, scalar_source = source
     if not _is_list(dtype):
         raise TypeError("list.eval requires list values")
     inner_schema = {_ELEMENT_COLUMN: dtype[5:-1]}
-    body = _expand(expr, inner_schema)
-    if len(body) != 1:
+    expanded = _expand(body, inner_schema)
+    if len(expanded) != 1:
         raise ValueError("list.eval must produce exactly one expression")
-    expr = body[0]
+    expr = expanded[0]
+    names = _referenced_columns((expr,))
+    captures = {
+        name: (schema[name], columns[name])
+        for name in names
+        if name != _ELEMENT_COLUMN and name in columns
+    }
+    constants = {
+        name: inherited[name]
+        for name in names
+        if name in inherited and name not in captures
+    }
+    scalar = scalar_source and not captures
+    if scalar_source and captures:
+        values = _broadcast(values, True, height)
+    if not schema_only and any(
+        len(data) != len(values) for _, data in captures.values()
+    ):
+        raise ValueError(
+            "list.eval column references must match the source length"
+        )
+
+    placeholders = {
+        name: Expr("lit", None, dtype).alias(name)
+        for name, (dtype, _) in captures.items()
+    }
     output, _, _ = evaluate(
-        expr, {_ELEMENT_COLUMN: []}, inner_schema, 0, schema_only=True
+        _bind_list_values(expr, {**constants, **placeholders}),
+        {_ELEMENT_COLUMN: []},
+        inner_schema,
+        0,
+        schema_only=True,
     )
-    selects_one = _contains_op(expr, (*_REDUCTIONS, "get"))
+    output = f"List({output})"
+    if schema_only:
+        return output, [], scalar
+
+    selects_one = bool(captures or constants) or _contains_op(
+        expr, (*_REDUCTIONS, "get")
+    )
+    bound = _bind_list_values(expr, constants)
     result = []
-    for value in values:
+    for row, value in enumerate(values):
         if value is None:
             result.append(None)
             continue
-        _, items, scalar = evaluate(
-            expr, {_ELEMENT_COLUMN: list(value)}, inner_schema, len(value)
+        # Bind one typed scalar from the containing row, even for an empty list.
+        instance = bound
+        if captures:
+            instance = _bind_list_values(
+                bound,
+                {
+                    name: Expr("lit", data[row], dtype).alias(name)
+                    for name, (dtype, data) in captures.items()
+                },
+            )
+        _, items, item_scalar = evaluate(
+            instance,
+            {_ELEMENT_COLUMN: list(value)},
+            inner_schema,
+            len(value),
         )
-        # Broadcast constants, but keep a positional lookup or reduction as one item.
-        if scalar and not selects_one:
+        # Simple literals fill the list. Row references and reductions can stay scalar.
+        if item_scalar and not selects_one:
             items = items * len(value)
         result.append(tuple(items))
-    return f"List({output})", result
+    return output, result, scalar
 
 
 def _membership_types(value, other):
@@ -429,8 +519,16 @@ def evaluate(
             False,
         )
     if op == "list_eval":
-        dtype, values, scalar = operands[0]
-        return (*_list_eval(args[1][0], dtype, values), scalar)
+        body, inherited = args[1]
+        return _list_eval(
+            body,
+            inherited,
+            operands[0],
+            columns,
+            schema,
+            height,
+            schema_only=schema_only,
+        )
     if op in _CHANGES:
         source, offset = operands
         dtype, values = _changes(
