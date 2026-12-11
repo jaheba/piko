@@ -75,6 +75,30 @@ def test_polars_top_scores(piko, polars):
     assert top_scores(piko) == top_scores(polars)
 
 
+def test_dataframe_constructor_pipeline_matches_polars(piko, polars):
+    def imported_orders(api):
+        order_schema = {"order": api.Int64, "total": api.Float64}
+        empty = api.DataFrame(schema=order_schema)
+        first = api.DataFrame(
+            [(2, 18), (3, 21)],
+            schema=list(order_schema),
+            schema_overrides={"total": api.Float64},
+            orient="row",
+        )
+        second = api.DataFrame(
+            {"order": range(4, 6), "total": (n for n in [22, 24])},
+            schema_overrides={"total": api.Float64},
+        )
+        frame = api.concat([empty, first, second])
+        return (
+            frame.columns,
+            frame.rows(),
+            frame.dtypes == list(order_schema.values()),
+        )
+
+    assert imported_orders(piko) == imported_orders(polars)
+
+
 @pytest.mark.parametrize("adjustment", [None, 1])
 def test_range_join_matches_polars(piko, polars, adjustment):
     def joined(api):

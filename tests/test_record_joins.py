@@ -3,6 +3,84 @@ from datetime import date, datetime
 from tests._assertions import error_message
 
 
+def test_dataframe_typed_empty_schema_and_overrides(pk):
+    schema = {"id": pk.Int64, "status": pk.String}
+    empty = pk.DataFrame(schema=schema)
+    assert empty.schema == schema
+    assert empty.columns == ["id", "status"]
+    assert empty.shape == (0, 2)
+
+    frame = pk.DataFrame(
+        {"status": ["paid", None], "id": [1, 2]},
+        schema=schema,
+        schema_overrides={"id": pk.Float64},
+    )
+    assert frame.schema == {"id": pk.Float64, "status": pk.String}
+    assert frame.rows() == [(1.0, "paid"), (2.0, None)]
+
+
+def test_dataframe_accepts_iterators_as_columns(pk):
+    frame = pk.DataFrame(
+        {
+            "id": range(1, 4),
+            "n": iter([2, None, 6]),
+            "tag": (f"x{i}" for i in range(3)),
+        }
+    )
+    assert frame.rows() == [(1, 2, "x0"), (2, None, "x1"), (3, 6, "x2")]
+    assert frame.dtypes == [pk.Int64, pk.Int64, pk.String]
+
+
+def test_dataframe_constructs_positional_rows(pk):
+    records = [(1, "paid"), (2, None), (3, "draft")]
+    frame = pk.DataFrame(
+        (row for row in records),
+        schema=[("id", pk.Int64), ("status", None)],
+        orient="row",
+    )
+    assert frame.rows() == records
+    assert frame.schema == {"id": pk.Int64, "status": pk.String}
+    assert pk.DataFrame([(), ()], orient="row").shape == (2, 0)
+    columns = pk.DataFrame([[1, 2], [3, 4]], orient="col")
+    assert columns.columns == ["column_0", "column_1"]
+    assert columns.rows() == [(1, 3), (2, 4)]
+
+
+def test_dataframe_applies_nested_dtypes_and_series_casts(pk):
+    frame = pk.DataFrame(
+        {
+            "id": pk.Series("source", ["1", "2"]),
+            "samples": [[True, 1, 2.5], None],
+        },
+        schema_overrides={"id": pk.Int64, "samples": pk.List(pk.Float64)},
+    )
+    assert frame.rows() == [(1, [1.0, 1.0, 2.5]), (2, None)]
+    assert frame.dtypes == [pk.Int64, pk.List(pk.Float64)]
+
+
+def test_dataframe_validates_constructor_layout(piko):
+    assert "duplicate column" in error_message(
+        ValueError, lambda: piko.DataFrame(schema=["id", "id"])
+    )
+    assert "schema names" in error_message(
+        ValueError,
+        lambda: piko.DataFrame({"id": [1]}, schema={"status": piko.String}),
+    )
+    assert "row 1 has length 1, expected 2" in error_message(
+        ValueError,
+        lambda: piko.DataFrame([(1, "paid"), (2,)], orient="row"),
+    )
+    assert "same length" in error_message(
+        ValueError, lambda: piko.DataFrame({"a": range(2), "b": iter([1])})
+    )
+    assert "expected Int64" in error_message(
+        TypeError,
+        lambda: piko.DataFrame(
+            {"a": [1.5]}, schema_overrides={"a": piko.Int64}
+        ),
+    )
+
+
 def test_from_dicts_infers_and_fills_missing_fields(pk):
     inferred = pk.from_dicts(
         [{"name": "Ada"}, {}, {"score": 10, "name": "Sam"}]

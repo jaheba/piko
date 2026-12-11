@@ -193,7 +193,9 @@ def _scalar_type(value: object) -> str:
     )
 
 
-def _column_type(name: str, values: list[Scalar] | tuple[Scalar, ...]) -> str:
+def _column_type(
+    name: str, values: list[Scalar] | tuple[Scalar, ...] | range
+) -> str:
     """Infer a column type and reject mixed non-null values."""
     remaining = iter(values)
     for first in remaining:
@@ -228,8 +230,10 @@ def _column_type(name: str, values: list[Scalar] | tuple[Scalar, ...]) -> str:
 
 def _input_column(
     name: str,
-    values: list[Value] | tuple[Value, ...],
+    values: list[Value] | tuple[Value, ...] | range,
     declared: str | None = None,
+    *,
+    promote_numeric: bool = False,
 ) -> tuple[str, list[Cell]]:
     """Infer or validate the dtype and copy the column into frame storage."""
     first = None
@@ -253,7 +257,10 @@ def _input_column(
             flattened.extend(value)
         try:
             inner, packed = _input_column(
-                name, flattened, None if declared is None else declared[5:-1]
+                name,
+                flattened,
+                None if declared is None else declared[5:-1],
+                promote_numeric=promote_numeric,
             )
         except TypeError as error:
             if declared is None:
@@ -305,6 +312,7 @@ def _input_column(
                     for value in values
                 ],
                 dtype,
+                promote_numeric=promote_numeric,
             )
         return Struct(fields), [
             None
@@ -313,7 +321,25 @@ def _input_column(
             for i, value in enumerate(values)
         ]
 
-    scalars = cast("list[Scalar] | tuple[Scalar, ...]", values)
+    if promote_numeric and declared in (Int64, Float64):
+        # A numeric schema can widen Python values without parsing strings
+        # or truncating floats to integers.
+        allowed = (bool, int, float) if declared == Float64 else (bool, int)
+        cells = []
+        for value in values:
+            if value is None:
+                cells.append(None)
+            elif type(value) in allowed:
+                cells.append(
+                    float(value)
+                    if declared == Float64
+                    else _check_int(int(value))
+                )
+            else:
+                raise TypeError(f"column {name!r} expected {declared}")
+        return declared, cells
+
+    scalars = cast("list[Scalar] | tuple[Scalar, ...] | range", values)
     dtype = _column_type(name, scalars)
     if declared is not None and dtype not in (Null, declared):
         raise TypeError(

@@ -354,8 +354,8 @@ def test_validation(piko):
         frame.select(piko.col("a") + "x")
     with pytest.raises(OverflowError, match="signed 64 bits"):
         frame.select(piko.col("a") + (2**63 - 1))
-    with pytest.raises(TypeError, match="must be a list or tuple"):
-        piko.DataFrame({"a": range(10)})
+    with pytest.raises(TypeError, match="ordered iterable"):
+        piko.DataFrame({"a": "not a column"})
     with pytest.raises(
         ValueError, match="descending must have one value per sort key"
     ):

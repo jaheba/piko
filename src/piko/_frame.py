@@ -124,6 +124,10 @@ _PredicateArg = (
     | list[str | Expr | Series | bool]
     | tuple[str | Expr | Series | bool, ...]
 )
+_SchemaEntry = str | tuple[str, str | None]
+_FrameSchema = (
+    dict[str, str | None] | list[_SchemaEntry] | tuple[_SchemaEntry, ...]
+)
 
 
 def _expression(value: object) -> Expr:
@@ -195,6 +199,124 @@ def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     frame.dtypes = list(schema.values())
     frame.shape = (frame.height, frame.width)
     return frame
+
+
+def _constructor_schema(schema):
+    if schema is None:
+        return {}
+    if isinstance(schema, dict):
+        entries = schema.items()
+    elif isinstance(schema, (list, tuple)):
+        entries = (
+            (item, None) if isinstance(item, str) else item for item in schema
+        )
+    else:
+        raise TypeError(
+            "schema must be a dict or a sequence of column definitions"
+        )
+
+    dtypes = {}
+    for pair in entries:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise TypeError(
+                "schema entries must be names or (name, dtype) pairs"
+            )
+        name, dtype = pair
+        _name(name)
+        if name in dtypes:
+            raise ValueError(f"duplicate column {name!r}")
+        if dtype is not None and not _valid_dtype(dtype):
+            raise ValueError(f"unknown type {dtype!r} for column {name!r}")
+        dtypes[name] = dtype
+    return dtypes
+
+
+def _constructor_sequence(values, label):
+    if isinstance(values, (list, tuple, range)):
+        return values
+    if isinstance(values, (str, bytes, dict, set, frozenset)):
+        raise TypeError(f"{label} must be an ordered iterable of values")
+    try:
+        source = iter(values)
+    except TypeError as error:
+        raise TypeError(
+            f"{label} must be an ordered iterable of values"
+        ) from error
+    # Inference revisits the values. Consume a one-shot iterator just once.
+    return list(source)
+
+
+def _constructor_names(names, width):
+    if not names:
+        return [f"column_{i}" for i in range(width)]
+    if len(names) != width:
+        raise ValueError("schema width must match the number of columns")
+    return names
+
+
+def _constructor_columns(data, names, orient, *, match_names):
+    if data is None:
+        data = {}
+    if isinstance(data, dict):
+        for name in data:
+            _name(name)
+        if not data:
+            return {name: [] for name in names}, 0
+        if not names:
+            return data, 0
+        _constructor_names(names, len(data))
+        if all(name in data for name in names):
+            return {name: data[name] for name in names}, 0
+        if match_names:
+            raise ValueError("schema names must match the data dictionary")
+        return dict(zip(names, data.values())), 0
+
+    data = (
+        (data,)
+        if isinstance(data, Series)
+        else _constructor_sequence(data, "DataFrame data")
+    )
+    if not data:
+        return {name: [] for name in names}, 0
+    if all(isinstance(series, Series) for series in data):
+        names = (
+            _constructor_names(names, len(data))
+            if names
+            else [
+                series.name or f"column_{i}" for i, series in enumerate(data)
+            ]
+        )
+        if len(set(names)) != len(names):
+            raise ValueError("duplicate column names in Series input")
+        return dict(zip(names, data)), 0
+
+    # With a schema, infer rows only when the column layout cannot fit it.
+    if (
+        orient is None
+        and names
+        and len(data) != len(names)
+        and isinstance(data[0], (list, tuple, range))
+        and len(data[0]) == len(names)
+    ):
+        orient = "row"
+    if orient != "row":
+        return dict(zip(_constructor_names(names, len(data)), data)), 0
+
+    rows = iter(data)
+    first = _constructor_sequence(next(rows), "row 0")
+    width = len(first)
+    names = _constructor_names(names, width)
+    columns = {name: [value] for name, value in zip(names, first)}
+    for i, row in enumerate(rows, 1):
+        label = f"row {i}"
+        values = _constructor_sequence(row, label)
+        if len(values) != width:
+            raise ValueError(
+                f"{label} has length {len(values)}, expected {width}"
+            )
+        for column, value in zip(columns.values(), values):
+            column.append(value)
+    return columns, len(data)
 
 
 def from_dicts(
@@ -434,47 +556,46 @@ class DataFrame:
 
     def __init__(
         self,
-        data: dict[str, list[Value] | tuple[Value, ...] | Series]
+        data: dict[str, Iterable[Value] | Series]
         | Series
-        | list[Series]
-        | tuple[Series, ...],
+        | Iterable[Iterable[Value] | Series]
+        | None = None,
+        schema: _FrameSchema | None = None,
+        *,
+        schema_overrides: dict[str, str | None] | None = None,
+        orient: Literal["row", "col"] | None = None,
     ) -> None:
-        """Build a frame from named columns or an empty sequence.
-
-        Columns can hold scalars, lists, or structs with one non-null type.
-        """
-        if isinstance(data, Series):
-            data = [data]
-        if isinstance(data, (list, tuple)) and all(
-            isinstance(s, Series) for s in data
+        """Build a frame from columns, rows, or an empty schema."""
+        if orient not in (None, "row", "col"):
+            raise ValueError("orient must be 'row', 'col', or None")
+        if schema_overrides is not None and not isinstance(
+            schema_overrides, dict
         ):
-            named = {}
-            for i, series in enumerate(data):
-                name = series.name or f"column_{i}"
-                if name in named:
-                    raise ValueError(f"duplicate column {name!r}")
-                named[name] = series
-            data = named
-        if not isinstance(data, dict):
-            if not isinstance(data, (list, tuple)) or data:
-                raise TypeError(
-                    "DataFrame expects a dict of column names to lists or tuples, "
-                    "or an empty sequence"
-                )
-            data = {}
+            raise TypeError(
+                "schema_overrides must be a dict of column names to types"
+            )
+
+        declared = _constructor_schema(schema)
+        overrides = _constructor_schema(schema_overrides)
+        data, height = _constructor_columns(
+            data, list(declared), orient, match_names=isinstance(schema, dict)
+        )
+
         self._columns: Columns = {}
         self._schema: dict[str, str] = {}
-        self._height = 0
+        self._height = height
         for name, values in data.items():
             _name(name)
+            target = overrides.get(name, declared.get(name))
             if isinstance(values, Series):
+                if target is not None and target != values.dtype:
+                    values = values.cast(target)
                 dtype, cells = values.dtype, values._values
             else:
-                if not isinstance(values, (list, tuple)):
-                    raise TypeError(
-                        f"column {name!r} must be a list or tuple of values or a Series"
-                    )
-                dtype, cells = _input_column(name, values)
+                source = _constructor_sequence(values, f"column {name!r}")
+                dtype, cells = _input_column(
+                    name, source, target, promote_numeric=True
+                )
             if self._columns and len(cells) != self._height:
                 raise ValueError("Piko columns must all have the same length")
             self._height = len(cells)

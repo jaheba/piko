@@ -24,14 +24,28 @@ their output schema. Grouped collection also produces list columns.
 
 ## DataFrame
 
-### `DataFrame(data)`
+### `DataFrame(data=None, schema=None, *, schema_overrides=None, orient=None)`
 
 Create a frame from a dictionary of non-empty string names to equal-length
-lists, tuples, or Series. You can also pass one Series or a sequence of
-Series. Column order follows the dictionary's insertion order. Piko
-copies the input values, including list cells, and rejects mixed types within
-a column, including mixed integers and floats. Use `DataFrame({})`,
-`DataFrame([])`, or `DataFrame(())` for a frame with no columns or rows.
+Series or finite ordered iterables, including ranges and generators. You can also
+pass one Series or a sequence of Series. Column order follows input order
+unless a schema supplies it. With no data, `DataFrame()` creates an empty
+frame and `DataFrame(schema={"id": pk.Int64})` creates a typed empty column.
+
+`schema` accepts a mapping of names to dtypes, a sequence of names, or a
+sequence of `(name, dtype)` pairs. Use `None` to infer a dtype.
+`schema_overrides` declares types for individual columns and takes precedence
+over `schema` without changing the order. Plain Python values must match the
+declared dtype, with widening from Boolean to Int64 or from Boolean and Int64
+to Float64. An existing Series uses its regular cast when a different dtype
+is requested. Inferred columns still require one non-null type.
+
+Use `orient="row"` for positional rows, such as
+`DataFrame([(1, "paid")], schema=["id", "status"], orient="row")`. Rows must
+all have the same width. For a sequence of sequences, `orient="col"` treats
+each inner sequence as a column. If omitted, Piko infers rows when only the
+row layout fits the schema, and otherwise uses columns. Unnamed positional
+columns are named `column_0`, `column_1`, and so on.
 
 Frame transformations run immediately and return a new frame.
 
