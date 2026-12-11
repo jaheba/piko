@@ -67,3 +67,72 @@ def test_generated_rolling_values(raw, width, center, ddof, data):
         actual = getattr(left, op)(**kwargs).to_list()
         expected = getattr(right, op)(**kwargs).to_list()
         assert actual == pytest.approx(expected, abs=1e-10)
+
+
+join_rows = st.lists(
+    st.tuples(st.none() | st.integers(0, 3), nullable_int), max_size=25
+)
+
+
+@given(
+    join_rows,
+    join_rows,
+    st.booleans(),
+)
+@settings(deadline=None, derandomize=True)
+def test_generated_equality_and_range_joins(left, right, inclusive):
+    def compute(api):
+        def frame(rows, key, value, index):
+            return api.DataFrame(
+                {
+                    key: [g for g, _ in rows],
+                    value: [v for _, v in rows],
+                    index: list(range(len(rows))),
+                },
+                schema={key: api.Int64, value: api.Int64, index: api.Int64},
+            )
+
+        a = frame(left, "g", "x", "i")
+        b = frame(right, "h", "y", "j")
+        x, y = api.col("x"), api.col("y")
+        bound = y.ge(x) if inclusive else x.lt(y)
+        return (
+            a.join_where(b, bound, api.col("g").eq(api.col("h")))
+            .select("i", "j")
+            .sort("i", "j")
+            .rows()
+        )
+
+    assert compute(piko) == compute(polars)
+
+
+@given(
+    st.lists(
+        st.tuples(st.integers(0, 4), nullable_int), min_size=1, max_size=50
+    ),
+    st.integers(1, 16),
+    st.integers(-12, 12),
+    st.sampled_from(["right", "left", "both", "none"]),
+)
+@settings(deadline=None, derandomize=True)
+def test_generated_time_window_reductions(records, width, offset, closed):
+    def compute(api):
+        t = 0
+        ticks = []
+        for step, _ in records:
+            t += step
+            ticks.append(t)
+        frame = api.DataFrame(
+            {"t": ticks, "x": [v for _, v in records]},
+            schema={"t": api.Int64, "x": api.Int64},
+        )
+        x = api.col("x")
+        return (
+            frame.rolling(
+                "t", period=f"{width}i", offset=f"{offset}i", closed=closed
+            )
+            .agg(lo=x.min(), hi=x.max(), avg=x.mean())
+            .rows()
+        )
+
+    assert compute(piko) == compute(polars)
