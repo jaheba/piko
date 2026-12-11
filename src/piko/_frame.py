@@ -77,6 +77,7 @@ from piko._schema import (
     _row_key,
     _RowKey,
     _scalar_type,
+    _validate_filter_dtype,
 )
 from piko._series import (
     Series,
@@ -664,8 +665,7 @@ class DataFrame:
             dtype, values, scalar = evaluate(
                 predicate, self._columns, self._schema, self._height
             )
-            if dtype not in (Boolean, Null):
-                raise TypeError("filter expects a Boolean expression")
+            _validate_filter_dtype(dtype)
             mask = _broadcast(values, scalar or len(values) == 1, self._height)
             return [i for i, keep in enumerate(mask) if keep is True]
         return _filter_indices(

@@ -5,7 +5,13 @@ from datetime import timedelta, timezone
 from math import isfinite, isnan
 from typing import Literal
 
-from piko._schema import Cell, _row_key, _RowKey, _scalar_order_key
+from piko._schema import (
+    Cell,
+    _row_key,
+    _RowKey,
+    _scalar_order_key,
+    _validate_filter_dtype,
+)
 
 JoinValidation = Literal["m:m", "1:1", "1:m", "m:1"]
 JoinHow = Literal["inner", "left", "right", "full", "semi", "anti", "cross"]
@@ -221,8 +227,7 @@ def _predicate_join_indices(
     compiled = not _special(predicate)
     if compiled:
         dtype, check = _compile(predicate, schema)
-        if dtype not in ("Boolean", "Null"):
-            raise TypeError("filter expects a Boolean expression")
+        _validate_filter_dtype(dtype)
 
     left_rows, right_rows = [], []
     for i in range(left_size):
@@ -235,8 +240,7 @@ def _predicate_join_indices(
             dtype, values, scalar = evaluate(
                 predicate, data, schema, right_size
             )
-            if dtype not in ("Boolean", "Null"):
-                raise TypeError("filter expects a Boolean expression")
+            _validate_filter_dtype(dtype)
             mask = _broadcast(values, scalar, right_size)
             matches = [j for j, keep in enumerate(mask) if keep is True]
 

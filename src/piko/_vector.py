@@ -24,6 +24,7 @@ from piko._schema import (
     _cell_key,
     _is_list,
     _row_key,
+    _validate_filter_dtype,
 )
 from piko._stats import _column_distinct_mask, _value_counts
 from piko._values import _elementwise, _replace_values, _replacement_sequence
@@ -573,8 +574,7 @@ def evaluate(
         for _, values, singleton in operands
     ]
     if op == "filter_values":
-        if operands[1][0] not in ("Null", "Boolean"):
-            raise TypeError("filter requires a Boolean predicate")
+        _validate_filter_dtype(operands[1][0])
         return (
             operands[0][0],
             [v for v, keep in zip(*arrays) if keep is True],

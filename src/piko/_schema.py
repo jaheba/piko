@@ -155,6 +155,11 @@ def _row_key(columns: list[list[Cell]], row: int) -> _RowKey:
     return tuple(key)
 
 
+def _validate_filter_dtype(dtype: str) -> None:
+    if dtype not in (Boolean, Null):
+        raise TypeError("filter expects a Boolean expression")
+
+
 def _name(value: object) -> str:
     """Validate a column name and return it unchanged."""
     if not isinstance(value, str) or not value:
