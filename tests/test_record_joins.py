@@ -675,6 +675,59 @@ def test_ndjson_round_trips_nested_rows_with_unicode_and_line_breaks(pk):
     assert data.head(0).write_ndjson() == ""
 
 
+def test_json_readers_round_trip_typed_dates_and_datetimes(pk):
+    from datetime import date, datetime
+
+    moment = datetime(2026, 12, 10, 12, 30, 45, 654321)
+    day = date(2026, 12, 10)
+    source = pk.DataFrame(
+        {"day": [day, None], "events": [[{"at": moment}], None]}
+    )
+    codecs = (
+        (pk.read_json, source.write_json),
+        (pk.read_ndjson, source.write_ndjson),
+    )
+    for read, write in codecs:
+        restored = read(write().encode("utf-8"), schema=source.schema)
+        assert restored.schema == source.schema
+        assert restored.rows() == source.rows()
+
+
+def test_json_readers_project_declared_fields_and_convert_numeric_values(pk):
+    from datetime import date
+
+    raw = b'{"amount":3,"trade":{"day":"2026-12-10","source":"app"},"drop":9}'
+    schema = {
+        "trade": pk.Struct({"day": pk.Date, "code": pk.String}),
+        "amount": pk.Float64,
+    }
+    json = pk.read_json(b"[" + raw + b"]", schema=schema)
+    ndjson = pk.read_ndjson(raw + b"\n", schema=schema)
+    for result in (json, ndjson):
+        assert result.schema == schema
+        assert result.columns == ["trade", "amount"]
+        assert result.rows() == [
+            ({"day": date(2026, 12, 10), "code": None}, 3.0)
+        ]
+
+
+def test_text_readers_round_trip_piko_duration_and_offset_formats(piko):
+    from datetime import datetime, timedelta, timezone
+
+    interval = timedelta(days=-2, microseconds=123456)
+    moment = datetime(2026, 12, 10, 8, tzinfo=timezone(timedelta(hours=2)))
+    frame = piko.DataFrame({"elapsed": [interval, None], "at": [moment, None]})
+    for read, write in (
+        (piko.read_csv, frame.write_csv),
+        (piko.read_json, frame.write_json),
+        (piko.read_ndjson, frame.write_ndjson),
+    ):
+        restored = read(write().encode("utf-8"), schema=frame.schema)
+        assert restored.schema == frame.schema
+        assert restored.rows() == frame.rows()
+        assert restored["at"].to_list()[0].isoformat() == moment.isoformat()
+
+
 def test_ndjson_handles_blank_lines_and_reports_invalid_records(piko):
     assert piko.read_ndjson(b'\n{"x":1}\r\n\n{"x":2}\n').rows() == [(1,), (2,)]
     schema = {"key": piko.Struct({"x": piko.Int64})}

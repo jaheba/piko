@@ -841,6 +841,52 @@ def test_csv_schema_overrides_preserve_header_order(pk):
     assert frame.rows() == [(2, "42")]
 
 
+def test_csv_projects_columns_and_applies_null_markers_before_inference(pk):
+    source = b"id,amount,status\n1,NA,paid\n2,10,draft\n3,11,paid\n4,12,paid\n"
+    result = pk.read_csv(
+        source,
+        columns=["status", "amount"],
+        null_values={"amount": "NA"},
+        n_rows=3,
+    )
+    assert result.schema == {"status": pk.String, "amount": pk.Int64}
+    assert result.rows() == [("paid", None), ("draft", 10), ("paid", 11)]
+    assert pk.read_csv(source, columns=[-1, 0], n_rows=1).rows() == [
+        ("paid", 1)
+    ]
+    assert pk.read_csv(source, columns=[]).shape == (0, 0)
+
+
+def test_csv_pads_short_records_and_recognizes_quoted_markers(pk):
+    source = b'id,amount,note\n1,NA,active\n2,8\n3,7,none\n4,"NA",quoted\n'
+    result = pk.read_csv(source, null_values=["NA", "none"])
+    assert result.rows() == [
+        (1, None, "active"),
+        (2, 8, None),
+        (3, 7, None),
+        (4, None, "quoted"),
+    ]
+    assert pk.read_csv(
+        source, columns=["amount"], null_values="NA"
+    ).dtypes == [pk.Int64]
+
+
+def test_csv_limits_parsing_and_validates_projection(piko):
+    source = b'id,note\n1,ok\n2,"unclosed'
+    assert piko.read_csv(source, n_rows=1).rows() == [(1, "ok")]
+    empty = piko.read_csv(
+        source, schema={"id": piko.Int64, "note": piko.String}, n_rows=0
+    )
+    assert empty.schema == {"id": piko.Int64, "note": piko.String}
+    assert empty.height == 0
+    assert "unknown CSV column" in error_message(
+        ValueError, lambda: piko.read_csv(source, columns=["absent"])
+    )
+    assert "distinct" in error_message(
+        ValueError, lambda: piko.read_csv(source, columns=[-1, 1])
+    )
+
+
 def test_csv_preserves_identifier_spellings(pk):
     payments = pk.read_csv(b"code,cents\n1000,375\n1_000,625\n")
     ledger = pk.read_csv(b"code,status\n1000,cleared\n1_000,open\n")

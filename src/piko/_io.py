@@ -14,7 +14,11 @@ from piko._schema import (
     Null,
     String,
     _check_int,
+    _input_column,
+    _is_list,
+    _is_struct,
     _name,
+    _struct_fields,
     _valid_dtype,
 )
 from piko._values import _cast
@@ -82,6 +86,81 @@ def _csv_type(values):
     return dtype
 
 
+def _csv_projection(columns, names):
+    if columns is None:
+        return list(enumerate(names))
+    if not isinstance(columns, (list, tuple, range)):
+        raise TypeError("CSV columns must be a sequence of names or indices")
+
+    if all(isinstance(name, str) for name in columns):
+        indices = {name: i for i, name in enumerate(names)}
+        selected = []
+        for name in columns:
+            if name not in indices:
+                raise ValueError(f"unknown CSV column {name!r}")
+            selected.append(indices[name])
+    elif all(type(index) is int for index in columns):
+        selected = []
+        width = len(names)
+        for index in columns:
+            if not -width <= index < width:
+                raise IndexError(f"CSV column index {index} is out of bounds")
+            selected.append(index % width)
+    else:
+        raise TypeError("CSV columns must contain only names or only indices")
+    if len(set(selected)) != len(selected):
+        raise ValueError("CSV columns must be distinct")
+    return [(index, names[index]) for index in selected]
+
+
+def _csv_null_markers(null_values, names):
+    if null_values is None:
+        return {}
+    if isinstance(null_values, dict):
+        markers = {}
+        for name, value in null_values.items():
+            if name not in names:
+                raise ValueError(f"unknown CSV null marker column {name!r}")
+            if not isinstance(value, str):
+                raise TypeError("CSV null markers must be strings")
+            markers[name] = {value}
+        return markers
+    if isinstance(null_values, str):
+        null_values = [null_values]
+    if not isinstance(null_values, (list, tuple)) or not all(
+        isinstance(value, str) for value in null_values
+    ):
+        raise TypeError(
+            "null_values must be a string, a sequence of strings, or a dict"
+        )
+    markers = set(null_values)
+    return {name: markers for name in names}
+
+
+_DURATION_TEXT = re.compile(
+    r"(?:(-?[0-9]+) days?, )?([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,6}))?"
+)
+
+
+def _typed_text(value, dtype):
+    if dtype == "Duration" and isinstance(value, str):
+        # Text writers use timedelta's normalized days and clock representation.
+        match = _DURATION_TEXT.fullmatch(value)
+        if match is None:
+            raise ValueError(f"invalid Duration field {value!r}")
+        days, hours, minutes, seconds, fraction = match.groups()
+        if int(hours) >= 24 or int(minutes) >= 60 or int(seconds) >= 60:
+            raise ValueError(f"invalid Duration field {value!r}")
+        return timedelta(
+            days=int(days or "0"),
+            hours=int(hours),
+            minutes=int(minutes),
+            seconds=int(seconds),
+            microseconds=int((fraction or "").ljust(6, "0")),
+        )
+    return _cast(value, dtype)
+
+
 def read_csv(
     source,
     *,
@@ -89,11 +168,17 @@ def read_csv(
     separator=",",
     schema=None,
     schema_overrides=None,
+    columns=None,
+    null_values=None,
+    n_rows=None,
 ):
     """Read UTF-8 CSV from a path, bytes, or a readable stream."""
-    from itertools import chain, repeat
+    from itertools import chain, islice, repeat
 
     from piko._frame import _frame
+
+    if n_rows is not None and (type(n_rows) is not int or n_rows < 0):
+        raise ValueError("n_rows must be a non-negative integer")
 
     rows = csv.reader(
         # CSV only recognizes CR, LF and CRLF. Other Unicode line breaks
@@ -134,22 +219,35 @@ def read_csv(
         name not in names for name in schema_overrides
     ):
         raise ValueError("unknown CSV schema override")
-    columns = {name: [] for name in names}
+    projection = _csv_projection(columns, names)
+    markers = _csv_null_markers(null_values, names)
+    data = {name: [] for _, name in projection}
+    if columns is not None and not projection:
+        return _frame(data, {}, 0)
+
+    if n_rows is not None:
+        rows = islice(rows, n_rows)
     height = 0
+    width = len(names)
     for row in rows:
         # A one-column null record is a blank physical line.
-        if not row and len(names) == 1:
+        if not row and width == 1:
             row = [None]
-        if len(row) != len(names):
+        if len(row) > width or (not row and width > 1):
             raise ValueError("CSV row width differs from the header")
-        for name, value in zip(names, row):
-            columns[name].append(value)
+        if len(row) < width:
+            row += [None] * (width - len(row))
+        for index, name in projection:
+            data[name].append(row[index])
         height += 1
 
     declared = dict(schema or {})
     declared.update(schema_overrides or {})
     types = {}
-    for name, values in columns.items():
+    for name, values in data.items():
+        missing = markers.get(name)
+        if missing:
+            values = [None if value in missing else value for value in values]
         dtype = declared[name] if name in declared else _csv_type(values)
         if not _valid_dtype(dtype):
             raise ValueError(f"unknown type {dtype!r} for column {name!r}")
@@ -160,12 +258,12 @@ def read_csv(
                 if value.lower() not in ("true", "false"):
                     raise ValueError(f"invalid Boolean field {value!r}")
                 value = value.lower() == "true"
-            converted.append(_cast(value, dtype))
-        columns[name] = converted
+            converted.append(_typed_text(value, dtype))
+        data[name] = converted
 
     # Conversion has already validated each column. Going through row
     # dictionaries here would transpose and validate the same data again.
-    return _frame(columns, types, height)
+    return _frame(data, types, height)
 
 
 class _TextBuffer:
@@ -200,17 +298,53 @@ def write_csv(frame, file, include_header, separator):
     return _write("".join(buffer.parts), file)
 
 
+def _json_input_value(value, dtype):
+    if value is None or dtype is None:
+        return value
+    if isinstance(value, list) and _is_list(dtype):
+        return [_json_input_value(item, dtype[5:-1]) for item in value]
+    if isinstance(value, dict) and _is_struct(dtype):
+        return {
+            field: _json_input_value(value.get(field), field_dtype)
+            for field, field_dtype in _struct_fields(dtype).items()
+        }
+    if dtype in ("Date", "Datetime", "Duration") and type(value) in (str, int):
+        return _typed_text(value, dtype)
+    if dtype == "String" and type(value) in (bool, int, float):
+        return _cast(value, dtype)
+    return value
+
+
+def _json_frame(records, schema):
+    from piko._frame import _constructor_schema, _frame, from_dicts
+
+    if schema is None:
+        return from_dicts(records)
+    if not isinstance(records, list):
+        raise TypeError("JSON input must be an array of record objects")
+    for i, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise TypeError(f"JSON record {i} must be an object")
+
+    types = _constructor_schema(schema)
+    data = {}
+    for name, dtype in types.items():
+        values = [
+            _json_input_value(record.get(name), dtype) for record in records
+        ]
+        types[name], data[name] = _input_column(
+            name, values, dtype, promote_numeric=True
+        )
+    return _frame(data, types, len(records))
+
+
 def read_json(source, *, schema=None):
     """Read a JSON array of records from a path, bytes, or a readable stream."""
-    from piko._frame import from_dicts
-
-    return from_dicts(json.loads(_text(source)), schema=schema)
+    return _json_frame(json.loads(_text(source)), schema)
 
 
 def read_ndjson(source, *, schema=None):
     """Read one JSON object per line from a path, bytes, or a readable stream."""
-    from piko._frame import from_dicts
-
     records = []
     # Only LF delimits records. Unicode line separators may occur inside JSON strings.
     for number, line in enumerate(_text(source).split("\n"), start=1):
@@ -225,7 +359,7 @@ def read_ndjson(source, *, schema=None):
         if not isinstance(record, dict):
             raise TypeError(f"NDJSON line {number} must contain an object")
         records.append(record)
-    return from_dicts(records, schema=schema)
+    return _json_frame(records, schema)
 
 
 def _json_value(value):

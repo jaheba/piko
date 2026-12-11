@@ -187,6 +187,24 @@ def test_polars_full_and_empty_exports(piko, polars):
     assert actual.head(0).to_dicts() == expected.head(0).to_dicts()
 
 
+def test_typed_text_ingestion_pipeline_matches_polars(piko, polars):
+    def joined(api):
+        orders = api.read_csv(
+            b"code,amount,region\n1,NA,north\n2,11,south\n3,15,south\n",
+            columns=["code", "amount"],
+            null_values={"amount": "NA"},
+            n_rows=2,
+        )
+        dates = api.read_ndjson(
+            b'{"code":1,"day":"2026-12-10","skip":true}\n'
+            b'{"code":2,"day":"2026-12-11","skip":false}\n',
+            schema={"code": api.Int64, "day": api.Date},
+        )
+        return orders.join(dates, on="code").sort("code").rows()
+
+    assert joined(piko) == joined(polars)
+
+
 def test_csv_large_identifiers_remain_distinct(piko, polars):
     data = b"id\n9223372036854775808\n9223372036854775809\n"
 

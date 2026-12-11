@@ -563,8 +563,8 @@ product. Ordinary equality joins use a key index.
 ### Text input and output
 
 `pk.read_csv(source, *, has_header=True, separator=",", schema=None,
-schema_overrides=None)` and `pk.read_json(source, *, schema=None)` accept a
-path, UTF-8 bytes, or a readable stream. CSV infers Boolean, Int64, Float64,
+schema_overrides=None, columns=None, null_values=None, n_rows=None)`
+accepts a path, UTF-8 bytes, or a readable stream. CSV infers Boolean, Int64, Float64,
 String and Null columns. Integer fields outside the Int64 range stay text.
 A mixed numeric column stays text if promoting an integer to Float64 would
 lose precision. Numeric-looking fields with surrounding whitespace,
@@ -572,18 +572,30 @@ underscores, or a leading plus on an integer also stay text. Use
 `schema_overrides={"id": pk.String}` to preserve an identifier column
 verbatim. Schema overrides preserve header order.
 
+`columns` selects columns by name or position and returns them in the
+requested order. Negative positions count from the end. Use `null_values`
+with a string, a sequence of strings, or a mapping of column names to
+strings. Matching fields are null before type inference. `n_rows` limits
+the number of data records parsed and used for inference. Supply a schema
+to declare types when reading zero rows.
+
 The readers accept a leading UTF-8 byte order mark. CSV rejects unclosed
 quoted fields and unexpected characters after a closing quote. CSV records
 end at CR, LF, or CRLF. Other Unicode line breaks are field content. An unquoted
-empty field is null and a quoted empty field is an empty string. Piko preserves
+empty field is null and a quoted empty field is an empty string unless it
+matches a null marker. Short non-blank records are padded with nulls. Piko preserves
 the row count when a zero-column frame is written to CSV and read back.
 For headerless CSV, leading blank records are null rows if a later record
 establishes a single column. If every record is blank, supply a one-column
 schema to read them as nulls. Without a schema they remain zero-column rows.
-JSON accepts an array of row dictionaries. `pk.read_ndjson(source, *, schema=None)` reads one JSON
-object per line and skips blank lines. Both JSON readers accept nested objects
-and arrays, including typed empty inputs. JSON output encodes non-finite
-floats as null.
+`pk.read_json(source, *, schema=None)` reads an array of records.
+`pk.read_ndjson(source, *, schema=None)` reads one JSON object per line and
+skips blank lines. Both accept the same source types as CSV, including nested
+objects and arrays within records. An explicit schema selects the declared
+columns and struct fields. Missing fields are null. Declaring Date or Datetime
+parses ISO text, including inside lists and structs. Declaring Duration reads
+the elapsed-time text written by Piko's JSON, NDJSON, and CSV writers.
+JSON output encodes non-finite floats as null.
 Use Python or mounted filesystem paths as appropriate for
 the host runtime.
 
