@@ -531,7 +531,15 @@ use a key index.
 `pk.read_csv(source, *, has_header=True, separator=",", schema=None,
 schema_overrides=None)` and `pk.read_json(source, *, schema=None)` accept a
 path, UTF-8 bytes, or a readable stream. CSV infers Boolean, Int64, Float64,
-String and Null columns. Schema overrides preserve header order. CSV records
+String and Null columns. Integer fields outside the Int64 range stay text.
+A mixed numeric column stays text if promoting an integer to Float64 would
+lose precision. Numeric-looking fields with surrounding whitespace,
+underscores, or a leading plus on an integer also stay text. Use
+`schema_overrides={"id": pk.String}` to preserve an identifier column
+verbatim. Schema overrides preserve header order.
+
+The readers accept a leading UTF-8 byte order mark. CSV rejects unclosed
+quoted fields and unexpected characters after a closing quote. CSV records
 end at CR, LF, or CRLF. Other Unicode line breaks are field content. An unquoted
 empty field is null and a quoted empty field is an empty string. Piko preserves
 the row count when a zero-column frame is written to CSV and read back.

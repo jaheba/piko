@@ -22,11 +22,13 @@ from piko._values import _cast
 
 def _text(source):
     if isinstance(source, bytes):
-        return source.decode("utf-8")
-    if hasattr(source, "read"):
+        data = source
+    elif hasattr(source, "read"):
         data = source.read()
-        return data.decode("utf-8") if isinstance(data, bytes) else data
-    return Path(source).read_bytes().decode("utf-8")
+    else:
+        data = Path(source).read_bytes()
+    text = data.decode("utf-8") if isinstance(data, bytes) else data
+    return text.removeprefix("\ufeff")
 
 
 def _write(text, file):
@@ -41,16 +43,27 @@ def _write(text, file):
 
 def _csv_type(values):
     dtype = Null
+    lossy_float = False
     for value in values:
         if value is None:
             continue
         if value.lower() in ("true", "false"):
             kind = Boolean
         else:
-            try:
-                _check_int(int(value))
+            # Python accepts whitespace, underscores and Unicode digits in
+            # numbers, but those spellings can distinguish CSV identifiers.
+            if value != value.strip() or "_" in value or not value.isascii():
+                return String
+            if re.fullmatch(r"[+-]?[0-9]+", value):
+                if value.startswith("+"):
+                    return String
+                try:
+                    integer = _check_int(int(value))
+                except OverflowError, ValueError:
+                    return String
+                lossy_float |= int(float(integer)) != integer
                 kind = Int64
-            except ValueError, OverflowError:
+            else:
                 try:
                     float(value)
                     kind = Float64
@@ -63,6 +76,8 @@ def _csv_type(values):
                 dtype = Float64
             else:
                 return String
+    if dtype == Float64 and lossy_float:
+        return String
     return dtype
 
 
@@ -85,6 +100,7 @@ def read_csv(
         re.findall(r"[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+", _text(source)),
         delimiter=separator,
         quoting=csv.QUOTE_NOTNULL,
+        strict=True,
     )
     first = next(rows, None)
     if first is None:

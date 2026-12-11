@@ -844,6 +844,44 @@ def test_csv_schema_overrides_preserve_header_order(pk):
     assert frame.rows() == [(2, "42")]
 
 
+def test_csv_preserves_identifier_spellings(pk):
+    payments = pk.read_csv(b"code,cents\n1000,375\n1_000,625\n")
+    ledger = pk.read_csv(b"code,status\n1000,cleared\n1_000,open\n")
+    assert payments.join(ledger, on="code").sort("status").rows() == [
+        ("1000", 375, "cleared"),
+        ("1_000", 625, "open"),
+    ]
+    assert pk.read_csv(b"\xef\xbb\xbfcode\n1\n 1\n").rows() == [
+        ("1",),
+        (" 1",),
+    ]
+
+
+def test_csv_preserves_integers_that_cannot_widen_to_float(piko):
+    for fields in (
+        ["9223372036854775808", "9223372036854775809"],
+        ["9007199254740992", "9007199254740993", "0.5"],
+    ):
+        data = ("id\n" + "\n".join(fields)).encode()
+        frame = piko.read_csv(data)
+        assert frame.schema == {"id": piko.String}
+        assert frame.rows() == [(value,) for value in fields]
+        assert frame.join(frame, on="id").height == len(fields)
+
+
+def test_csv_rejects_malformed_quotes_and_keeps_multiline_fields(pk):
+    for data in (
+        b'id,status\na,"paid\nb,refund\n',
+        b'id,status\na,"paid"error\n',
+    ):
+        assert error_message(Exception, lambda: pk.read_csv(data))
+    data = b'id,status\na,"paid\r\nreviewed"\r\nb,refund\r\n'
+    assert pk.read_csv(data).rows() == [
+        ("a", "paid\r\nreviewed"),
+        ("b", "refund"),
+    ]
+
+
 def test_csv_round_trips_frames_with_rows_but_no_columns(piko):
     frame = piko.from_dicts([{}, {}, {}])
     for header in (True, False):

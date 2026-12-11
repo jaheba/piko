@@ -115,6 +115,23 @@ def test_polars_full_and_empty_exports(piko, polars):
     assert actual.head(0).to_dicts() == expected.head(0).to_dicts()
 
 
+def test_csv_large_identifiers_remain_distinct(piko, polars):
+    data = b"id\n9223372036854775808\n9223372036854775809\n"
+
+    def joined_keys(api):
+        frame = api.read_csv(data).cast({"id": api.String})
+        return frame.join(frame, on="id").sort("id").rows()
+
+    assert (
+        joined_keys(piko)
+        == joined_keys(polars)
+        == [
+            ("9223372036854775808",),
+            ("9223372036854775809",),
+        ]
+    )
+
+
 def test_float_predicates_match_polars_for_every_pair(piko, polars):
     domain = [
         None,
