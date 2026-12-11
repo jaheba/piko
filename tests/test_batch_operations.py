@@ -791,6 +791,18 @@ def test_frame_reshaping_and_row_labels(pk):
     assert nested.explode("v").rows() == [(1, 1), (1, None), (3, None)]
 
 
+def test_unpivot_promotes_only_columns_that_need_it(pk):
+    f = pk.DataFrame({"n": [[1, None], []], "x": [[2.5], None]})
+    melted = f.unpivot()
+    assert melted.schema["value"] == pk.List(pk.Float64)
+    assert melted.rows() == [
+        ("n", [1.0, None]),
+        ("n", []),
+        ("x", [2.5]),
+        ("x", None),
+    ]
+
+
 def test_sparse_pivot_reduces_observed_and_missing_cells(pk):
     data = pk.DataFrame(
         {

@@ -9,7 +9,7 @@ from piko._schema import (
     _common,
     _is_struct,
     _promote_cell,
-    _row_key,
+    _row_keys,
     _struct_fields,
 )
 
@@ -89,14 +89,15 @@ def unpivot(frame, names, index, variable_name, value_name):
     schema = {name: frame._schema[name] for name in index}
     schema[variable_name], schema[value_name] = "String", dtype
     columns = {name: frame._columns[name] * len(names) for name in index}
-    columns[variable_name] = [
-        name for name in names for _ in range(frame._height)
-    ]
-    columns[value_name] = [
-        _promote_cell(value, dtype)
-        for name in names
-        for value in frame._columns[name]
-    ]
+    labels, values = [], []
+    for name in names:
+        labels.extend([name] * frame._height)
+        source = frame._columns[name]
+        if frame._schema[name] == dtype:
+            values.extend(source)
+        else:
+            values.extend(_promote_cell(value, dtype) for value in source)
+    columns[variable_name], columns[value_name] = labels, values
     return columns, schema, frame._height * len(names)
 
 
@@ -121,17 +122,17 @@ def _pivot_name(values):
 def pivot(frame, on, index, values, aggregate, sort_columns, separator):
     if not on or not index or not values:
         raise ValueError("pivot requires on, index and value columns")
-    index_data = [frame._columns[name] for name in index]
-    on_data = [frame._columns[name] for name in on]
+    index_data = [(frame._schema[n], frame._columns[n]) for n in index]
+    on_data = [(frame._schema[n], frame._columns[n]) for n in on]
+    row_keys = _row_keys(index_data, frame._height)
+    category_keys = _row_keys(on_data, frame._height)
     groups, first_rows, categories, cells = {}, [], {}, {}
-    for i in range(frame._height):
-        row = _row_key(index_data, i)
-        key = _row_key(on_data, i)
+    for i, (row, key) in enumerate(zip(row_keys, category_keys)):
         group = groups.setdefault(row, len(groups))
         if group == len(first_rows):
             first_rows.append(i)
         if key not in categories:
-            categories[key] = _pivot_name([v[i] for v in on_data])
+            categories[key] = _pivot_name([v[i] for _, v in on_data])
             cells[key] = {}
         cells[key].setdefault(group, []).append(i)
     category_keys = list(categories)
