@@ -826,27 +826,37 @@ def _arithmetic_column(
     return values
 
 
-def _evaluate_column(
-    expr: Expr, columns: Columns, schema: dict[str, str], height: int
-) -> tuple[str, list[Cell]]:
-    """Materialize one row expression over the original frame."""
+def _compile_column(expr: Expr, schema: dict[str, str]):
+    """Compile a row expression that can run against multiple column batches."""
     dtype, read = _compile(expr, schema)
     op = expr._op
     if op == "lit":
-        return dtype, [cast("Cell", expr._args[0])] * height
+        return dtype, lambda columns, height: [expr._args[0]] * height
     if op in _ARITHMETIC:
         left, right = cast("tuple[Expr, Expr]", expr._args)
         if left._op in ("col", "lit") and right._op in ("col", "lit"):
-            values = _arithmetic_column(
-                op,
-                _column_operand(left, columns, height),
-                _column_operand(right, columns, height),
-                dtype,
-            )
-            return dtype, values
+
+            def project(columns, height):
+                return _arithmetic_column(
+                    op,
+                    _column_operand(left, columns, height),
+                    _column_operand(right, columns, height),
+                    dtype,
+                )
+
+            return dtype, project
 
     # Nested expressions still evaluate in row order, including their errors.
-    return dtype, [read(columns, row) for row in range(height)]
+    return dtype, lambda columns, height: [
+        read(columns, row) for row in range(height)
+    ]
+
+
+def _evaluate_column(
+    expr: Expr, columns: Columns, schema: dict[str, str], height: int
+) -> tuple[str, list[Cell]]:
+    dtype, project = _compile_column(expr, schema)
+    return dtype, project(columns, height)
 
 
 def _compile_group(

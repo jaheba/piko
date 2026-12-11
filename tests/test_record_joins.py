@@ -850,6 +850,20 @@ def test_list_eval_schema_and_independent_nested_cardinality(pk):
     assert empty.schema["n"] == pk.List(pk.Float64)
 
 
+def test_list_eval_reuses_body_across_different_list_lengths(pk):
+    data = pk.DataFrame({"n": [[3, None], [], None, [7]]})
+    n, v = pk.col("n"), pk.element()
+    result = data.select(
+        increment=n.list.eval(v + 1), total=n.list.eval(v.sum())
+    )
+    assert result.rows() == [
+        ([4, None], [3]),
+        ([], [0]),
+        (None, None),
+        ([8], [7]),
+    ]
+
+
 def test_list_eval_reads_outer_values_and_preserves_struct_field_names(pk):
     data = pk.DataFrame(
         {"items": [[1, 3], [], None, [5, None]], "fee": [2, 4, 0, None]}

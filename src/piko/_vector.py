@@ -2,7 +2,12 @@
 
 from math import isnan
 
-from piko._eval import _compile, _evaluate_column, _extra_reduce
+from piko._eval import (
+    _compile,
+    _compile_column,
+    _evaluate_column,
+    _extra_reduce,
+)
 from piko._expr import (
     _DISTINCT_MASKS,
     _ELEMENT_COLUMN,
@@ -220,6 +225,32 @@ def _list_eval(
         raise ValueError(
             "list.eval column references must match the source length"
         )
+
+    if (
+        not schema_only
+        and not captures
+        and not constants
+        and not _special(expr)
+    ):
+        # Each list supplies a new batch with the same element schema.
+        if _scalar(expr) and _contains_op(expr, _REDUCTIONS):
+            dtype, read = _compile(expr, inner_schema, grouped=True)
+            result = [
+                None
+                if v is None
+                else (read({_ELEMENT_COLUMN: v}, range(len(v))),)
+                for v in values
+            ]
+            return f"List({dtype})", result, scalar
+        if not _contains_op(expr, _REDUCTIONS) and not _scalar(expr):
+            dtype, project = _compile_column(expr, inner_schema)
+            result = [
+                None
+                if v is None
+                else tuple(project({_ELEMENT_COLUMN: v}, len(v)))
+                for v in values
+            ]
+            return f"List({dtype})", result, scalar
 
     placeholders = {
         name: Expr("lit", None, dtype).alias(name)
