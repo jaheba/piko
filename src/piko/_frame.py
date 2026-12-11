@@ -1542,21 +1542,22 @@ class DataFrame:
                 raise ValueError("cross joins do not take join keys")
             if validate != "m:m":
                 raise ValueError("cross joins require m:m validation")
-            pairs = [
-                (i, j)
-                for i in range(self._height)
-                for j in range(other._height)
-            ]
-            if maintain_order in ("right", "right_left"):
-                pairs.sort(key=lambda pair: pair[1])
-            return self._joined(
-                other,
-                [i for i, _ in pairs],
-                [j for _, j in pairs],
-                (),
-                (),
-                suffix,
-            )
+            # Resolve names and collisions before allocating the output columns.
+            result = self._joined(other, [], [], (), (), suffix)
+            right_first = maintain_order in ("right", "right_left")
+            columns = {}
+            names = iter(result._columns)
+            for frame, repeats, contiguous in (
+                (self, other._height, not right_first),
+                (other, self._height, right_first),
+            ):
+                for values in frame._columns.values():
+                    columns[next(names)] = (
+                        [value for value in values for _ in range(repeats)]
+                        if contiguous and repeats
+                        else values * repeats
+                    )
+            return _frame(columns, result._schema, self._height * other._height)
 
         if on is not None:
             if left_on is not None or right_on is not None:
