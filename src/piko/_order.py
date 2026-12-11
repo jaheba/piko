@@ -296,21 +296,108 @@ def _rolling_extremum(values, dtype, window, minimum, offset, smallest):
     return result
 
 
-def _rolling_float_sum(values):
-    # Polars uses Kahan summation for rolling floats. Keep non-finite totals
-    # out of the compensation term so infinity plus a finite value stays infinite.
-    total = correction = 0.0
+def _rolling_float_total(values, window, minimum, offset, mean):
+    total = 0.0
+    # Incoming and outgoing values have independent rounding errors.
+    corrections = [0.0, 0.0]
+    count = positive_inf = negative_inf = nan = 0
+    start = end = 0
+    result = []
+    for i in range(len(values)):
+        stop = min(i + offset, len(values))
+        first = max(0, i + offset - window)
+        if first >= end:
+            total = 0.0
+            corrections = [0.0, 0.0]
+            count = positive_inf = negative_inf = nan = 0
+            start = end = first
+        for direction, positions in (
+            (-1, range(start, first)),
+            (1, range(end, stop)),
+        ):
+            slot = int(direction > 0)
+            for pos in positions:
+                value = values[pos]
+                if value is None:
+                    continue
+                count += direction
+                if isfinite(value):
+                    delta = direction * value - corrections[slot]
+                    updated = total + delta
+                    corrections[slot] = (updated - total) - delta
+                    total = updated
+                elif isnan(value):
+                    nan += direction
+                elif value > 0:
+                    positive_inf += direction
+                else:
+                    negative_inf += direction
+        start, end = first, stop
+        if count < minimum or (mean and not count):
+            value = None
+        elif nan or (positive_inf and negative_inf):
+            value = float("nan")
+        elif positive_inf or negative_inf:
+            value = float("inf") if positive_inf else -float("inf")
+        else:
+            value = total / count if mean else total
+        result.append(value)
+    return result
+
+
+def _rolling_std(values, window, minimum, offset, ddof):
+    # All finite binary floats are integer multiples of the smallest unit
+    # present. Exact moments can remove old observations without cancellation.
+    scale = 1
+    units = []
     for value in values:
-        adjusted = value - correction
-        updated = total + adjusted
-        correction = (updated - total) - adjusted if isfinite(updated) else 0.0
-        total = updated
-    return total
+        if isinstance(value, float) and isfinite(value):
+            numerator, denominator = value.as_integer_ratio()
+            scale = max(scale, denominator)
+            units.append((numerator, denominator))
+        else:
+            units.append(value)
+    for i, unit in enumerate(units):
+        if isinstance(unit, tuple):
+            units[i] = unit[0] * (scale // unit[1])
+
+    count = nonfinite = total = squares = end = 0
+    result = []
+    for i in range(len(values)):
+        stop = min(len(values), i + offset)
+        outgoing = i + offset - window - 1
+        for direction, positions in (
+            (-1, range(outgoing, outgoing + 1) if outgoing >= 0 else ()),
+            (1, range(end, stop)),
+        ):
+            for pos in positions:
+                unit = units[pos]
+                if unit is None:
+                    continue
+                count += direction
+                if isinstance(unit, float):
+                    nonfinite += direction
+                else:
+                    total += direction * unit
+                    squares += direction * unit * unit
+        end = stop
+        if count < minimum or count <= ddof:
+            value = None
+        elif nonfinite:
+            value = float("nan")
+        else:
+            try:
+                variance = (count * squares - total * total) / (
+                    count * (count - ddof) * scale * scale
+                )
+            except OverflowError:
+                variance = float("inf")
+            value = sqrt(variance)
+        result.append(value)
+    return result
 
 
 def _rolling_values(op, dtype, values, window, minimum, center, ddof):
-    from piko._eval import _variance
-
     extrema = op in ("rolling_min", "rolling_max")
     valid_types = (*_NUMERIC_TYPES, "Null")
     if extrema:
@@ -335,30 +422,24 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
             values, window, minimum, offset, op == "rolling_mean"
         )
 
-    def read(_columns, position):
-        return values[position]
+    if op == "rolling_std":
+        return output, _rolling_std(values, window, minimum, offset, ddof)
+    if not extrema:
+        return output, _rolling_float_total(
+            values, window, minimum, offset, op == "rolling_mean"
+        )
 
+    choose = min if op == "rolling_min" else max
     result = []
     for i in range(len(values)):
         end = i + offset
         start = max(0, end - window)
         observed = [v for v in values[start:end] if v is not None]
-
-        if len(observed) < minimum or (not observed and op != "rolling_sum"):
-            value = None
-        elif op in ("rolling_sum", "rolling_mean"):
-            value = _rolling_float_sum(observed)
-            if op == "rolling_mean":
-                value /= len(observed)
-        elif op == "rolling_std":
-            variance = _variance(
-                read, {}, range(start, min(end, len(values))), ddof
-            )
-            value = None if variance is None else sqrt(variance)
-        else:
-            choose = min if op == "rolling_min" else max
-            value = choose(observed, key=_datetime_key)
-        result.append(value)
+        result.append(
+            choose(observed, key=_datetime_key)
+            if observed and len(observed) >= minimum
+            else None
+        )
     return output, result
 
 

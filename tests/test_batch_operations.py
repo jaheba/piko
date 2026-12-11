@@ -1899,6 +1899,16 @@ def test_rolling_float_cancellation(pk):
     assert values.rolling_sum(2).to_list() == [None, inf, 3.0, -inf, -inf, 7.0]
 
 
+def test_sliding_float_windows_recover_after_values_leave(pk):
+    s = pk.Series([1e16, 1.0, 2.0, 3.0])
+    assert s.rolling_sum(2).to_list() == [None, 1e16, 3.0, 5.0]
+    values = pk.Series([0.25, None, 0.75, float("inf"), 1.25, 1.75])
+    std = values.rolling_std(3, center=True, min_samples=1, ddof=0).to_list()
+    assert std[:2] == [0.0, 0.25]
+    assert all(value != value for value in std[2:5])
+    assert std[5] == 0.25
+
+
 def test_fixed_windows_match_null_and_center_rules(pk):
     s = pk.Series("x", [None, None, 5, None, None, 7], dtype=pk.Int64)
     assert s.rolling_sum(2, min_samples=0).to_list() == [0, 0, 5, 5, 0, 7]
