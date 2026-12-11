@@ -403,6 +403,7 @@ def _elementwise(expr, operands, arrays):
             output = "String"
         else:
             output = _common(outputs)
+        promote = any(dtype not in (output, "Null") for dtype in outputs)
         result = []
         for row in zip(*arrays):
             if op == "when":
@@ -419,12 +420,14 @@ def _elementwise(expr, operands, arrays):
                     if candidate is not None:
                         value = candidate
                         break
-            result.append(_promote_cell(value, output))
+            result.append(_promote_cell(value, output) if promote else value)
         return output, result
     if op == "cast":
         target, strict = args[1:]
         if not _valid_dtype(target):
             raise ValueError(f"unknown dtype {target!r}")
+        if target == dtype:
+            return target, values
         return target, [
             _cast(value, target, strict=strict) for value in values
         ]
