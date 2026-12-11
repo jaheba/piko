@@ -466,7 +466,8 @@ def _json_input_value(value, dtype):
 
 
 def _json_frame(records, schema):
-    from piko._frame import _constructor_schema, _frame, from_dicts
+    from piko._construct import _constructor_schema, from_dicts
+    from piko._frame import _frame
 
     if schema is None:
         return from_dicts(records)

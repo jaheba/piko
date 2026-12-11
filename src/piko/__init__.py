@@ -2,6 +2,8 @@
 
 # Monty 1.7 needs absolute imports when loading Piko from a mounted directory.
 from piko import selectors as selectors
+from piko._concat import concat as concat
+from piko._construct import from_dicts as from_dicts
 from piko._expr import Expr as Expr
 from piko._expr import all_horizontal as all_horizontal
 from piko._expr import any_horizontal as any_horizontal
@@ -19,9 +21,7 @@ from piko._expr import struct as struct
 from piko._expr import sum_horizontal as sum_horizontal
 from piko._expr import when as when
 from piko._frame import DataFrame as DataFrame
-from piko._frame import GroupBy as GroupBy
-from piko._frame import concat as concat
-from piko._frame import from_dicts as from_dicts
+from piko._group import GroupBy as GroupBy
 from piko._io import read_csv as read_csv
 from piko._io import read_json as read_json
 from piko._io import read_ndjson as read_ndjson

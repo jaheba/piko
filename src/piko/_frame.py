@@ -5,15 +5,22 @@ from itertools import repeat, zip_longest
 from math import isnan
 
 # Monty exposes iterable and iterator types through typing.
-from typing import Iterable, Iterator, Literal, cast  # noqa: UP035
+from typing import TYPE_CHECKING, Iterable, Iterator, Literal, cast  # noqa: UP035
 
 from piko import _reshape, _time
+from piko._concat import _concat_horizontal, concat
+from piko._construct import (
+    _constructor_columns,
+    _constructor_schema,
+    _constructor_sequence,
+)
+
+if TYPE_CHECKING:
+    from piko._group import GroupBy, _WindowGroupBy
 from piko._equality import _equal_columns
 from piko._eval import (
-    _compile_group,
     _eager_column,
     _filter_indices,
-    _Reader,
 )
 from piko._expr import (
     _REDUCTIONS,
@@ -22,19 +29,16 @@ from piko._expr import (
     _column,
     _contains_op,
     _ddof_arg,
-    _ignore_nulls_flag,
     _into_expr,
     _output_name,
     _quantile_args,
     _QuantileMethod,
     _Quantiles,
-    _validate_group_quantiles,
     max_horizontal,
     mean_horizontal,
     min_horizontal,
     sum_horizontal,
 )
-from piko._expr import len as row_count
 from piko._join import (
     JoinHow,
     JoinOrder,
@@ -54,7 +58,6 @@ from piko._positions import (
     _stride,
 )
 from piko._schema import (
-    _DTYPES,
     _NUMERIC_TYPES,
     Boolean,
     Cell,
@@ -70,15 +73,10 @@ from piko._schema import (
     _export_cell,
     _input_column,
     _is_struct,
-    _key_scalar,
-    _KeyScalar,
     _name,
-    _promote_cell,
-    _relaxed_type,
     _row_key,
     _RowKey,
     _scalar_type,
-    _valid_dtype,
 )
 from piko._series import (
     Series,
@@ -91,9 +89,7 @@ from piko._stats import _distinct_mask
 from piko._vector import (
     _broadcast,
     _groups,
-    _partition_inputs,
     _row_local,
-    _scalar,
     _special,
     evaluate,
 )
@@ -200,347 +196,6 @@ def _frame(columns: Columns, schema: dict[str, str], height: int) -> DataFrame:
     frame.dtypes = list(schema.values())
     frame.shape = (frame.height, frame.width)
     return frame
-
-
-def _constructor_schema(schema):
-    if schema is None:
-        return {}
-    if isinstance(schema, dict):
-        entries = schema.items()
-    elif isinstance(schema, (list, tuple)):
-        entries = (
-            (item, None) if isinstance(item, str) else item for item in schema
-        )
-    else:
-        raise TypeError(
-            "schema must be a dict or a sequence of column definitions"
-        )
-
-    dtypes = {}
-    for pair in entries:
-        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
-            raise TypeError(
-                "schema entries must be names or (name, dtype) pairs"
-            )
-        name, dtype = pair
-        _name(name)
-        if name in dtypes:
-            raise ValueError(f"duplicate column {name!r}")
-        if dtype is not None and not _valid_dtype(dtype):
-            raise ValueError(f"unknown type {dtype!r} for column {name!r}")
-        dtypes[name] = dtype
-    return dtypes
-
-
-def _constructor_sequence(values, label):
-    if isinstance(values, (list, tuple, range)):
-        return values
-    if isinstance(values, (str, bytes, dict, set, frozenset)):
-        raise TypeError(f"{label} must be an ordered iterable of values")
-    try:
-        source = iter(values)
-    except TypeError as error:
-        raise TypeError(
-            f"{label} must be an ordered iterable of values"
-        ) from error
-    # Inference revisits the values. Consume a one-shot iterator just once.
-    return list(source)
-
-
-def _constructor_names(names, width):
-    if not names:
-        return [f"column_{i}" for i in range(width)]
-    if len(names) != width:
-        raise ValueError("schema width must match the number of columns")
-    return names
-
-
-def _constructor_columns(data, names, orient, *, match_names):
-    if data is None:
-        data = {}
-    if isinstance(data, dict):
-        for name in data:
-            _name(name)
-        if not data:
-            return {name: [] for name in names}, 0
-        if not names:
-            return data, 0
-        _constructor_names(names, len(data))
-        if all(name in data for name in names):
-            return {name: data[name] for name in names}, 0
-        if match_names:
-            raise ValueError("schema names must match the data dictionary")
-        return dict(zip(names, data.values())), 0
-
-    data = (
-        (data,)
-        if isinstance(data, Series)
-        else _constructor_sequence(data, "DataFrame data")
-    )
-    if not data:
-        return {name: [] for name in names}, 0
-    if all(isinstance(series, Series) for series in data):
-        names = (
-            _constructor_names(names, len(data))
-            if names
-            else [
-                series.name or f"column_{i}" for i, series in enumerate(data)
-            ]
-        )
-        if len(set(names)) != len(names):
-            raise ValueError("duplicate column names in Series input")
-        return dict(zip(names, data)), 0
-
-    # With a schema, infer rows only when the column layout cannot fit it.
-    if orient is None and names and len(data) != len(names):
-        orient = "row"
-    if orient != "row":
-        return dict(zip(_constructor_names(names, len(data)), data)), 0
-
-    rows = iter(data)
-    first = _constructor_sequence(next(rows), "row 0")
-    width = len(first)
-    names = _constructor_names(names, width)
-    columns = {name: [value] for name, value in zip(names, first)}
-    for i, row in enumerate(rows, 1):
-        label = f"row {i}"
-        values = _constructor_sequence(row, label)
-        if len(values) != width:
-            raise ValueError(
-                f"{label} has length {len(values)}, expected {width}"
-            )
-        for column, value in zip(columns.values(), values):
-            column.append(value)
-    return columns, len(data)
-
-
-def from_dicts(
-    records: list[dict[str, Value]], *, schema: dict[str, str] | None = None
-) -> DataFrame:
-    """Build a frame from row dictionaries, filling missing fields with null.
-
-    Inferred columns follow first appearance. An explicit schema fixes column
-    order and types, including for empty inputs, and rejects unknown fields.
-    """
-    if not isinstance(records, list):
-        raise TypeError("from_dicts expects a list of row dictionaries")
-
-    dtypes: dict[str, str] = {}
-    if schema is not None:
-        if not isinstance(schema, dict):
-            raise TypeError("schema must be a dict of column names to types")
-        for name, dtype in schema.items():
-            _name(name)
-            if not _valid_dtype(dtype):
-                raise ValueError(f"unknown type {dtype!r} for column {name!r}")
-        dtypes = schema.copy()
-
-    values_by_name: dict[str, list[Value]] = {name: [] for name in dtypes}
-    for index, record in enumerate(records):
-        if not isinstance(record, dict):
-            raise TypeError(f"record {index} must be a dict")
-        for name in record:
-            _name(name)
-            if name not in values_by_name:
-                if schema is not None:
-                    raise ValueError(
-                        f"unknown column {name!r} in record {index}"
-                    )
-                # Earlier records are missing this newly discovered field.
-                values_by_name[name] = [None] * index
-        for name, values in values_by_name.items():
-            values.append(record.get(name))
-
-    columns: Columns = {}
-    for name, values in values_by_name.items():
-        dtypes[name], columns[name] = _input_column(
-            name, values, dtypes.get(name)
-        )
-    return _frame(columns, dtypes, len(records))
-
-
-_ConcatHow = Literal[
-    "vertical",
-    "vertical_relaxed",
-    "diagonal",
-    "diagonal_relaxed",
-    "horizontal",
-    "horizontal_extend",
-    "align",
-    "align_full",
-    "align_inner",
-    "align_left",
-    "align_right",
-]
-
-_ALIGN_MODES = {
-    "align": "full",
-    "align_full": "full",
-    "align_inner": "inner",
-    "align_left": "left",
-    "align_right": "right",
-}
-
-
-def _concat_horizontal(
-    items: Iterable[DataFrame], *, extend: bool
-) -> DataFrame:
-    columns: Columns = {}
-    schema: dict[str, str] = {}
-    height = None
-    seen = False
-    for frame in items:
-        if not isinstance(frame, DataFrame):
-            raise TypeError("concat expects DataFrames")
-        seen = True
-        if not frame._columns and frame._height == 0:
-            continue
-        if not extend and height is not None and height != frame._height:
-            raise ValueError("horizontal concat requires equal heights")
-        height = max(height or 0, frame._height)
-        for name, values in frame._columns.items():
-            if name in columns:
-                raise ValueError(
-                    f"duplicate column {name!r} in horizontal stack"
-                )
-            schema[name], columns[name] = frame._schema[name], values
-    if not seen:
-        raise ValueError("concat expects at least one DataFrame")
-
-    height = height or 0
-    if extend:
-        for name, values in columns.items():
-            if len(values) < height:
-                columns[name] = values + [None] * (height - len(values))
-    return _frame(columns, schema, height)
-
-
-def _concat_series(batches, how):
-    if how != "vertical":
-        raise ValueError("Series only supports the 'vertical' concat strategy")
-
-    first = batches[0]
-    values = []
-    for series in batches:
-        if not isinstance(series, Series):
-            raise TypeError("concat expects only Series or only DataFrames")
-        if series.dtype != first.dtype:
-            raise ValueError("Series concat requires identical dtypes")
-        values.extend(series._values)
-    return _series(first.name, first.dtype, values)
-
-
-def _concat_align(batches, how):
-    if len(batches) == 1:
-        return batches[0]
-
-    counts = {}
-    for frame in batches:
-        for name in frame._schema:
-            counts[name] = counts.get(name, 0) + 1
-    keys = [name for name, count in counts.items() if count == len(batches)]
-    if not keys:
-        raise ValueError("aligned concat requires at least one common column")
-    for name, count in counts.items():
-        if 1 < count < len(batches):
-            raise ValueError(
-                f"duplicate non-key column {name!r} in aligned concat"
-            )
-
-    result = batches[0]
-    for frame in batches[1:]:
-        result = result.join(
-            frame, on=keys, how=how, coalesce=True, maintain_order="right_left"
-        )
-    return result.sort(keys)._take_columns(list(counts))
-
-
-def concat(
-    items: Iterable[DataFrame] | Iterable[Series] | None = None,
-    *,
-    how: _ConcatHow = "vertical",
-    frames: Iterable[DataFrame] | Iterable[Series] | None = None,
-) -> DataFrame | Series:
-    """Stack or align a non-empty iterable of DataFrames or Series."""
-    if items is None:
-        items = frames
-    elif frames is not None:
-        raise TypeError("concat accepts only one of items and frames")
-    if items is None:
-        raise TypeError("concat requires an iterable of DataFrames or Series")
-    batches = list(items)
-    if not batches:
-        raise ValueError("concat expects at least one DataFrame or Series")
-    if isinstance(batches[0], Series):
-        return _concat_series(batches, how)
-    if any(not isinstance(frame, DataFrame) for frame in batches):
-        raise TypeError("concat expects DataFrames or Series of a single kind")
-    if how in _ALIGN_MODES:
-        return _concat_align(batches, _ALIGN_MODES[how])
-    if how in ("horizontal", "horizontal_extend"):
-        return _concat_horizontal(batches, extend=how == "horizontal_extend")
-    if how not in (
-        "vertical",
-        "vertical_relaxed",
-        "diagonal",
-        "diagonal_relaxed",
-    ):
-        raise ValueError(
-            "DataFrame `how` must be one of the vertical, diagonal, horizontal, or align strategies"
-        )
-
-    schema: dict[str, str] = {}
-    height = 0
-    relaxed = how in ("vertical_relaxed", "diagonal_relaxed")
-    for index, frame in enumerate(batches):
-        if how == "vertical":
-            # A leading schema-less empty frame lets the next batch set the schema.
-            if not schema and height == 0:
-                schema.update(frame._schema)
-            elif schema != frame._schema or list(schema) != list(
-                frame._schema
-            ):
-                raise ValueError("concat requires identical ordered schemas")
-        else:
-            if (
-                how == "vertical_relaxed"
-                and index > 0
-                and list(schema) != list(frame._schema)
-            ):
-                raise ValueError(
-                    "vertical_relaxed requires identical column order"
-                )
-            for name, dtype in frame._schema.items():
-                previous = schema.get(name, dtype)
-                if dtype != previous:
-                    common = (
-                        _relaxed_type(previous, dtype, widen_scalars=True)
-                        if relaxed
-                        else None
-                    )
-                    if common is None:
-                        raise ValueError(
-                            f"concat column {name!r} has incompatible types "
-                            f"{previous} and {dtype}"
-                        )
-                    dtype = common
-                schema[name] = dtype
-        height += frame._height
-
-    # Resolve the full schema before copying so each value is converted at most once.
-    columns: Columns = {name: [] for name in schema}
-    for frame in batches:
-        for name, dtype in schema.items():
-            values = frame._columns.get(name)
-            if values is None:
-                columns[name].extend([None] * frame._height)
-            elif frame._schema[name] == dtype:
-                columns[name].extend(values)
-            else:
-                columns[name].extend(
-                    _promote_cell(value, dtype) for value in values
-                )
-    return _frame(columns, schema, height)
 
 
 class DataFrame:
@@ -1557,7 +1212,9 @@ class DataFrame:
                         if contiguous and repeats
                         else values * repeats
                     )
-            return _frame(columns, result._schema, self._height * other._height)
+            return _frame(
+                columns, result._schema, self._height * other._height
+            )
 
         if on is not None:
             if left_on is not None or right_on is not None:
@@ -1806,6 +1463,8 @@ class DataFrame:
         if len(set(names)) != len(keys):
             raise ValueError("group_by expects distinct column names")
         key_data = [self._key_values(key) for key in keys]
+        from piko._group import GroupBy
+
         return GroupBy(self, names, key_data)
 
     def upsample(
@@ -1990,6 +1649,8 @@ class DataFrame:
                 {**self._schema, index_name: dtype},
                 self._height,
             )
+        from piko._group import _WindowGroupBy
+
         return _WindowGroupBy(frame, groups, data, schema, row_order)
 
     def get_column(self, name: str) -> Series:
@@ -2287,264 +1948,3 @@ class DataFrame:
             name: values.copy()
             for name, values in self._export_columns().items()
         }
-
-
-def _aggregate_groups(
-    frame, groups, data, schema, columns, named_columns, window=None
-):
-    readers: dict[str, _Reader] = {}
-    vector_exprs = {}
-    value_schema = {
-        name: dtype
-        for name, dtype in frame._schema.items()
-        if name not in schema
-    }
-    positional = [
-        (_output_name(expr), expr)
-        for source in _expressions(columns)
-        for expr in _expand(source, value_schema)
-    ]
-    named = []
-    for name, value in named_columns.items():
-        expanded = _expand(_expression(value), value_schema)
-        if len(expanded) != 1:
-            raise ValueError(
-                f"named aggregation {name!r} must select exactly one expression"
-            )
-        named.append((_name(name), expanded[0]))
-    expressions = (*positional, *named)
-    source = frame._columns
-    window_columns = None
-    if window is not None:
-        source = window._columns_for(expressions)
-        # Prefix totals pay for their extra column scan when windows overlap.
-        if sum(map(len, groups)) > 2 * frame._height:
-            window_columns = source
-
-    for name, expr in expressions:
-        if name in schema:
-            raise ValueError(f"duplicate output column {name!r}")
-        _validate_group_quantiles(expr)
-        if _special(expr) or (
-            not _scalar(expr) and _contains_op(expr, _REDUCTIONS)
-        ):
-            vector_exprs[name] = expr
-            schema[name] = (
-                Null  # Preserve output order until evaluation provides the dtype.
-            )
-        else:
-            schema[name], readers[name] = _compile_group(
-                expr, frame._schema, window_columns
-            )
-
-    for name in schema:
-        if name not in data:
-            data[name] = []
-    for rows in groups:
-        for name, read in readers.items():
-            data[name].append(read(source, rows))
-    if vector_exprs:
-        inputs = _partition_inputs(vector_exprs.values(), source)
-        # A real empty window emits a result. A dummy partition only infers types.
-        for rows in groups if groups else ([],):
-            subset = {
-                name: [values[i] for i in rows] for name, values in inputs
-            }
-            for name, expr in vector_exprs.items():
-                dtype, values, scalar = evaluate(
-                    expr,
-                    subset,
-                    frame._schema,
-                    len(rows),
-                    schema_only=not groups,
-                    grouped=True,
-                )
-                if scalar:
-                    schema[name] = dtype
-                    if groups:
-                        data[name].append(values[0])
-                else:
-                    schema[name] = f"List({dtype})"
-                    if groups:
-                        data[name].append(tuple(values))
-    return _frame(data, schema, len(groups))
-
-
-class _WindowGroupBy:
-    """A window plan can be reused for several grouped aggregations."""
-
-    def __init__(self, frame, groups, data, schema, row_order):
-        self._frame = frame
-        self._groups = groups
-        self._data = data
-        self._schema = schema
-        self._row_order = row_order
-        self._ordered_columns = {}
-
-    def _columns_for(self, expressions):
-        if self._row_order is None:
-            return self._frame._columns
-        # Order each referenced column once, even when a plan is reused.
-        # A row count needs no source columns.
-        inputs = _partition_inputs(
-            (expr for _, expr in expressions), self._frame._columns
-        )
-        for name, values in inputs:
-            if name not in self._ordered_columns:
-                self._ordered_columns[name] = [
-                    values[i] for i in self._row_order
-                ]
-        return self._ordered_columns
-
-    def agg(
-        self, *columns: _ExpressionArg, **named_columns: _ColumnExpr
-    ) -> DataFrame:
-        """Evaluate expressions once per time window."""
-        return _aggregate_groups(
-            self._frame,
-            self._groups,
-            self._data.copy(),
-            self._schema.copy(),
-            columns,
-            named_columns,
-            window=self,
-        )
-
-
-class GroupBy:
-    """A grouped dataframe created by `DataFrame.group_by()`."""
-
-    def __init__(
-        self, frame: DataFrame, keys: tuple[str, ...], key_data=None
-    ) -> None:
-        """Store the input frame and its grouping keys for aggregation."""
-        self._frame = frame
-        self._keys = keys
-        self._key_data = (
-            key_data
-            if key_data is not None
-            else [frame._key_values(key) for key in keys]
-        )
-
-    def agg(
-        self, *columns: _ExpressionArg, **named_columns: _ColumnExpr
-    ) -> DataFrame:
-        """Evaluate expressions and return one row per group in first-seen order.
-
-        The output starts with the grouping columns. Keyword names label
-        the remaining columns and must be distinct from the grouping keys.
-        Row expressions collect a list of values, and reductions return scalars.
-        """
-        frame = self._frame
-        schema = {
-            name: dtype for name, (dtype, _) in zip(self._keys, self._key_data)
-        }
-        groups: dict[_KeyScalar | _RowKey, list[int]] = {}
-        keys = [values for _, values in self._key_data]
-        key_dtype = schema[self._keys[0]] if len(keys) == 1 else None
-        if key_dtype in _DTYPES:
-            # Ordinary scalar keys can bypass NaN and datetime normalization.
-            normalize = key_dtype in (Float64, Datetime)
-            for i, value in enumerate(cast("list[Scalar]", keys[0])):
-                key = _key_scalar(value) if normalize else value
-                group = groups.get(key)
-                if group is None:
-                    groups[key] = [i]
-                else:
-                    group.append(i)
-        else:
-            for i in range(frame._height):
-                groups.setdefault(_row_key(keys, i), []).append(i)
-
-        data = {
-            name: [values[rows[0]] for rows in groups.values()]
-            for name, values in zip(self._keys, keys)
-        }
-        return _aggregate_groups(
-            frame, list(groups.values()), data, schema, columns, named_columns
-        )
-
-    def _reduce_columns(self, op: str, *args: Expr | Scalar) -> DataFrame:
-        return self.agg(
-            *(
-                Expr(op, _column(name), *args)
-                for name in self._frame._columns
-                if name not in self._keys
-            )
-        )
-
-    def sum(self) -> DataFrame:
-        return self._reduce_columns("sum")
-
-    def _slice_groups(self, n, tail):
-        if type(n) is not int or n < 0:
-            raise ValueError("group head/tail requires a non-negative integer")
-        groups = _groups(
-            [values for _, values in self._key_data], self._frame._height
-        )
-        rows = [
-            i
-            for group in groups.values()
-            for i in (group[-n:] if tail and n else group[:n])
-        ]
-        # Group keys lead the output and computed keys replace homonymous inputs.
-        columns = {
-            name: values
-            for name, (_, values) in zip(self._keys, self._key_data)
-        }
-        schema = {
-            name: dtype for name, (dtype, _) in zip(self._keys, self._key_data)
-        }
-        for name, values in self._frame._columns.items():
-            if name not in columns:
-                columns[name] = values
-                schema[name] = self._frame._schema[name]
-        return _frame(columns, schema, self._frame._height)._take(rows)
-
-    def head(self, n=5):
-        return self._slice_groups(n, False)
-
-    def tail(self, n=5):
-        return self._slice_groups(n, True)
-
-    def mean(self) -> DataFrame:
-        """Return the mean of each non-key column for every group."""
-        return self._reduce_columns("mean")
-
-    def median(self) -> DataFrame:
-        """Return the median of each non-key column for every group."""
-        return self._reduce_columns("median")
-
-    def quantile(
-        self,
-        quantile: float | Expr | None,
-        interpolation: _QuantileMethod = "nearest",
-    ) -> DataFrame:
-        """Return the requested quantile of each non-key column per group."""
-        return self._reduce_columns(
-            "quantile", *_quantile_args(quantile, interpolation)
-        )
-
-    def min(self) -> DataFrame:
-        """Return the smallest value in each non-key column for every group."""
-        return self._reduce_columns("min")
-
-    def max(self) -> DataFrame:
-        """Return the largest value in each non-key column for every group."""
-        return self._reduce_columns("max")
-
-    def first(self, *, ignore_nulls: bool = False) -> DataFrame:
-        """Return the first value in each non-key column for every group."""
-        return self._reduce_columns("first", _ignore_nulls_flag(ignore_nulls))
-
-    def last(self, *, ignore_nulls: bool = False) -> DataFrame:
-        """Return the last value in each non-key column for every group."""
-        return self._reduce_columns("last", _ignore_nulls_flag(ignore_nulls))
-
-    def n_unique(self) -> DataFrame:
-        """Count distinct values in each non-key column for every group."""
-        return self._reduce_columns("n_unique")
-
-    def len(self, name: str | None = None) -> DataFrame:
-        """Return the number of rows in each group."""
-        return self.agg(row_count().alias("len" if name is None else name))
