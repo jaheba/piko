@@ -2669,3 +2669,22 @@ def test_weekday_dynamic_windows_with_offset(pk):
         start_by="sunday",
     ).agg(pk.col("x").sum())
     assert grouped.rows() == [(date(2024, 12, 30), 3), (date(2025, 1, 6), 4)]
+
+
+def test_rank_methods_handle_nan_ties_and_nulls(pk):
+    f = pk.DataFrame({"v": [float("nan"), 4.0, None, float("nan"), 1.0, 4.0]})
+    col = pk.col("v")
+    assert f.select(
+        ordinal=col.rank("ordinal", descending=True),
+        dense=col.rank("dense"),
+        minimum=col.rank("min"),
+        maximum=col.rank("max"),
+        average=col.rank("average"),
+    ).rows() == [
+        (1, 3, 4, 5, 4.5),
+        (3, 2, 2, 3, 2.5),
+        (None, None, None, None, None),
+        (2, 3, 4, 5, 4.5),
+        (5, 1, 1, 1, 1.0),
+        (4, 2, 2, 3, 2.5),
+    ]

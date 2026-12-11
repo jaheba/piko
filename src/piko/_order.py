@@ -2,6 +2,7 @@
 
 from collections import deque
 from datetime import date, datetime, timedelta
+from itertools import chain
 from math import isfinite, isnan, sqrt
 from typing import Callable, cast  # noqa: UP035
 
@@ -10,8 +11,8 @@ from piko._schema import (
     _NUMERIC_TYPES,
     Cell,
     Float64,
-    _cell_key,
     _check_int,
+    _column_keys,
     _datetime_key,
     _direct_datetime_order,
     _is_list,
@@ -490,6 +491,16 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
     return output, result
 
 
+def _tie_rank(method, start, end, dense):
+    if method == "dense":
+        return dense
+    if method == "min":
+        return start + 1
+    if method == "max":
+        return end
+    return (start + 1 + end) / 2
+
+
 def _ordered(expr, operands, arrays):
     dtype = operands[0][0]
     op, args = expr._op, expr._args
@@ -548,29 +559,30 @@ def _ordered(expr, operands, arrays):
         method, descending = args[1:]
         if method not in ("average", "min", "max", "ordinal", "dense"):
             raise ValueError(f"unsupported rank method {method!r}")
-        order = sorted(
-            (i for i, v in enumerate(values) if v is not None),
-            key=lambda i: _order_key(values[i]),
-            reverse=descending,
+        order = _sort_indices(
+            [i for i, v in enumerate(values) if v is not None],
+            [(dtype, values)],
+            descending,
         )
         result = [None] * len(values)
+        if method == "ordinal":
+            for rank, row in enumerate(order, 1):
+                result[row] = rank
+            return "Int64", result
+
+        # Visit each normalized key once. Assign one rank to the whole tie.
+        keys = _column_keys(dtype, (values[i] for i in order))
         start = dense = 0
-        while start < len(order):
-            end = start + 1
-            while end < len(order) and _cell_key(
-                values[order[end]]
-            ) == _cell_key(values[order[start]]):
-                end += 1
-            dense += 1
-            for i in range(start, end):
-                result[order[i]] = {
-                    "ordinal": i + 1,
-                    "min": start + 1,
-                    "max": end,
-                    "dense": dense,
-                    "average": (start + 1 + end) / 2,
-                }[method]
-            start = end
+        # Null rows were excluded, so None also closes the final tie.
+        previous = None
+        for end, key in enumerate(chain(keys, (None,))):
+            if end and key != previous:
+                dense += 1
+                rank = _tie_rank(method, start, end, dense)
+                for i in range(start, end):
+                    result[order[i]] = rank
+                start = end
+            previous = key
         return ("Float64" if method == "average" else "Int64"), result
     if dtype not in ("Int64", "Float64", "Null", "Boolean"):
         raise TypeError(f"{op} requires numeric values")
