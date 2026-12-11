@@ -458,8 +458,36 @@ def _quantile_at(
     return _linear_step(low, high, weight)
 
 
+def _sorted_window_values(values):
+    from bisect import bisect_left, bisect_right
+
+    ordered = []
+    start = stop = 0
+
+    def read(_columns, rows):
+        nonlocal start, stop
+        if not rows:
+            return []
+        first, end = rows[0], rows[-1] + 1
+        if first < start or end < stop or first >= stop:
+            ordered[:] = sorted(v for v in values[first:end] if v is not None)
+        else:
+            for i in range(start, first):
+                value = values[i]
+                if value is not None:
+                    ordered.pop(bisect_left(ordered, value))
+            for i in range(stop, end):
+                value = values[i]
+                if value is not None:
+                    ordered.insert(bisect_right(ordered, value), value)
+        start, stop = first, end
+        return ordered
+
+    return read
+
+
 def _compile_quantile(
-    expr: Expr, schema: dict[str, str]
+    expr: Expr, schema: dict[str, str], window_columns: Columns | None = None
 ) -> tuple[str, _Reader]:
     operand = cast(Expr, expr._args[0])
     dtype, read = _compile(operand, schema)
@@ -488,6 +516,14 @@ def _compile_quantile(
         values.sort()
         values.extend(nans)
         return values
+
+    if window_columns is not None and operand._op == "col":
+        source = window_columns[cast(str, operand._args[0])]
+        # Bisect needs an ordering. The general reader puts NaNs last.
+        if dtype != "Float64" or not any(
+            v is not None and isnan(v) for v in source
+        ):
+            sorted_values = _sorted_window_values(source)
 
     if expr._op == "median":
         return result_type, lambda columns, rows: _quantile_at(
@@ -874,6 +910,8 @@ def _compile_group(
         while expr._op == "alias":
             expr = expr._args[0]
         op = expr._op
+        if op in ("median", "quantile"):
+            return _compile_quantile(expr, schema, window_columns)
         if op in ("min", "max") and expr._args[0]._op == "col":
             from piko._order import _window_extremum_reader
 

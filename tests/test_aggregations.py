@@ -1160,3 +1160,29 @@ def test_nested_literals_own_values_and_preserve_typed_empty_collections(piko):
         "empty": piko.List(piko.Float64),
     }
     assert result.rows() == [({"values": [1, 2], "name": "a"}, [])]
+
+
+def test_rolling_quantiles_retain_ties_and_reset_across_gaps(pk):
+    frame = pk.DataFrame(
+        {
+            "t": [1, 2, 2, 3, 4, 5, 6, 20, 20, 21],
+            "v": [9, None, 2, 2, 8, 2, 4, None, None, 3],
+        }
+    )
+    result = frame.rolling("t", period="4i").agg(
+        middle=pk.col("v").median(),
+        upper=pk.col("v").quantile(0.75, interpolation="higher"),
+    )
+    assert result["middle"].to_list() == [
+        9,
+        5.5,
+        5.5,
+        2,
+        5,
+        2,
+        3,
+        None,
+        None,
+        3,
+    ]
+    assert result["upper"].to_list() == [9, 9, 9, 9, 9, 8, 8, None, None, 3]
