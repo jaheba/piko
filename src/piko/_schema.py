@@ -290,6 +290,11 @@ def _input_column(
     promote_numeric: bool = False,
 ) -> tuple[str, list[Cell]]:
     """Infer or validate the dtype and copy the column into frame storage."""
+    if isinstance(values, range) and values and declared in (None, Int64):
+        # Every range element lies between the two endpoints, even for negative steps.
+        _check_int(values[0])
+        _check_int(values[-1])
+        return Int64, list(values)
     first = None
     for value in values:
         if value is not None:

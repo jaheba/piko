@@ -190,6 +190,18 @@ def test_computed_output_names_follow_left_operand(pk):
     assert result.rows() == [(-1, 1)]
 
 
+def test_range_columns_check_both_endpoints_before_materializing(piko):
+    high = 2**63 - 1
+    assert piko.DataFrame({"n": range(high, high - 4, -2)})["n"].to_list() == [
+        high,
+        high - 2,
+    ]
+    for args in ((high, high + 3), (-high, -high - 3, -1)):
+        error_message(
+            OverflowError, lambda args=args: piko.Series(range(*args))
+        )
+
+
 def test_select_arithmetic_checks_integer_overflow(piko):
     maximum = 2**63 - 1
     minimum = -(2**63)
