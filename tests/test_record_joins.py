@@ -711,6 +711,24 @@ def test_json_readers_project_declared_fields_and_convert_numeric_values(pk):
         ]
 
 
+def test_json_string_ids_bypass_only_the_integer_storage_limit(piko):
+    record = b'{"id":9223372036854775808}'
+    for read, source in (
+        (piko.read_json, b"[" + record + b"]"),
+        (piko.read_ndjson, record),
+    ):
+        assert (
+            read(source, schema={"id": piko.String}).item()
+            == "9223372036854775808"
+        )
+        assert "64" in error_message(
+            OverflowError,
+            lambda read=read, source=source: read(
+                source, schema={"id": piko.Int64}
+            ),
+        )
+
+
 def test_text_readers_round_trip_piko_duration_and_offset_formats(piko):
     from datetime import datetime, timedelta, timezone
 

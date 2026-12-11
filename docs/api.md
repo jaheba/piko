@@ -576,8 +576,10 @@ verbatim. Schema overrides preserve header order.
 requested order. Negative positions count from the end. Use `null_values`
 with a string, a sequence of strings, or a mapping of column names to
 strings. Matching fields are null before type inference. `n_rows` limits
-the number of data records parsed and used for inference. Supply a schema
-to declare types when reading zero rows.
+the number of data records parsed and used for inference, including for
+headerless files. Supply a schema to declare types when reading zero rows.
+Paths and streams with sized reads use bounded read-ahead. For binary input,
+UTF-8 decoding stops at the last requested record. Fields may exceed 128 KiB.
 
 The readers accept a leading UTF-8 byte order mark. CSV rejects unclosed
 quoted fields and unexpected characters after a closing quote. CSV records
@@ -592,10 +594,14 @@ schema to read them as nulls. Without a schema they remain zero-column rows.
 `pk.read_ndjson(source, *, schema=None)` reads one JSON object per line and
 skips blank lines. Both accept the same source types as CSV, including nested
 objects and arrays within records. An explicit schema selects the declared
-columns and struct fields. Missing fields are null. Declaring Date or Datetime
-parses ISO text, including inside lists and structs. Declaring Duration reads
-the elapsed-time text written by Piko's JSON, NDJSON, and CSV writers.
-JSON output encodes non-finite floats as null.
+columns and struct fields. Missing fields are null. A String field can
+preserve the decimal digits of integer identifiers outside Int64. Declaring
+Date or Datetime parses ISO text, including inside lists and structs.
+Declaring Duration reads the elapsed-time text written by Piko's JSON,
+NDJSON, and CSV writers.
+JSON output encodes non-finite floats as null. The three text writers use UTC
+for datetimes with fractional-second offsets so their readers can recover
+the instant.
 Use Python or mounted filesystem paths as appropriate for
 the host runtime.
 

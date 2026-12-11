@@ -887,6 +887,58 @@ def test_csv_limits_parsing_and_validates_projection(piko):
     )
 
 
+def test_headerless_csv_limits_width_inference_to_requested_rows(piko):
+    schema = {"id": piko.Int64, "label": piko.String}
+    empty = piko.read_csv(
+        b'1,"unfinished', has_header=False, schema=schema, n_rows=0
+    )
+    assert empty.schema == schema
+    assert empty.height == 0
+
+    raw = b'\n"unfinished'
+    assert piko.read_csv(raw, has_header=False, n_rows=1).shape == (1, 0)
+    assert piko.read_csv(
+        raw, has_header=False, n_rows=1, schema={"x": piko.Int64}
+    ).rows() == [(None,)]
+
+
+class _CsvPreviewStream:
+    def __init__(self, chunks):
+        self.chunks = iter(chunks)
+
+    def read(self, size):
+        assert size > 0
+        # A preview must finish without touching the rest of the stream.
+        chunk = next(self.chunks, None)
+        assert chunk is not None, (
+            "preview read past the final requested record"
+        )
+        return chunk
+
+
+def test_csv_preview_handles_split_lines_and_utf8(piko):
+    chunks = [
+        b"\xef",
+        b"\xbb\xbfid,note\r",
+        b'\n1,"caf\xc3',
+        b"\xa9\r",
+        b'\nsaid ""hi"""\n\xff',
+    ]
+    result = piko.read_csv(_CsvPreviewStream(chunks), n_rows=1)
+    assert result.rows() == [(1, 'café\r\nsaid "hi"')]
+
+    text = _CsvPreviewStream(["id\r", "\n1\n" + "2\n" * 100])
+    assert piko.read_csv(text, n_rows=1).rows() == [(1,)]
+
+
+def test_csv_round_trips_large_plain_and_multiline_fields(pk):
+    long = "x" * 150_000
+    frame = pk.DataFrame({"id": [1, 2], "note": [long, long + '\n"quoted"']})
+    raw = frame.write_csv().encode("utf-8")
+    assert pk.read_csv(raw).rows() == frame.rows()
+    assert pk.read_csv(raw, columns=["id"]).rows() == [(1,), (2,)]
+
+
 def test_csv_preserves_identifier_spellings(pk):
     payments = pk.read_csv(b"code,cents\n1000,375\n1_000,625\n")
     ledger = pk.read_csv(b"code,status\n1000,cleared\n1_000,open\n")

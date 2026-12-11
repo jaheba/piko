@@ -3,7 +3,7 @@
 import csv
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 
@@ -21,6 +21,7 @@ from piko._schema import (
     _struct_fields,
     _valid_dtype,
 )
+from piko._time import _UTC
 from piko._values import _cast
 
 
@@ -161,6 +162,130 @@ def _typed_text(value, dtype):
     return _cast(value, dtype)
 
 
+_CSV_BLOCK = 8192
+
+
+class _CsvLines:
+    """Reassemble physical lines before decoding, even across UTF-8 boundaries."""
+
+    def __init__(self, source):
+        self.source = source
+        self.offset = 0
+        self.parts = iter(())
+        self.pending = None
+        self.first = True
+        self.exhausted = False
+
+    def _next_part(self):
+        part = next(self.parts, None)
+        if part is not None:
+            return part
+        if self.exhausted:
+            return None
+
+        if isinstance(self.source, bytes):
+            block = self.source[self.offset : self.offset + _CSV_BLOCK]
+            self.offset += len(block)
+        else:
+            try:
+                block = self.source.read(_CSV_BLOCK)
+            except TypeError:
+                # Some file-like adapters expose only the read() protocol.
+                block = self.source.read()
+                self.exhausted = True
+        if not block:
+            self.exhausted = True
+            return None
+
+        # Bytes split only at CR/LF. str.splitlines would split Unicode field content.
+        self.parts = iter(
+            block.splitlines(True)
+            if isinstance(block, bytes)
+            else re.findall(r"[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+", block)
+        )
+        return next(self.parts)
+
+    def read(self):
+        part = self.pending
+        self.pending = None
+        if part is None:
+            part = self._next_part()
+        if part is None:
+            return None
+
+        pieces = []
+        while part is not None:
+            pieces.append(part)
+            if part[-1:] in (b"\r", "\r"):
+                # CRLF can straddle two input blocks.
+                following = self._next_part()
+                if following in (b"\n", "\n"):
+                    pieces.append(following)
+                else:
+                    self.pending = following
+                break
+            if part[-1:] in (b"\n", "\n"):
+                break
+            part = self._next_part()
+
+        line = pieces[0][:0].join(pieces)
+        if isinstance(line, bytes):
+            line = line.decode("utf-8")
+        if self.first:
+            self.first = False
+            line = line.removeprefix("\ufeff")
+        return line or None
+
+
+def _csv_record(lines, separator):
+    line = lines.read()
+    if line is None:
+        return None
+    content = line.rstrip("\r\n")
+    if not content:
+        return []
+    if '"' not in content:
+        return [field or None for field in content.split(separator)]
+
+    # Parse quoted fields without the csv module's process-wide field limit.
+    row = []
+    pos = 0
+    while True:
+        if content[pos : pos + 1] == '"':
+            pieces = []
+            pos += 1
+            while True:
+                end = content.find('"', pos)
+                if end < 0:
+                    pieces.append(line[pos:])
+                    line = lines.read()
+                    if line is None:
+                        raise csv.Error("unexpected end of data")
+                    content = line.rstrip("\r\n")
+                    pos = 0
+                    continue
+                pieces.append(content[pos:end])
+                pos = end + 1
+                if content[pos : pos + 1] != '"':
+                    break
+                pieces.append('"')
+                pos += 1
+            row.append("".join(pieces))
+            if pos < len(content) and content[pos] != separator:
+                raise csv.Error("expected delimiter after closing quote")
+        else:
+            end = content.find(separator, pos)
+            if end < 0:
+                row.append(content[pos:] or None)
+                return row
+            row.append(content[pos:end] or None)
+            pos = end
+
+        if pos == len(content):
+            return row
+        pos += 1
+
+
 def read_csv(
     source,
     *,
@@ -173,42 +298,43 @@ def read_csv(
     n_rows=None,
 ):
     """Read UTF-8 CSV from a path, bytes, or a readable stream."""
-    from itertools import chain, islice, repeat
-
     from piko._frame import _frame
+
+    if isinstance(source, (str, Path)) or hasattr(source, "__fspath__"):
+        with Path(source).open("rb") as stream:
+            return read_csv(
+                stream,
+                has_header=has_header,
+                separator=separator,
+                schema=schema,
+                schema_overrides=schema_overrides,
+                columns=columns,
+                null_values=null_values,
+                n_rows=n_rows,
+            )
 
     if n_rows is not None and (type(n_rows) is not int or n_rows < 0):
         raise ValueError("n_rows must be a non-negative integer")
+    # Keep the standard dialect checks for invalid delimiters.
+    csv.reader((), delimiter=separator)
 
-    rows = csv.reader(
-        # CSV only recognizes CR, LF and CRLF. Other Unicode line breaks
-        # are valid unquoted field content. Keep quoted newlines verbatim.
-        re.findall(r"[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+", _text(source)),
-        delimiter=separator,
-        quoting=csv.QUOTE_NOTNULL,
-        strict=True,
-    )
-    first = next(rows, None)
-    if first is None:
-        names = list(schema or {})
-    elif has_header:
-        names = first
-    else:
-        # Headerless blank records can represent nulls or zero-column rows.
-        # Use the first record with fields to infer their width.
-        leading_blanks = 0
-        while schema is None and first == []:
+    lines = _CsvLines(source)
+    names = list(schema or {})
+    first = None
+    leading_blanks = 0
+    if has_header:
+        header = _csv_record(lines, separator)
+        if header is not None:
+            names = header
+    elif schema is None:
+        # Only records within the requested prefix can establish the width.
+        while n_rows is None or leading_blanks < n_rows:
+            first = _csv_record(lines, separator)
+            if first is None or first:
+                break
             leading_blanks += 1
-            first = next(rows, None)
+        names = [f"column_{i + 1}" for i in range(len(first or []))]
 
-        names = (
-            list(schema)
-            if schema is not None
-            else [f"column_{i + 1}" for i in range(len(first or []))]
-        )
-        rows = chain(
-            repeat([], leading_blanks), () if first is None else (first,), rows
-        )
     for name in names:
         _name(name)
     if len(set(names)) != len(names):
@@ -221,15 +347,22 @@ def read_csv(
         raise ValueError("unknown CSV schema override")
     projection = _csv_projection(columns, names)
     markers = _csv_null_markers(null_values, names)
-    data = {name: [] for _, name in projection}
     if columns is not None and not projection:
-        return _frame(data, {}, 0)
+        return _frame({}, {}, 0)
 
-    if n_rows is not None:
-        rows = islice(rows, n_rows)
-    height = 0
     width = len(names)
-    for row in rows:
+    if leading_blanks and width > 1:
+        raise ValueError("CSV row width differs from the header")
+    data = {name: [None] * leading_blanks for _, name in projection}
+    height = leading_blanks
+    while n_rows is None or height < n_rows:
+        if first:
+            row, first = first, None
+        else:
+            row = _csv_record(lines, separator)
+            if row is None:
+                break
+
         # A one-column null record is a blank physical line.
         if not row and width == 1:
             row = [None]
@@ -275,6 +408,22 @@ class _TextBuffer:
         return len(text)
 
 
+def _text_datetime(value):
+    # Monty can read whole-second offsets. Preserve finer-offset instants in UTC.
+    offset = value.utcoffset()
+    if offset is not None and offset.microseconds:
+        return value.astimezone(_UTC)
+    return value
+
+
+def _csv_value(value):
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, datetime):
+        return _text_datetime(value)
+    return value
+
+
 def write_csv(frame, file, include_header, separator):
     if any(
         dtype.startswith(("List(", "Struct("))
@@ -292,9 +441,7 @@ def write_csv(frame, file, include_header, separator):
             writer.writerow([])
             continue
         row_writer = quoted if "" in row else writer
-        row_writer.writerow(
-            [str(v).lower() if isinstance(v, bool) else v for v in row]
-        )
+        row_writer.writerow([_csv_value(v) for v in row])
     return _write("".join(buffer.parts), file)
 
 
@@ -310,7 +457,10 @@ def _json_input_value(value, dtype):
         }
     if dtype in ("Date", "Datetime", "Duration") and type(value) in (str, int):
         return _typed_text(value, dtype)
-    if dtype == "String" and type(value) in (bool, int, float):
+    if dtype == "String" and type(value) is int:
+        # JSON identifiers can exceed Int64 while still having an exact text form.
+        return str(value)
+    if dtype == "String" and type(value) in (bool, float):
         return _cast(value, dtype)
     return value
 
@@ -366,6 +516,8 @@ def _json_value(value):
     # JSON has no representations for NaN and infinity.
     if isinstance(value, float) and not isfinite(value):
         return None
+    if isinstance(value, datetime):
+        return _text_datetime(value).isoformat()
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, timedelta):

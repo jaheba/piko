@@ -732,6 +732,17 @@ def test_list_expressions_read_row_context_like_polars(piko, polars):
     assert selected(piko) == selected(polars)
 
 
+def test_json_unsigned_ids_as_text(pk):
+    digits = "18446744073709551615"
+    record = ('{"id":' + digits + ',"ids":[' + digits + "]}").encode()
+    schema = {"id": pk.String, "ids": pk.List(pk.String)}
+    for frame in (
+        pk.read_json(b"[" + record + b"]", schema=schema),
+        pk.read_ndjson(record, schema=schema),
+    ):
+        assert frame.rows() == [(digits, [digits])]
+
+
 def test_ndjson_nested_projection_matches_polars(piko, polars):
     raw = b'{"group":"a","events":[{"units":1},{"units":2}]}\n{"group":"b","events":[{"units":3}]}\n'
 

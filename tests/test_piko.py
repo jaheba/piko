@@ -228,6 +228,23 @@ def test_group_by_collects_value_lists(piko):
     assert grouped.len("rows").rows() == [("b", 1, 2), ("a", 2, 1)]
 
 
+def test_text_writers_preserve_fractional_offset_instants(piko):
+    from datetime import UTC, datetime, timedelta, timezone
+
+    moment = datetime(
+        2026, 1, 1, tzinfo=timezone(timedelta(seconds=-1, microseconds=500000))
+    )
+    frame = piko.DataFrame({"t": [moment]})
+    for read, write in (
+        (piko.read_csv, frame.write_csv),
+        (piko.read_json, frame.write_json),
+        (piko.read_ndjson, frame.write_ndjson),
+    ):
+        restored = read(write().encode(), schema=frame.schema).item()
+        assert restored == moment.astimezone(UTC)
+        assert restored.utcoffset() == timedelta(0)
+
+
 def test_repeated_local_hour_keys_preserve_instants(piko):
     from datetime import UTC, datetime
     from zoneinfo import ZoneInfo
