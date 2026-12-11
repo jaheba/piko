@@ -1,32 +1,33 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
-- Build typed literals, combine columns with `concat_list()`, and use expressions for list positions and membership.
-- Compare DataFrames and Series with `equals()` and clean nulls and NaNs in eager operations.
-- Attach grouped list results or return groups in order with the `join` and `explode` window mappings.
-- Concatenate batches with changing schemas, align frames on common keys, and stack Series.
-- Gather rows and values by expression or stride, and rank them with `top_k()` and `bottom_k()`.
-- Chain conditional expressions, coalesce selectors, and compute row-wise Boolean tests, extrema, and text.
-- Upsample observations onto regular grids and fill interior gaps with interpolation.
-- Count value frequencies, identify duplicate rows, and split tables with `partition_by()`.
-- Match as-of joins on expressions and use fixed-duration string tolerances for temporal keys.
-- Join on computed or nested keys and control how key columns are coalesced.
-- Evaluate and filter elements inside each list with `list.eval()`, `list.filter()`, and `element()`.
-- Read and write newline-delimited JSON, including nested records.
-- Read nested records with Struct and List types, pack and extract fields, and flatten them with `explode()` and `unnest()`.
+### DataFrames and Series
 
-- Aggregate by calendar buckets and elapsed time with `group_by_dynamic()` and `rolling()`.
+- Construct typed DataFrames from columns, Series, or positional rows. Use `schema_overrides` to set individual column types and `orient="row"` to specify the layout.
+- Use the public `Series` type for eager arithmetic, comparisons, and Boolean masks. Index DataFrames by row, column, or cell, perform arithmetic with frames, Series, or scalars, and compare results with `equals()`.
+- Gather rows and values by expression or stride, rank them with `top_k()` and `bottom_k()`, count frequencies, flag duplicates, and split frames with `partition_by()`.
 
-- Bucket dates and datetimes by calendar boundaries with `dt.truncate()`.
-- Compute fixed-window sums, minima, maxima, and standard deviations in expressions and Series.
-- Calculate positional differences and relative changes with `diff()` and `pct_change()`.
-- Fill nulls by position or statistic and replace values by mapping in expressions and Series.
-- Sum or average values across rows and append columns with `hstack()` or horizontal `concat()`.
+### Expressions and nested data
 
-- Select named groups of columns and wildcards with `col()`, and combine multiple predicates and equality constraints in `filter()`.
-- Compare Series and use Boolean masks to filter rows and column values.
-- Add a public `Series` for eager column operations. DataFrames now support row, cell, and column indexing, and arithmetic with other frames, Series, and scalars.
+- Select columns by name, wildcard, or dtype. Combine selectors, filter on multiple predicates, chain conditional expressions, and compute sums, means, extrema, or Boolean tests across columns.
+- Build typed literals, pack and extract struct fields, concatenate lists with `concat_list()`, and flatten nested data with `explode()` and `unnest()`.
+- Use `list.eval()` and `list.filter()` with `element()` and columns from the same row. List positions and membership tests also accept expressions.
+- Fill nulls by position or statistic, replace values from a mapping, and clean NaNs in eager operations.
+
+### Joins and time series
+
+- Join on computed or nested keys and control how key columns are coalesced. As-of joins accept expression keys and fixed-duration string tolerances. Range predicates can use an index, and row-wise predicate joins use less memory.
+- Stack Series and DataFrames, concatenate batches with different schemas, and align frames on shared keys. Use the `join` and `explode` window mappings to attach grouped lists or return results in group order.
+- Aggregate by calendar or elapsed-time windows with `group_by_dynamic()` and `rolling()`. Truncate timestamps to calendar boundaries, upsample irregular observations, and interpolate interior gaps.
+- Compute fixed-window sums, extrema, and standard deviations. Use `diff()` and `pct_change()` for positional and relative changes.
+- Numeric temporal casts use days since the epoch for Date and microseconds for Datetime and Duration. Aware datetime arithmetic measures elapsed time across daylight-saving transitions, including repeated local hours.
+
+### Files and notebook
+
+- Select CSV columns by name or position, declare null markers, and limit records with `n_rows`. Previews support multiline fields and bounded reads. Fields larger than 128 KiB round-trip on CPython and Monty.
+- Read and write nested NDJSON records. JSON and NDJSON schemas select columns and struct fields, fill missing fields with null, and restore typed dates, datetimes, and durations. Declare large integer identifiers as String to preserve their digits.
+- Write UTF-8 exports to Monty filesystem mounts. In the browser notebook, import and edit data files, restore them across sessions, and preview Series results.
 
 ## 0.0.2
 
