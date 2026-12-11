@@ -402,22 +402,28 @@ def evaluate(
 
         groups = _groups(keys, height)
         result = [] if mapping == "explode" else [None] * height
+        read = None
+        if _scalar(source) and not _special(source):
+            dtype, read = _compile(source, schema, grouped=True)
         inputs = _partition_inputs((source,), columns)
         # An empty partition still determines the output schema.
         for rows in groups.values() if groups else [[]]:
             if order:
                 rows = _sort_indices(rows, order, descending, nulls_last)
-            subset = {
-                name: [values[i] for i in rows] for name, values in inputs
-            }
-            dtype, values, scalar = evaluate(
-                source,
-                subset,
-                schema,
-                len(rows),
-                schema_only=not rows,
-                grouped=grouped,
-            )
+            if read is not None:
+                values, scalar = [read(columns, rows)] if rows else [], True
+            else:
+                subset = {
+                    name: [values[i] for i in rows] for name, values in inputs
+                }
+                dtype, values, scalar = evaluate(
+                    source,
+                    subset,
+                    schema,
+                    len(rows),
+                    schema_only=not rows,
+                    grouped=grouped,
+                )
             if mapping == "explode":
                 if rows:
                     # Projection preserves an empty partition with one null.

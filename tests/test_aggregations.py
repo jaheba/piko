@@ -995,6 +995,20 @@ def test_grouped_explode_keeps_empty_results_as_empty_lists(pk):
     ]
 
 
+def test_ordered_scalar_window_reads_noncontiguous_groups(pk):
+    data = pk.DataFrame(
+        {"g": ["a", "b", "a", "b"], "t": [2, 1, 0, 3], "v": [5, 6, 8, 1]}
+    )
+    v = pk.col("v")
+    difference = v.last() - v.first()
+    assert data.select(difference.over("g", order_by="t")).rows() == [
+        (-3,),
+        (-5,),
+        (-3,),
+        (-5,),
+    ]
+
+
 def test_over_join_and_explode_handle_variable_group_lengths(pk):
     data = pk.DataFrame(
         {
