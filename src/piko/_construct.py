@@ -117,6 +117,16 @@ def _constructor_columns(data, names, orient, *, match_names):
     return columns, len(data)
 
 
+def _append_record(columns, record, index, *, infer_names):
+    if infer_names:
+        for name in record:
+            if name not in columns:
+                # Earlier records are missing this newly discovered field.
+                columns[_name(name)] = [None] * index
+    for name, values in columns.items():
+        values.append(record.get(name))
+
+
 def from_dicts(
     records: list[dict[str, Value]], *, schema: dict[str, str] | None = None
 ) -> piko.DataFrame:
@@ -144,17 +154,16 @@ def from_dicts(
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise TypeError(f"record {index} must be a dict")
-        for name in record:
-            _name(name)
-            if name not in values_by_name:
-                if schema is not None:
+        if schema is not None:
+            for name in record:
+                _name(name)
+                if name not in values_by_name:
                     raise ValueError(
                         f"unknown column {name!r} in record {index}"
                     )
-                # Earlier records are missing this newly discovered field.
-                values_by_name[name] = [None] * index
-        for name, values in values_by_name.items():
-            values.append(record.get(name))
+        _append_record(
+            values_by_name, record, index, infer_names=schema is None
+        )
 
     columns: Columns = {}
     for name, values in values_by_name.items():

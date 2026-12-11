@@ -764,6 +764,32 @@ def test_text_readers_round_trip_piko_duration_and_offset_formats(piko):
         assert restored["at"].to_list()[0].isoformat() == moment.isoformat()
 
 
+def test_ndjson_streams_chunks_and_keeps_late_fields_and_empty_records(piko):
+    class Source:
+        def __init__(self):
+            self.parts = iter(
+                [
+                    b"\xef\xbb",
+                    b'\xbf{}\n{"text":"caf\xc3',
+                    b'\xa9"}\r',
+                    b'\n{"v":\r42}\n',
+                    b"{}",
+                ]
+            )
+
+        def read(self, size):
+            assert 0 < size <= 8192
+            return next(self.parts, b"")
+
+    assert piko.read_ndjson(Source()).rows() == [
+        (None, None),
+        ("café", None),
+        (None, 42),
+        (None, None),
+    ]
+    assert piko.read_ndjson(Source(), schema={}).shape == (4, 0)
+
+
 def test_ndjson_handles_blank_lines_and_reports_invalid_records(piko):
     assert piko.read_ndjson(b'\n{"x":1}\r\n\n{"x":2}\n').rows() == [(1,), (2,)]
     schema = {"key": piko.Struct({"x": piko.Int64})}

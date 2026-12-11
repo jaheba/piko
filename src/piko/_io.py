@@ -186,7 +186,7 @@ def _typed_text(value, dtype):
 _CSV_BLOCK = 8192
 
 
-class _CsvLines:
+class _TextLines:
     """Reassemble physical lines before decoding, even across UTF-8 boundaries."""
 
     def __init__(self, source):
@@ -226,7 +226,7 @@ class _CsvLines:
         )
         return next(self.parts)
 
-    def read(self):
+    def read(self, *, lf_only=False):
         part = self.pending
         self.pending = None
         if part is None:
@@ -234,10 +234,23 @@ class _CsvLines:
         if part is None:
             return None
 
+        line = (
+            part
+            if part[-1:] in (b"\n", "\n")
+            else self._finish_line(part, lf_only)
+        )
+        if isinstance(line, bytes):
+            line = line.decode("utf-8")
+        if self.first:
+            self.first = False
+            line = line.removeprefix("\ufeff")
+        return line or None
+
+    def _finish_line(self, part, lf_only):
         pieces = []
         while part is not None:
             pieces.append(part)
-            if part[-1:] in (b"\r", "\r"):
+            if not lf_only and part[-1:] in (b"\r", "\r"):
                 # CRLF can straddle two input blocks.
                 following = self._next_part()
                 if following in (b"\n", "\n"):
@@ -249,13 +262,7 @@ class _CsvLines:
                 break
             part = self._next_part()
 
-        line = pieces[0][:0].join(pieces)
-        if isinstance(line, bytes):
-            line = line.decode("utf-8")
-        if self.first:
-            self.first = False
-            line = line.removeprefix("\ufeff")
-        return line or None
+        return pieces[0][:0].join(pieces)
 
 
 def _csv_record(lines, separator):
@@ -339,7 +346,7 @@ def read_csv(
     # Keep the standard dialect checks for invalid delimiters.
     csv.reader((), delimiter=separator)
 
-    lines = _CsvLines(source)
+    lines = _TextLines(source)
     names = list(schema or {})
     first = None
     leading_blanks = 0
@@ -479,10 +486,18 @@ def _json_input_value(value, dtype):
     return value
 
 
-def _json_frame(records, schema):
+def _json_input_column(name, values, dtype, declared):
+    if dtype is not None:
+        values = [_json_input_value(value, dtype) for value in values]
+    return _input_column(name, values, dtype, promote_numeric=declared)
+
+
+def read_json(source, *, schema=None):
+    """Read a JSON array of records from a path, bytes, or a readable stream."""
     from piko._construct import _constructor_schema, from_dicts
     from piko._frame import _frame
 
+    records = json.loads(_text(source))
     if schema is None:
         return from_dicts(records)
     if not isinstance(records, list):
@@ -490,29 +505,31 @@ def _json_frame(records, schema):
     for i, record in enumerate(records):
         if not isinstance(record, dict):
             raise TypeError(f"JSON record {i} must be an object")
-
     types = _constructor_schema(schema)
     data = {}
     for name, dtype in types.items():
-        values = [
-            _json_input_value(record.get(name), dtype) for record in records
-        ]
-        types[name], data[name] = _input_column(
-            name, values, dtype, promote_numeric=True
+        types[name], data[name] = _json_input_column(
+            name, [record.get(name) for record in records], dtype, True
         )
     return _frame(data, types, len(records))
 
 
-def read_json(source, *, schema=None):
-    """Read a JSON array of records from a path, bytes, or a readable stream."""
-    return _json_frame(json.loads(_text(source)), schema)
-
-
 def read_ndjson(source, *, schema=None):
     """Read one JSON object per line from a path, bytes, or a readable stream."""
-    records = []
-    # Only LF delimits records. Unicode line separators may occur inside JSON strings.
-    for number, line in enumerate(_text(source).split("\n"), start=1):
+    from piko._construct import _append_record, _constructor_schema
+    from piko._frame import _frame
+
+    if isinstance(source, (str, Path)) or hasattr(source, "__fspath__"):
+        with Path(source).open("rb") as stream:
+            return read_ndjson(stream, schema=schema)
+
+    types = _constructor_schema(schema)
+    data = {name: [] for name in types}
+    reader = _TextLines(source)
+    height = number = 0
+    # Only LF delimits records. Unicode separators can occur inside JSON strings.
+    while (line := reader.read(lf_only=True)) is not None:
+        number += 1
         if not line.strip():
             continue
         try:
@@ -523,8 +540,13 @@ def read_ndjson(source, *, schema=None):
             ) from error
         if not isinstance(record, dict):
             raise TypeError(f"NDJSON line {number} must contain an object")
-        records.append(record)
-    return _json_frame(records, schema)
+        _append_record(data, record, height, infer_names=schema is None)
+        height += 1
+    for name, values in data.items():
+        types[name], data[name] = _json_input_column(
+            name, values, types.get(name), schema is not None
+        )
+    return _frame(data, types, height)
 
 
 def _json_value(value):

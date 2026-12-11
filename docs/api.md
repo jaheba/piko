@@ -599,7 +599,8 @@ establishes a single column. If every record is blank, supply a one-column
 schema to read them as nulls. Without a schema they remain zero-column rows.
 `pk.read_json(source, *, schema=None)` reads an array of records.
 `pk.read_ndjson(source, *, schema=None)` reads one JSON object per line and
-skips blank lines. Both accept the same source types as CSV, including nested
+skips blank lines. NDJSON parses records incrementally and accumulates the selected
+columns as it reads. Both accept the same source types as CSV, including nested
 objects and arrays within records. An explicit schema selects the declared
 columns and struct fields. Missing fields are null. A String field can
 preserve the decimal digits of integer identifiers outside Int64. Declaring
