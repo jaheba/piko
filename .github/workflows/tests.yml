@@ -24,5 +24,8 @@ jobs:
       - name: Run tests with Polars comparisons
         run: uv run --locked pytest
 
+      - name: Check join memory and rolling-window scaling
+        run: uv run --locked python benchmarks/check_regressions.py
+
       - name: Run shared dataframe tests under Monty
         run: uv run --locked --with pydantic-monty==1.7.0 pytest tests/test_monty.py
