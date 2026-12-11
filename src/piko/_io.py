@@ -487,7 +487,7 @@ def _json_input_value(value, dtype):
 
 
 def _json_input_column(name, values, dtype, declared):
-    if dtype is not None:
+    if dtype not in (None, Int64, Boolean, Float64, Null):
         values = [_json_input_value(value, dtype) for value in values]
     return _input_column(name, values, dtype, promote_numeric=declared)
 
