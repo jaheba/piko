@@ -1,12 +1,15 @@
-import { CollectString, Monty, NOT_HANDLED } from '@pydantic/monty/wasm'
+import { CollectString, Monty, MontyFileHandle, NOT_HANDLED } from '@pydantic/monty/wasm'
 import { notebookRoot } from './workspace.js'
 
-function readWorkspace(files, name, [path]) {
-  if (name === 'Path.read_text' || name === 'Path.read_bytes') {
+function readWorkspace(files, name, [path, mode]) {
+  if (name === 'open' || name === 'Path.read_text' || name === 'Path.read_bytes') {
     // Older saved drafts used the two example CSVs directly from the workspace root.
     const oldCsv = /^(?:\/data|\/workspace)\/(iris\.csv|dow_jones_2011\.csv)$/.exec(path)
     const text = files.get(oldCsv ? `${notebookRoot}/data/${oldCsv[1]}` : path)
     if (text === undefined) return NOT_HANDLED
+    if (name === 'open') {
+      return mode === 'r' || mode === 'rb' ? new MontyFileHandle(path, mode) : NOT_HANDLED
+    }
     return name === 'Path.read_text' ? text : new TextEncoder().encode(text)
   }
 
