@@ -886,8 +886,6 @@ def _compile_group(
 
                 return "Int64", read_window
 
-    if _contains_op(expr, ("quantile_list",)):
-        raise TypeError("grouped quantile requires a scalar fraction")
     if _contains_op(expr, _REDUCTIONS) or not _contains_op(expr, ("col",)):
         return _compile(expr, schema, grouped=True)
 

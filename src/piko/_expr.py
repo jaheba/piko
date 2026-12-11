@@ -874,8 +874,12 @@ class _Then(Expr):
 
 def when(*predicates, **constraints) -> _When:
     """Start a conditional expression with predicates combined by AND."""
-    if not predicates and tuple(constraints) == ("predicate",):
-        # Older Piko callers could pass the single predicate by keyword.
+    if (
+        not predicates
+        and tuple(constraints) == ("predicate",)
+        and isinstance(constraints["predicate"], Expr)
+    ):
+        # Preserve the legacy expression argument. Scalars constrain the column.
         predicates = (constraints.pop("predicate"),)
     return _When((), _predicate_expr(predicates, constraints, "when"))
 
@@ -1114,6 +1118,11 @@ def _contains_op(expr: Expr, ops: tuple[str, ...]) -> bool:
     return expr._op in ops or any(
         isinstance(arg, Expr) and _contains_op(arg, ops) for arg in expr._args
     )
+
+
+def _validate_group_quantiles(expr: Expr) -> None:
+    if _contains_op(expr, ("quantile_list",)):
+        raise TypeError("grouped quantile requires a scalar fraction")
 
 
 def _output_name(expr: Expr) -> str:

@@ -2,7 +2,7 @@
 
 from collections import deque
 from datetime import date, datetime, timedelta
-from math import isnan, sqrt
+from math import isfinite, isnan, sqrt
 from typing import Callable, cast  # noqa: UP035
 
 from piko._expr import _ROLLING
@@ -296,6 +296,18 @@ def _rolling_extremum(values, dtype, window, minimum, offset, smallest):
     return result
 
 
+def _rolling_float_sum(values):
+    # Polars uses Kahan summation for rolling floats. Keep non-finite totals
+    # out of the compensation term so infinity plus a finite value stays infinite.
+    total = correction = 0.0
+    for value in values:
+        adjusted = value - correction
+        updated = total + adjusted
+        correction = (updated - total) - adjusted if isfinite(updated) else 0.0
+        total = updated
+    return total
+
+
 def _rolling_values(op, dtype, values, window, minimum, center, ddof):
     from piko._eval import _variance
 
@@ -334,10 +346,10 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
 
         if len(observed) < minimum or (not observed and op != "rolling_sum"):
             value = None
-        elif op == "rolling_sum":
-            value = sum(observed, 0.0)
-        elif op == "rolling_mean":
-            value = sum(observed) / len(observed)
+        elif op in ("rolling_sum", "rolling_mean"):
+            value = _rolling_float_sum(observed)
+            if op == "rolling_mean":
+                value /= len(observed)
         elif op == "rolling_std":
             variance = _variance(
                 read, {}, range(start, min(end, len(values))), ddof

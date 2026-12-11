@@ -69,7 +69,8 @@ Negative indices count from the end. In two-axis indexing, column selectors
 also accept positions, slices, and Boolean masks. Use an integer Series
 as a row index sequence or a string Series as a column selector. An empty
 String Series selects zero columns. An empty Int64 Series selects zero rows
-and retains the frame schema. On CPython,
+and retains the frame schema. A Boolean Series selects columns, with null
+entries treated as false. On CPython,
 named column slices include the end column in either direction, as in
 `df[:, "region":"amount"]` or `df[:, "amount":"region":-1]`.
 Monty requires integer or omitted slice boundaries.
@@ -489,6 +490,11 @@ can overlap when the period exceeds the spacing. Empty windows are omitted.
 With `include_boundaries=True`, Piko includes lower and upper boundary
 columns. Date boundaries are returned as Datetimes at midnight.
 `start_by="datapoint"` starts at the first observation and ignores the offset.
+For monthly intervals, Polars and Piko calculate each start from the original
+anchor and each end from that window's start. A January 31 anchor can leave
+a gap between the February 28–March 28 window and the March 31 start.
+Use the default `start_by="window"` with `every="1mo"` and no offset to
+include every date in its calendar month.
 For weekly intervals, a weekday such as `start_by="sunday"` sets the weekly
 anchor.
 
@@ -735,6 +741,9 @@ input of a reduction, including within grouped aggregation.
 toward the minimum, which defaults to the full window size. A centered
 even-sized window includes one extra preceding row.
 
+Floating-point rolling sums and means use compensated summation within each
+window. As in Polars, rounding can differ from ordinary sums and means.
+
 The rolling methods accept numeric and Boolean values. Rolling min and max
 also accept temporal values and propagate NaN. Rolling standard deviation
 uses `ddof=1` by default and returns null when the number of observations is
@@ -966,7 +975,8 @@ exceeds the Float64 range. In those cases Polars can return infinity.
 Quantile fractions range from 0 to 1. Accepts a number, `None` for a null
 result, or an expression that produces one number or null per group or frame.
 In `select()`, a list or tuple of fractions produces a list of results in
-fraction order. Supported interpolation methods are `nearest`, `higher`,
+fraction order. Grouped aggregations and non-empty `over()` partitions
+require a scalar fraction. Supported interpolation methods are `nearest`, `higher`,
 `lower`, `midpoint`, `linear`, and `equiprobable`.
 
 ### `Expr.std(ddof=1) → Expr` and `Expr.var(ddof=1) → Expr`

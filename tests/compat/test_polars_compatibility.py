@@ -9,6 +9,23 @@ import pytest
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
+def test_grouped_quantile_list_errors_match_polars(piko, polars):
+    for api, error in (
+        (piko, TypeError),
+        (polars, polars.exceptions.SchemaError),
+    ):
+        frame = api.DataFrame({"g": [1, 1], "x": [2, None]})
+        x = api.col("x")
+        for source in (x, x.abs(), x.drop_nulls()):
+            expr = source.quantile([0.5])
+            with pytest.raises(error):
+                frame.group_by("g").agg(expr)
+            with pytest.raises(error):
+                frame.select(expr.over("g"))
+            empty = frame.head(0).select(expr.over("g"))
+            assert empty.schema == {"x": api.List(api.Float64)}
+
+
 def test_partial_centered_windows_match_polars(piko, polars):
     def reduced(api, window, minimum):
         frame = api.DataFrame({"n": [None, 5, 5, -2, None, 8, 1]})

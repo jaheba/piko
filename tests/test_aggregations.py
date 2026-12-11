@@ -78,6 +78,14 @@ def test_concat_str_formats_numeric_and_temporal_values(pk):
     ]
 
 
+def test_when_predicate_column_constraint(pk):
+    frame = pk.DataFrame({"predicate": [True, False, None]})
+    assert frame.select(
+        yes=pk.when(predicate=True).then(1).otherwise(0),
+        no=pk.when(predicate=False).then(1).otherwise(0),
+    ).rows() == [(1, 0), (0, 1), (0, 0)]
+
+
 def test_when_accepts_legacy_predicate_keyword(piko):
     frame = piko.DataFrame({"n": [2, 0]})
     expr = piko.when(predicate=piko.col("n").gt(0)).then("n")
@@ -458,14 +466,23 @@ def test_quantile_rejects_invalid_fractions_and_interpolation(piko):
     assert "interpolation" in error_message(
         ValueError, lambda: value.quantile(0.5, "invalid")
     )
-    assert "scalar" in error_message(
-        TypeError,
-        lambda: (
-            piko.DataFrame({"g": [1], "value": [2]})
-            .group_by("g")
-            .agg(value.quantile([0.5]))
-        ),
-    )
+
+
+def test_grouped_quantiles_require_scalar_fractions(piko):
+    frame = piko.DataFrame({"g": [1, 1], "value": [2, None]})
+    value = piko.col("value")
+    for source in (value, value.abs(), value.drop_nulls()):
+        expr = source.quantile([0.5]).alias("q")
+        assert frame.select(expr).rows() == [([2.0],)]
+        for plan in (frame.group_by("g"), frame.rolling("g", period="1i")):
+            assert "scalar" in error_message(
+                TypeError, lambda plan=plan, expr=expr: plan.agg(expr)
+            )
+        assert "scalar" in error_message(
+            TypeError, lambda expr=expr: frame.select(expr.over("g"))
+        )
+        empty = frame.head(0).select(expr.over("g"))
+        assert empty.schema == {"q": piko.List(piko.Float64)}
 
 
 def test_group_std_and_var_use_non_null_counts_and_ddof(pk):

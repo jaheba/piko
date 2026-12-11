@@ -14,6 +14,7 @@ from piko._expr import (
     _column,
     _contains_op,
     _output_name,
+    _validate_group_quantiles,
     lit,
 )
 from piko._interpolate import _interpolate_values
@@ -353,6 +354,9 @@ def evaluate(
             return (*_evaluate_column(expr, columns, schema, height), False)
     if op == "over":
         source, partition, ordering, descending, nulls_last, mapping = args
+        # Empty over() infers the projection schema without reducing a group.
+        if height:
+            _validate_group_quantiles(source)
         keys = []
         for key in partition._args:
             _, values, scalar = evaluate(

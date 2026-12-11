@@ -1326,6 +1326,17 @@ def test_frame_positional_and_named_indexing(pk):
     assert frame[pk.Series("indices", [], dtype=pk.Int64)].shape == (0, 3)
 
 
+def test_frame_series_indexing_uses_declared_dtype(pk):
+    frame = pk.DataFrame({"a": [1, 2], "b": [3, 4]})
+    for dtype in (pk.Float64, pk.Null):
+        invalid = pk.Series([None, None], dtype=dtype)
+        assert error_message(TypeError, lambda invalid=invalid: frame[invalid])
+    mask = pk.Series([None, True], dtype=pk.Boolean)
+    assert frame[mask].rows() == [(3,), (4,)]
+    assert frame[:, mask].rows() == [(3,), (4,)]
+    assert frame[pk.Series([None, None], dtype=pk.Boolean)].shape == (0, 0)
+
+
 def test_frame_and_series_arithmetic(pk):
     frame = pk.DataFrame({"x": [2, None, 6], "y": [4, 8, 12]})
     other = pk.DataFrame({"a": [1, 2, 3], "b": [2, 2, 4]})
@@ -1868,6 +1879,26 @@ def test_percent_change_uses_epoch_for_temporal_values(pk):
     assert timestamps.pct_change().to_list() == [None, 1.0]
 
 
+def test_rolling_float_cancellation(pk):
+    x = pk.col("x")
+    frame = pk.DataFrame({"x": [1e16, 1.0, -1e16]})
+    assert frame.select(
+        total=x.sum(),
+        mean=x.mean(),
+        rolling_total=x.rolling_sum(3).last(),
+        rolling_mean=x.rolling_mean(3).last(),
+    ).rows() == [(0.0, 0.0, 0.0, 0.0)]
+
+    # Two small additions survive compensation even though either rounds away.
+    values = pk.Series([1e16, 1.0, None, 1.0, -1e16])
+    assert values.rolling_sum(5, min_samples=4)[-1] == 2.0
+    assert values.rolling_mean(5, min_samples=4)[-1] == 0.5
+
+    inf = float("inf")
+    values = pk.Series([inf, 1.0, 2.0, -inf, 3.0, 4.0])
+    assert values.rolling_sum(2).to_list() == [None, inf, 3.0, -inf, -inf, 7.0]
+
+
 def test_fixed_windows_match_null_and_center_rules(pk):
     s = pk.Series("x", [None, None, 5, None, None, 7], dtype=pk.Int64)
     assert s.rolling_sum(2, min_samples=0).to_list() == [0, 0, 5, 5, 0, 7]
@@ -2186,6 +2217,30 @@ def test_calendar_truncation_preserves_date_and_fixed_offset_datetime(pk):
         (None, None, datetime(2025, 3, 1, 2, tzinfo=tz)),
     ]
     assert result.schema["week"] == pk.Date
+
+
+def test_month_end_dynamic_windows_match_anchor_rules(pk):
+    from datetime import date
+
+    frame = pk.DataFrame(
+        {
+            "day": [
+                date(2025, 1, 31),
+                date(2025, 2, 28),
+                date(2025, 3, 30),
+                date(2025, 3, 31),
+            ],
+            "x": [1, 2, 3, 4],
+        }
+    )
+    for anchor, expected in (
+        ("datapoint", [[1], [2], [4]]),
+        ("window", [[1], [2], [3, 4]]),
+    ):
+        result = frame.group_by_dynamic(
+            "day", every="1mo", start_by=anchor
+        ).agg(pk.col("x"))
+        assert result["x"].to_list() == expected
 
 
 def test_dynamic_date_windows_have_explicit_boundaries(pk):

@@ -28,6 +28,7 @@ from piko._expr import (
     _quantile_args,
     _QuantileMethod,
     _Quantiles,
+    _validate_group_quantiles,
     max_horizontal,
     mean_horizontal,
     min_horizontal,
@@ -2073,7 +2074,11 @@ class DataFrame:
 
     def _column_names(self, key) -> list[str]:
         if isinstance(key, Series):
-            key = key._values
+            # Nulls in a Boolean column mask exclude those columns.
+            if key.dtype == Boolean:
+                key = [flag is True for flag in key._values]
+            else:
+                key = key._values
         names = list(self._columns)
         if isinstance(key, slice) and (
             isinstance(key.start, str) or isinstance(key.stop, str)
@@ -2121,10 +2126,10 @@ class DataFrame:
         if isinstance(key, str):
             return self.get_column(key)
         if isinstance(key, Series):
-            # An empty String Series still selects columns by name.
-            if key.dtype == "String":
-                return self._take_columns(self._column_names(key))
-            key = key._values
+            # Only integer Series select rows, even for empty or all-null inputs.
+            if key.dtype == Int64:
+                return self.gather(key)
+            return self._take_columns(self._column_names(key))
         if (
             isinstance(key, tuple)
             and len(key) == 2
@@ -2318,6 +2323,7 @@ def _aggregate_groups(
     for name, expr in expressions:
         if name in schema:
             raise ValueError(f"duplicate output column {name!r}")
+        _validate_group_quantiles(expr)
         if _special(expr) or (
             not _scalar(expr) and _contains_op(expr, _REDUCTIONS)
         ):
