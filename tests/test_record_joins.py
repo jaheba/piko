@@ -473,6 +473,24 @@ def test_join_where_preserves_left_then_right_order(piko):
     assert empty.rows() == []
 
 
+def test_single_inequality_join_preserves_null_nan_and_duplicate_order(piko):
+    nan = float("nan")
+    left = piko.DataFrame(
+        {"a": [2.0, nan, None, 2.0, -1.0], "i": list(range(5))}
+    )
+    right = piko.DataFrame(
+        {"b": [nan, None, 2.0, 0.0, 2.0], "j": list(range(5))}
+    )
+    a, b = piko.col("a"), piko.col("b")
+    cross = left.join(right, how="cross")
+    for predicate in (a.lt(b), b.le(a), a.gt(b), b.ge(a)):
+        expected = cross.filter(predicate).select("i", "j")
+        assert (
+            left.join_where(right, predicate).select("i", "j").rows()
+            == expected.rows()
+        )
+
+
 def test_join_where_keeps_full_product_for_reductions_and_masks(piko):
     left = piko.DataFrame({"x": [1, 3]})
     right = piko.DataFrame({"y": [2, 4]})

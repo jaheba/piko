@@ -561,7 +561,7 @@ NaN is invalid as an as-of key.
 
 `join_where(other, *predicates, suffix="_right")` keeps pairs that satisfy all
 predicates. Equality predicates between same-dtype columns on opposite sides use
-a key index, including joins on multiple column pairs. Simple ranges use a sorted index when a point column and two bound
+a key index, including joins on multiple column pairs. Simple ranges use a sorted index when a point column and one or two bound
 columns from the other frame share a supported dtype. Other row-wise predicates
 can scan one left row at a time and retain only matches. Predicates that depend
 on the full input, such as reductions and shifts, evaluate over the cross

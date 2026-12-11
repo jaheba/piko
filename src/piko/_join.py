@@ -110,6 +110,8 @@ _RANGE_TYPES = (
 
 
 def _range_comparisons(predicate):
+    if predicate._op in _RANGE_COMPARISONS:
+        return ((predicate._op, *predicate._args),)
     if predicate._op == "is_between":
         point, lower, upper, closed = predicate._args
         return (
@@ -146,8 +148,12 @@ def _range_bounds(comparisons, points, intervals, schema):
         point = name
         bounds[lower] = (bound, op in ("ge", "le"))
 
-    if len(bounds) == 2:
-        return point, bounds[True], bounds[False]
+    if len(bounds) == len(comparisons):
+        return (
+            point,
+            bounds.get(True, (None, False)),
+            bounds.get(False, (None, False)),
+        )
     return None
 
 
@@ -156,21 +162,32 @@ def _range_pairs(points, lower, upper, left_closed, right_closed, key, swap):
         (key(value), i) for i, value in enumerate(points) if value is not None
     )
     keys = [value for value, _ in ordered]
+    point_rows = [row for _, row in ordered]
     left_search = bisect_left if left_closed else bisect_right
     right_search = bisect_right if right_closed else bisect_left
-    pairs = []
-    for j, (lo, hi) in enumerate(zip(lower, upper)):
-        if lo is None or hi is None:
+    intervals = len(lower if lower is not None else upper)
+    # Bucket by left row so a dense result never needs a tuple per pair.
+    matches = [[] for _ in range(intervals if swap else len(points))]
+    for j in range(intervals):
+        if (lower is not None and lower[j] is None) or (
+            upper is not None and upper[j] is None
+        ):
             continue
-        first = left_search(keys, key(lo))
-        stop = right_search(keys, key(hi))
-        for i in range(first, stop):
-            point_row = ordered[i][1]
-            pairs.append((j, point_row) if swap else (point_row, j))
+        first = 0 if lower is None else left_search(keys, key(lower[j]))
+        stop = (
+            len(keys) if upper is None else right_search(keys, key(upper[j]))
+        )
+        if swap:
+            matches[j] = sorted(point_rows[first:stop])
+        else:
+            for i in range(first, stop):
+                matches[point_rows[i]].append(j)
 
-    # Binary search emits matches in key order. Preserve cross-join row order.
-    pairs.sort()
-    return [i for i, _ in pairs], [j for _, j in pairs]
+    left_rows, right_rows = [], []
+    for i, group in enumerate(matches):
+        left_rows.extend([i] * len(group))
+        right_rows.extend(group)
+    return left_rows, right_rows
 
 
 def _indexed_join_indices(predicate, left, right, schema):
@@ -204,7 +221,7 @@ def _indexed_join_indices(predicate, left, right, schema):
 
 
 def _range_join_indices(predicate, left, right, schema):
-    """Return pairs for one point column and two bounds on the other side."""
+    """Index one point column against one or two cross-frame bounds."""
     comparisons = _range_comparisons(predicate)
     if not comparisons:
         return None
@@ -219,13 +236,15 @@ def _range_join_indices(predicate, left, right, schema):
             return None
 
     point, (lower, left_closed), (upper, right_closed) = bounds
-    columns = (points[point], intervals[lower], intervals[upper])
+    columns = (points[point], intervals.get(lower), intervals.get(upper))
     dtype = schema[point]
     if dtype == "Datetime":
         # Mixed awareness and custom zones may raise during comparison.
         # Keep their usual predicate evaluation order.
         aware = set()
         for column in columns:
+            if column is None:
+                continue
             for value in column:
                 if value is not None:
                     zone = value.tzinfo
