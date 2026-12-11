@@ -97,6 +97,22 @@ def _export_cell(value: Cell) -> Value:
     return value
 
 
+def _direct_datetime_order(columns):
+    """Fixed-offset datetimes can be ordered directly when awareness agrees."""
+    aware = None
+    for column in columns:
+        for value in column:
+            if value is None:
+                continue
+            zone = value.tzinfo
+            if zone is not None and not isinstance(zone, timezone):
+                return False
+            if aware is not None and aware != (zone is not None):
+                return False
+            aware = zone is not None
+    return True
+
+
 def _datetime_key(value: datetime) -> datetime:
     if value.tzinfo is None or isinstance(value.tzinfo, timezone):
         return value

@@ -13,6 +13,7 @@ from piko._schema import (
     _cell_key,
     _check_int,
     _datetime_key,
+    _direct_datetime_order,
     _is_list,
     _is_struct,
     _ListOrderKey,
@@ -413,7 +414,7 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
     offset = 1 + ((window - 1) // 2 if center else 0)
     # Datetime columns can mix aware and naive values. Only compare them
     # when a window meets min_samples, as in the general path below.
-    if extrema and dtype != "Datetime":
+    if extrema and (dtype != "Datetime" or _direct_datetime_order((values,))):
         return output, _rolling_extremum(
             values, dtype, window, minimum, offset, op == "rolling_min"
         )

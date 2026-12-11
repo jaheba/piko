@@ -1,13 +1,14 @@
 """Row indices for eager joins."""
 
 from bisect import bisect_left, bisect_right
-from datetime import timedelta, timezone
+from datetime import timedelta
 from math import isfinite, isnan
 from typing import Literal
 
 from piko._schema import (
     _DIRECT_KEY_TYPES,
     Cell,
+    _direct_datetime_order,
     _row_key,
     _RowKey,
     _scalar_order_key,
@@ -227,6 +228,10 @@ def _indexed_join_indices(predicate, left, right, schema):
             a, b = b, a
         if a not in left or b not in right or schema[a] != schema[b]:
             break
+        if schema[a] == "Datetime" and not _direct_datetime_order(
+            (left[a], right[b])
+        ):
+            break
         left_keys.append(left[a])
         right_keys.append(right[b])
     else:
@@ -259,21 +264,11 @@ def _range_join_indices(predicate, left, right, schema):
     point, (lower, left_closed), (upper, right_closed) = bounds
     columns = (points[point], intervals.get(lower), intervals.get(upper))
     dtype = schema[point]
-    if dtype == "Datetime":
-        # Mixed awareness and custom zones may raise during comparison.
-        # Keep their usual predicate evaluation order.
-        aware = set()
-        for column in columns:
-            if column is None:
-                continue
-            for value in column:
-                if value is not None:
-                    zone = value.tzinfo
-                    if zone is not None and not isinstance(zone, timezone):
-                        return None
-                    aware.add(zone is not None)
-        if len(aware) > 1:
-            return None
+    if dtype == "Datetime" and not _direct_datetime_order(
+        column for column in columns if column is not None
+    ):
+        # Keep the usual comparison order for mixed awareness and custom zones.
+        return None
 
     # Float ordering matches the comparison kernel, including NaNs.
     key = _scalar_order_key if dtype == "Float64" else lambda value: value

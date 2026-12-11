@@ -1978,6 +1978,26 @@ def test_rolling_extrema_preserve_temporal_types(pk):
     assert s.rolling_min(2).dtype == pk.Date
 
 
+def test_rolling_datetime_extrema_order_fixed_offsets_by_instant(piko):
+    from datetime import datetime, timedelta, timezone
+
+    utc = timezone(timedelta(0))
+    plus_two = timezone(timedelta(hours=2))
+    early = datetime(2026, 1, 1, 10, tzinfo=plus_two)
+    late = datetime(2026, 1, 1, 9, tzinfo=utc)
+    same = datetime(2026, 1, 1, 8, tzinfo=utc)
+    values = piko.Series([early, late, same, None])
+    lows = values.rolling_min(3, min_samples=1).to_list()
+    assert lows == [early, early, early, same]
+    assert lows[2].utcoffset() == timedelta(hours=2)
+    assert values.rolling_max(3, min_samples=1).to_list() == [
+        early,
+        late,
+        late,
+        late,
+    ]
+
+
 def test_rolling_invalid_window_and_integer_overflow(piko):
     s = piko.Series("x", [2**62, 2**62])
     assert "positive integer" in error_message(
