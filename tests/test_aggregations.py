@@ -485,6 +485,17 @@ def test_grouped_quantiles_require_scalar_fractions(piko):
         assert empty.schema == {"q": piko.List(piko.Float64)}
 
 
+def test_reused_grouping_preserves_row_order_across_reductions(pk):
+    data = pk.DataFrame({"g": ["a", "b", "a", "b"], "v": [9, 2, 1, 8]})
+    plan = data.group_by("g", maintain_order=True)
+    v = pk.col("v")
+    assert plan.agg(v.median()).rows() == [("a", 5.0), ("b", 5.0)]
+    assert plan.agg(first=v.first(), items=v).rows() == [
+        ("a", 9, [9, 1]),
+        ("b", 2, [2, 8]),
+    ]
+
+
 def test_group_counts_and_tail_preserve_interleaved_key_order(pk):
     data = pk.DataFrame(
         {"g": ["b", None, "a", "b", "a", None, "b"], "i": list(range(7))}

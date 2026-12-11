@@ -388,6 +388,7 @@ for a one-to-one left join.
 Group by column names or key expressions individually or as a list or tuple.
 Keyword arguments name computed keys, as in `group_by(year=pk.col("day").dt.year())`.
 Groups appear in first-seen order with either value of `maintain_order`.
+A saved grouping reuses its row indices across calls to `agg()`.
 
 ### `schema → dict[str, str]`
 

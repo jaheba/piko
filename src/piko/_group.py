@@ -171,6 +171,7 @@ class GroupBy:
         """Store the input frame and its grouping keys for aggregation."""
         self._frame = frame
         self._keys = keys
+        self._groups = None
         self._key_data = (
             key_data
             if key_data is not None
@@ -190,7 +191,9 @@ class GroupBy:
         schema = {
             name: dtype for name, (dtype, _) in zip(self._keys, self._key_data)
         }
-        groups = _group_rows(self._key_data, frame._height)
+        if self._groups is None:
+            self._groups = _group_rows(self._key_data, frame._height)
+        groups = self._groups
 
         data = {
             name: [values[rows[0]] for rows in groups]
