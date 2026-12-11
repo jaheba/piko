@@ -20,6 +20,7 @@ from piko._schema import (
     _cell_key,
     _check_int,
     _datetime_key,
+    _direct_datetime_order,
     _is_list,
     _is_struct,
     _ListOrderKey,
@@ -867,6 +868,18 @@ def _compile_group(
         while expr._op == "alias":
             expr = expr._args[0]
         op = expr._op
+        if op in ("min", "max") and expr._args[0]._op == "col":
+            from piko._order import _window_extremum_reader
+
+            name = expr._args[0]._args[0]
+            dtype = schema.get(name)
+            if dtype in _DTYPES and (
+                dtype != "Datetime"
+                or _direct_datetime_order((window_columns[name],))
+            ):
+                return dtype, _window_extremum_reader(
+                    window_columns[name], op == "min"
+                )
         if op in ("sum", "count", "mean") and expr._args[0]._op == "col":
             name = expr._args[0]._args[0]
             dtype = schema.get(name)

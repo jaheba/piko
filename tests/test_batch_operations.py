@@ -2549,6 +2549,38 @@ def test_overlapping_window_means_skip_nulls_and_empty_windows(pk):
     ]
 
 
+def test_overlapping_window_extrema_skip_nans_and_keep_empty_groups(pk):
+    import math
+
+    data = pk.DataFrame(
+        {
+            "t": list(range(10)),
+            "v": [
+                0.0,
+                float("nan"),
+                None,
+                None,
+                -2.0,
+                3.0,
+                None,
+                float("nan"),
+                None,
+                None,
+            ],
+        }
+    )
+    result = data.rolling("t", period="3i", offset="0i").agg(
+        lo=pk.col("v").min(), hi=pk.col("v").max()
+    )
+    lo = result["lo"].to_list()
+    hi = result["hi"].to_list()
+    assert math.isnan(lo[0]) and math.isnan(hi[0])
+    assert lo[1:5] == [-2.0, -2.0, -2.0, 3.0]
+    assert hi[1:5] == [-2.0, 3.0, 3.0, 3.0]
+    assert all(math.isnan(value) for value in lo[5:7] + hi[5:7])
+    assert lo[7:] == hi[7:] == [None, None, None]
+
+
 def test_window_sums_check_only_emitted_totals(piko):
     high = 2**63 - 1
     frame = piko.DataFrame(

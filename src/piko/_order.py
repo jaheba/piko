@@ -255,6 +255,42 @@ def _rolling_integer_total(values, window, minimum, offset, mean):
     return result
 
 
+def _window_extremum_reader(values, smallest):
+    candidates = deque()
+    start = stop = 0
+
+    def read(_columns, rows):
+        nonlocal start, stop
+        if not rows:
+            return None
+        first, end = rows[0], rows[-1] + 1
+        if first < start or end < stop:
+            # Calendar offsets can move a boundary backwards.
+            candidates.clear()
+            stop = first
+        while candidates and candidates[0] < first:
+            candidates.popleft()
+        for row in range(max(first, stop), end):
+            value = values[row]
+            if value is None:
+                continue
+            # A NaN is a fallback when every non-null value is NaN.
+            if not (isinstance(value, float) and isnan(value)):
+                while candidates:
+                    previous = values[candidates[-1]]
+                    better = value < previous if smallest else value > previous
+                    if not better and not (
+                        isinstance(previous, float) and isnan(previous)
+                    ):
+                        break
+                    candidates.pop()
+            candidates.append(row)
+        start, stop = first, end
+        return values[candidates[0]] if candidates else None
+
+    return read
+
+
 def _rolling_extremum(values, dtype, window, minimum, offset, smallest):
     # Keep candidates in value order. A newer, strictly better value will
     # outlast any worse values it displaces. Retain the first of equal values.
