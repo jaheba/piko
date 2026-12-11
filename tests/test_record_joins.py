@@ -293,6 +293,25 @@ def test_join_with_different_keys_and_right_order(pk):
     )
 
 
+def test_membership_joins_keep_left_duplicates_and_normalize_compound_keys(pk):
+    left = pk.DataFrame(
+        {
+            "n": [1.0, None, float("nan"), 1.0],
+            "x": [2, 2, 3, 2],
+            "i": [0, 1, 2, 3],
+        }
+    )
+    right = pk.DataFrame(
+        {"n": [float("nan"), 1.0, 1.0, None], "x": [3, 2, 2, 2]}
+    )
+    result = left.join(right, on=["n", "x"], how="semi", maintain_order="left")
+    assert result["i"].to_list() == [0, 2, 3]
+    assert (
+        left.join(right, on=["n", "x"], how="anti", nulls_equal=True).height
+        == 0
+    )
+
+
 def test_semi_and_anti_joins_with_null_matches(pk):
     left = pk.DataFrame({"id": [2, None, 1, 3], "amount": [20, 0, 10, 30]})
     right = pk.DataFrame({"id": [1, None, 1]})

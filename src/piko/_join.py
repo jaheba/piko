@@ -27,6 +27,37 @@ def _join_keys(keys: JoinKeys) -> tuple[str, ...]:
     return tuple(keys)
 
 
+def _membership_join_rows(left, right, dtype, keep_matches, nulls_equal):
+    # Semi and anti joins need only the distinct right keys, not their positions.
+    if len(left) == 1 and dtype in (
+        "Null",
+        "Int64",
+        "String",
+        "Boolean",
+        "Date",
+        "Duration",
+    ):
+        keys = set(right[0])
+        if not nulls_equal:
+            keys.discard(None)
+        return [
+            i
+            for i, value in enumerate(left[0])
+            if (value in keys) == keep_matches
+        ]
+
+    keys = set()
+    for i in range(len(right[0])):
+        key = _row_key(right, i)
+        if nulls_equal or None not in key:
+            keys.add(key)
+    return [
+        i
+        for i in range(len(left[0]))
+        if (_row_key(left, i) in keys) == keep_matches
+    ]
+
+
 def _join_indices(
     left: list[list[Cell]],
     right: list[list[Cell]],
@@ -36,7 +67,7 @@ def _join_indices(
     nulls_equal: bool,
     maintain_order: JoinOrder | None,
 ) -> tuple[list[int | None], list[int | None]]:
-    """Pair rows, using None for an unmatched side and omitting right rows for semi/anti."""
+    """Pair rows, using None for an unmatched side."""
     right_height = len(right[0])
     right_index: dict[_RowKey, list[int]] = {}
     unique_right = validate in ("1:1", "m:1")
@@ -53,7 +84,6 @@ def _join_indices(
     left_rows: list[int | None] = []
     right_rows: list[int | None] = []
     matched_right: set[int] = set()
-    filter_only = how in ("semi", "anti")
     seen: set[_RowKey] = set()
     unique_left = validate in ("1:1", "1:m")
     for row in range(len(left[0])):
@@ -67,10 +97,7 @@ def _join_indices(
                 seen.add(key)
             matches = right_index.get(key)
 
-        if filter_only:
-            if bool(matches) == (how == "semi"):
-                left_rows.append(row)
-        elif matches:
+        if matches:
             left_rows.extend([row] * len(matches))
             right_rows.extend(matches)
             if how == "full":
@@ -85,7 +112,7 @@ def _join_indices(
                 left_rows.append(None)
                 right_rows.append(row)
 
-    if not filter_only and maintain_order in ("right", "right_left"):
+    if maintain_order in ("right", "right_left"):
         # A stable sort preserves left order for matches to the same right row.
         def right_position(index: int) -> int:
             row = right_rows[index]

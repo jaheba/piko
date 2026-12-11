@@ -46,6 +46,7 @@ from piko._join import (
     _indexed_join_indices,
     _join_indices,
     _join_keys,
+    _membership_join_rows,
     _predicate_join_indices,
 )
 from piko._order import _extreme_indices, _sort_indices
@@ -1252,6 +1253,16 @@ class DataFrame:
             left_columns.append(left)
             right_columns.append(right)
 
+        if how in ("semi", "anti"):
+            rows = _membership_join_rows(
+                left_columns,
+                right_columns,
+                left_type,
+                how == "semi",
+                nulls_equal,
+            )
+            return self._take(rows)
+
         # A computed key has no source column to merge with its counterpart.
         named_keys = all(
             expr._op == "col" for expr in (*left_keys, *right_keys)
@@ -1294,8 +1305,6 @@ class DataFrame:
             nulls_equal=nulls_equal,
             maintain_order=maintain_order,
         )
-        if how in ("semi", "anti"):
-            return self._take(left_rows)
         result = self._joined(
             other,
             left_rows,
