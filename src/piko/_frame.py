@@ -291,13 +291,7 @@ def _constructor_columns(data, names, orient, *, match_names):
         return dict(zip(names, data)), 0
 
     # With a schema, infer rows only when the column layout cannot fit it.
-    if (
-        orient is None
-        and names
-        and len(data) != len(names)
-        and isinstance(data[0], (list, tuple, range))
-        and len(data[0]) == len(names)
-    ):
+    if orient is None and names and len(data) != len(names):
         orient = "row"
     if orient != "row":
         return dict(zip(_constructor_names(names, len(data)), data)), 0
@@ -2028,7 +2022,7 @@ class DataFrame:
             if dtype != Int64:
                 raise TypeError("gather requires integer indices")
         elif isinstance(indices, Series):
-            indices = indices._values
+            indices = indices._gather_indices()
 
         rows = _gather_positions(indices, self._height, null_on_oob)
         if isinstance(rows, slice):
@@ -2090,11 +2084,14 @@ class DataFrame:
                 if isinstance(key.start, str)
                 else key.start
             )
-            stop = (
-                self.get_column_index(key.stop) + 1
-                if isinstance(key.stop, str)
-                else key.stop
-            )
+            stop = key.stop
+            if isinstance(stop, str):
+                stop = self.get_column_index(stop)
+                if key.step is not None and key.step < 0:
+                    # A numeric -1 would wrap back to the last column.
+                    stop = stop - 1 if stop else None
+                else:
+                    stop += 1
             return names[slice(start, stop, key.step)]
         if isinstance(key, (list, tuple)):
             if not key:

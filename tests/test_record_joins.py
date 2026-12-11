@@ -58,6 +58,17 @@ def test_dataframe_applies_nested_dtypes_and_series_casts(pk):
     assert frame.dtypes == [pk.Int64, pk.List(pk.Float64)]
 
 
+def test_dataframe_infers_rows_from_ordered_iterables(piko):
+    from collections import deque
+
+    rows = (row for row in (iter([1, 2]), deque([3, 4]), iter([5, 6])))
+    frame = piko.DataFrame(rows, schema=["x", "y"])
+    assert frame.rows() == [(1, 2), (3, 4), (5, 6)]
+
+    square = piko.DataFrame([iter([1, 2]), iter([3, 4])], schema=["x", "y"])
+    assert square.rows() == [(1, 3), (2, 4)]
+
+
 def test_dataframe_validates_constructor_layout(piko):
     assert "duplicate column" in error_message(
         ValueError, lambda: piko.DataFrame(schema=["id", "id"])
@@ -1028,6 +1039,20 @@ def test_gather_reports_invalid_indices_without_a_fallback(piko):
     assert "positive integer step" in error_message(
         ValueError, lambda: frame.gather_every(0)
     )
+
+
+def test_gather_validates_series_dtype_even_without_values(piko):
+    frame = piko.DataFrame({"x": [10, 20]})
+    for values in ([], [None]):
+        indices = piko.Series("ix", values, dtype=piko.String)
+        for source in (frame, frame["x"], piko.col("x")):
+            assert "integer indices" in error_message(
+                TypeError, lambda src=source, ix=indices: src.gather(ix)
+            )
+
+        valid = piko.Series("ix", values, dtype=piko.Int64)
+        assert frame.gather(valid)["x"].to_list() == values
+        assert frame["x"].gather(valid).to_list() == values
 
 
 def test_relaxed_diagonal_concat_reads_schema_evolution(pk):

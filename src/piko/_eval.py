@@ -115,6 +115,16 @@ def _comparison(
     return compare
 
 
+def _shift_datetime(value: datetime, delta: timedelta, op: str) -> datetime:
+    # Freeze the starting offset so arithmetic advances by elapsed time across
+    # DST transitions. Convert the result back to recover its local offset and fold.
+    instant = _datetime_key(value)
+    if instant.tzinfo is None:
+        instant = value
+    result = instant + delta if op == "add" else instant - delta
+    return result if instant is value else result.astimezone(value.tzinfo)
+
+
 def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
     """Apply a validated arithmetic or logical operation to two scalar values."""
     # A decisive Boolean operand takes precedence over null propagation.
@@ -127,10 +137,16 @@ def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
 
     # Compilation validates the operand pair before these operators run.
     if op == "add":
+        if isinstance(left, datetime) and isinstance(right, timedelta):
+            return _shift_datetime(left, right, op)
+        if isinstance(right, datetime) and isinstance(left, timedelta):
+            return _shift_datetime(right, left, op)
         result = left + right  # type: ignore
     elif op == "sub":
         if isinstance(left, datetime) and isinstance(right, datetime):
             return _datetime_key(left) - _datetime_key(right)
+        if isinstance(left, datetime) and isinstance(right, timedelta):
+            return _shift_datetime(left, right, op)
         if type(left) is date and isinstance(right, timedelta):
             # Floor the signed offset at midnight, including fractional days.
             days = -right.days - bool(right.seconds or right.microseconds)
@@ -777,6 +793,10 @@ def _arithmetic_column(
     ):
         return [_eager_arithmetic(op, a, b, dtype) for a, b in pairs]
 
+    if dtype == "Datetime" or (op == "sub" and dtype in ("Date", "Duration")):
+        # Column projections and grouped reads share the temporal arithmetic rules.
+        return [_binary(op, a, b) for a, b in pairs]
+
     values: list[Cell]
     if op == "add":
         values = [
@@ -784,9 +804,6 @@ def _arithmetic_column(
             for a, b in pairs
         ]
     elif op == "sub":
-        if dtype in ("Date", "Duration"):
-            # Share the date-midnight and datetime-offset rules with grouped reads.
-            return [_binary(op, a, b) for a, b in pairs]
         values = [
             a - b if a is not None and b is not None else None
             for a, b in pairs

@@ -477,9 +477,7 @@ class Expr:
         from piko._series import Series
 
         if isinstance(indices, Series):
-            if indices.dtype != "Int64":
-                raise TypeError("gather requires integer indices")
-            source = tuple(indices._values)
+            source = tuple(indices._gather_indices())
         elif isinstance(indices, (list, tuple, range)):
             source = tuple(indices)
         else:

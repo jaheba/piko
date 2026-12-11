@@ -115,8 +115,11 @@ def _parse_iso_temporal(text, dtype):
     if offset == "Z":
         zone = _UTC
     elif offset:
-        hours, minutes, seconds, micros = _iso_clock(offset[1:])
-        if micros:
+        hours, minutes, seconds, _ = _iso_clock(offset[1:])
+        if hours > 23 or minutes > 59 or seconds > 59:
+            raise ValueError(f"invalid ISO timezone offset {offset!r}")
+        # Check the full fraction before the clock parser truncates to microseconds.
+        if offset.replace(",", ".").partition(".")[2].strip("0"):
             raise ValueError("ISO timezone offsets require whole seconds")
         delta = timedelta(hours=hours, minutes=minutes, seconds=seconds)
         zone = timezone(-delta if offset[0] == "-" else delta)

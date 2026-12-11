@@ -278,6 +278,17 @@ def test_repeated_local_hour_arithmetic_and_extrema(piko):
     assert (midpoint.hour, midpoint.minute, midpoint.fold) == (2, 0, 1)
 
 
+def test_reverse_named_column_slices_include_the_stop(piko):
+    frame = piko.DataFrame({"a": [1], "b": [2], "c": [3]})
+
+    assert frame[:, "c":"a":-1].columns == ["c", "b", "a"]
+    assert frame[:, :"b":-1].columns == ["c", "b"]
+    assert frame[:, "c":"a":-2].columns == ["c", "a"]
+    assert frame[:, "b":"b":-1].columns == ["b"]
+    assert frame[:, "a":"c":-1].columns == []
+    assert frame[:, "c":0:-1].columns == ["c", "b"]
+
+
 def test_group_by_nan_and_null_keys(piko):
     frame = piko.DataFrame(
         {

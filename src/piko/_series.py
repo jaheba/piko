@@ -93,6 +93,11 @@ class Series:
             return _export_cell(self._values[_position(key, self.len())])
         return self.gather(key)
 
+    def _gather_indices(self):
+        if self.dtype != "Int64":
+            raise TypeError("gather requires integer indices")
+        return self._values
+
     def gather(self, indices, *, null_on_oob: bool = False) -> Series:
         """Return values selected by position, keeping the dtype."""
         if isinstance(indices, (Expr, str)):
@@ -103,7 +108,7 @@ class Series:
                 .alias(self.name)
             )
         if isinstance(indices, Series):
-            indices = indices._values
+            indices = indices._gather_indices()
         rows = _gather_positions(indices, self.len(), null_on_oob)
         return _series(
             self.name, self.dtype, _gather_values(self._values, rows)

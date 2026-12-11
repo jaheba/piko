@@ -1013,6 +1013,45 @@ def test_repeated_hour_difference_and_extrema_match_polars(piko, polars):
     assert reduce_times(piko) == reduce_times(polars) == (hour, -hour)
 
 
+def test_durations_cross_dst_by_elapsed_time(pk):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    zone = ZoneInfo("Europe/Berlin")
+    spring = datetime(2025, 3, 30, 1, 30, tzinfo=zone)
+    autumn = datetime(2025, 10, 26, 2, 30, tzinfo=zone)
+    hour = timedelta(hours=1)
+    frame = pk.DataFrame(
+        {
+            "t": [spring, autumn, autumn.replace(fold=1)],
+            "d": [hour, hour, hour * 0],
+        }
+    )
+    t, d = pk.col("t"), pk.col("d")
+    expected = [
+        spring.replace(hour=3),
+        autumn.replace(fold=1),
+        autumn.replace(fold=1),
+    ]
+
+    for result in (
+        frame.select(t + d).to_series(),
+        frame.select(d + t).to_series(),
+        frame["t"] + frame["d"],
+    ):
+        assert [v.isoformat() for v in result] == [
+            v.isoformat() for v in expected
+        ]
+        assert [v.fold for v in result] == [0, 1, 1]
+
+    grouped = frame.select(((t + d) - d).last()).item()
+    assert grouped.isoformat() == autumn.replace(fold=1).isoformat()
+    assert (
+        frame.select(((t + d) - d).cast(pk.Int64)).rows()
+        == frame.select(t.cast(pk.Int64)).rows()
+    )
+
+
 def test_ordered_window_mapping_matches_polars(piko, polars):
     def map_groups(api):
         data = api.DataFrame(

@@ -44,7 +44,8 @@ Use `orient="row"` for positional rows, such as
 `DataFrame([(1, "paid")], schema=["id", "status"], orient="row")`. Rows must
 all have the same width. For a sequence of sequences, `orient="col"` treats
 each inner sequence as a column. If omitted, Piko infers rows when only the
-row layout fits the schema, and otherwise uses columns. Unnamed positional
+row layout fits the schema, including for rows supplied as generators or
+other finite ordered iterables. Ambiguous layouts use columns. Unnamed positional
 columns are named `column_0`, `column_1`, and so on.
 
 Frame transformations run immediately and return a new frame.
@@ -69,13 +70,15 @@ also accept positions, slices, and Boolean masks. Use an integer Series
 as a row index sequence or a string Series as a column selector. An empty
 String Series selects zero columns. An empty Int64 Series selects zero rows
 and retains the frame schema. On CPython,
-named column slices include the end column, as in `df[:, "region":"amount"]`.
+named column slices include the end column in either direction, as in
+`df[:, "region":"amount"]` or `df[:, "amount":"region":-1]`.
 Monty requires integer or omitted slice boundaries.
 
 `gather(indices, *, null_on_oob=False)` gathers rows in request order and
 preserves duplicates. Supply an integer, a sequence, an integer Series, or
 an expression that produces integer positions. A null index produces a
-row of nulls. Set `null_on_oob=True` to do the same for out-of-bounds indices.
+row of nulls. Index Series must have dtype Int64 even when empty or entirely
+null. Set `null_on_oob=True` to do the same for out-of-bounds indices.
 `gather_every(n, offset=0)` takes every nth row starting at a non-negative
 offset.
 `row(index, named=False)` returns one tuple or, with `named=True`, a
@@ -733,7 +736,8 @@ Date parsing accepts ISO input or an explicit Python format string.
 The ISO parser accepts calendar and week dates, including `2024-W09-4`,
 and basic or extended timestamps such as `20240229T120000` and
 `2024-02-29T12:00:00`. Times support fractional seconds to microsecond
-precision, `Z`, and signed UTC offsets in whole seconds.
+precision, `Z`, and signed UTC offsets in whole seconds. Offset hours range
+from 0 to 23, and minutes and seconds from 0 to 59.
 Plain numeric strings are not Unix timestamps. An eight-digit
 `YYYYMMDD` string is accepted as an ISO date. To convert an epoch number,
 cast a numeric column to the temporal dtype. Date uses days since
@@ -745,6 +749,8 @@ list and struct elements use the same ordering as dataframe sorting.
 `strict=False` returns null for invalid text. Subtracting two dates or
 datetimes produces a Duration. For aware datetimes, subtraction measures elapsed
 time and extrema compare instants, including during a repeated local hour.
+Adding or subtracting a Duration advances or rewinds the instant by that
+duration and preserves the datetime's time zone across daylight-saving changes.
 Applying a Duration to a Date floors the signed
 offset to whole days. Piko uses Python's temporal precision.
 

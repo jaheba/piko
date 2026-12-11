@@ -2018,6 +2018,21 @@ def test_iso_week_dates_and_basic_timestamps(piko):
     assert error_message(ValueError, lambda: piko.lit("2021-W53-1", piko.Date))
 
 
+def test_iso_offset_fields_are_validated_before_normalization(piko):
+    from datetime import timedelta
+
+    source = "2024-02-29T12:00:00"
+    for offset in ("+01:60", "-010260", "+24", "+00:00:00.0000001"):
+        series = piko.Series([source + offset])
+        assert error_message(
+            ValueError, lambda series=series: series.cast(piko.Datetime)
+        )
+        assert series.cast(piko.Datetime, strict=False).to_list() == [None]
+
+    valid = piko.Series([source + "-01:59:59.0000000"]).cast(piko.Datetime)
+    assert valid[0].utcoffset() == -timedelta(hours=1, minutes=59, seconds=59)
+
+
 def test_datetime_difference_and_extrema_use_elapsed_time(pk):
     from datetime import datetime, timedelta, timezone
 
