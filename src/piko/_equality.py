@@ -3,6 +3,7 @@
 from datetime import date, datetime
 
 from piko._schema import (
+    _DIRECT_KEY_TYPES,
     _NUMERIC_TYPES,
     Date,
     Datetime,
@@ -59,6 +60,8 @@ def _equal_value(left, right):
 def _equal_columns(left, right, left_type, right_type, null_equal):
     if len(left) != len(right) or not _equal_types(left_type, right_type):
         return False
+    if left_type in _DIRECT_KEY_TYPES and right_type in _DIRECT_KEY_TYPES:
+        return left == right and (null_equal or None not in left)
     # The null option governs whole cells. Nulls inside lists and structs compare equal.
     return all(
         (null_equal or (a is not None and b is not None))
