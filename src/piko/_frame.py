@@ -1,7 +1,7 @@
 """Eager dataframes and grouped operations."""
 
 from datetime import datetime, timedelta
-from itertools import repeat, zip_longest
+from itertools import compress, repeat, zip_longest
 from math import isnan
 
 # Monty exposes iterable and iterator types through typing.
@@ -81,8 +81,8 @@ from piko._schema import (
 from piko._series import (
     Series,
     _broadcast_arithmetic,
+    _filter_mask,
     _indices,
-    _mask_indices,
     _series,
 )
 from piko._stats import _distinct_mask
@@ -635,7 +635,16 @@ class DataFrame:
             _column(name).eq(value) for name, value in constraints.items()
         )
         if not tests:
-            return self._take(range(self._height))
+            return self._slice_rows(slice(None))
+        if len(tests) == 1 and isinstance(tests[0], (Series, list, tuple)):
+            mask = _filter_mask(tests[0], self._height)
+            if len(mask) == 1:
+                return self._slice_rows(slice(None if mask[0] else 0))
+            columns = {
+                name: list(compress(values, mask))
+                for name, values in self._columns.items()
+            }
+            return _frame(columns, self._schema, mask.count(True))
 
         rows = self._predicate_indices(tests[0])
         for predicate in tests[1:]:
@@ -648,7 +657,10 @@ class DataFrame:
         if isinstance(predicate, str):
             predicate = _column(predicate)
         if isinstance(predicate, (Series, list, tuple)):
-            return _mask_indices(predicate, self._height)
+            mask = _filter_mask(predicate, self._height)
+            if len(mask) == 1:
+                return range(self._height) if mask[0] else []
+            return list(compress(range(self._height), mask))
         if isinstance(predicate, bool):
             return range(self._height) if predicate else []
         if not isinstance(predicate, Expr):

@@ -1,6 +1,6 @@
 """Eager, typed columns with Python value access."""
 
-from itertools import repeat
+from itertools import compress, repeat
 from typing import Iterator  # noqa: UP035
 
 from piko._equality import _equal_columns
@@ -506,7 +506,12 @@ class Series:
         self, predicate: Series | list[bool | None] | tuple[bool | None, ...]
     ) -> Series:
         """Keep values where the corresponding mask entry is true."""
-        return self.gather(_mask_indices(predicate, self.len()))
+        mask = _filter_mask(predicate, self.len())
+        if len(mask) == 1:
+            values = self._values.copy() if mask[0] else []
+        else:
+            values = list(compress(self._values, mask))
+        return _series(self.name, self.dtype, values)
 
     def __add__(self, other):
         return self._binary_op("add", other)
@@ -545,7 +550,7 @@ class Series:
         return self._binary_op("mod", other, reverse=True)
 
 
-def _mask_indices(predicate, height: int) -> list[int] | range:
+def _filter_mask(predicate, height):
     if isinstance(predicate, Series):
         if predicate.dtype != Boolean:
             raise TypeError("filter expects a Boolean Series")
@@ -556,13 +561,11 @@ def _mask_indices(predicate, height: int) -> list[int] | range:
         mask = predicate
     else:
         raise TypeError("filter expects a Boolean mask")
-    if len(mask) == 1:
-        return range(height) if mask[0] is True else []
-    if len(mask) != height:
+    if len(mask) not in (1, height):
         raise ValueError(
             f"filter mask length {len(mask)} differs from input length {height}"
         )
-    return [i for i, keep in enumerate(mask) if keep is True]
+    return mask
 
 
 def _broadcast_arithmetic(series: Series, height: int) -> list[Cell]:
