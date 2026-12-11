@@ -53,18 +53,31 @@ def _sort_flags(
     return tuple(flags)
 
 
-def _sort_indices(rows, sort_keys, descending=False, nulls_last=False):
+def _sort_passes(sort_keys, descending, nulls_last):
     directions = _sort_flags("descending", descending, len(sort_keys))
-    null_placements = _sort_flags("nulls_last", nulls_last, len(sort_keys))
+    placements = _sort_flags("nulls_last", nulls_last, len(sort_keys))
+    passes = []
     # Stable passes from the last key to the first preserve secondary order.
-    for key_index in range(len(sort_keys) - 1, -1, -1):
-        dtype, values = sort_keys[key_index]
-        reverse = directions[key_index]
-        key = _sort_key(values, dtype)
-        # A window sorts a subset of rows. Scanning the entire column for
-        # every partition turns a sort of many small groups into quadratic work.
+    # Inspect nullability once even when many partitions share the sort keys.
+    for i in reversed(range(len(sort_keys))):
+        dtype, values = sort_keys[i]
         floats = dtype == Float64
-        if not floats and len(rows) == len(values) and None not in values:
+        partition_values = values if floats or None in values else None
+        passes.append(
+            (
+                _sort_key(values, dtype),
+                directions[i],
+                placements[i],
+                partition_values,
+                floats,
+            )
+        )
+    return passes
+
+
+def _sort_rows(rows, passes):
+    for key, reverse, nulls_last, values, floats in passes:
+        if values is None:
             rows.sort(key=key, reverse=reverse)
             continue
 
@@ -81,12 +94,12 @@ def _sort_indices(rows, sort_keys, descending=False, nulls_last=False):
         if nans:
             # NaNs tie above every number, preserving secondary sort order.
             present = nans + present if reverse else present + nans
-        rows = (
-            present + missing
-            if null_placements[key_index]
-            else missing + present
-        )
+        rows = present + missing if nulls_last else missing + present
     return rows
+
+
+def _sort_indices(rows, sort_keys, descending=False, nulls_last=False):
+    return _sort_rows(rows, _sort_passes(sort_keys, descending, nulls_last))
 
 
 def _extreme_indices(size, keys, k, top, reverse=False):
@@ -102,11 +115,12 @@ def _extreme_indices(size, keys, k, top, reverse=False):
     descending = tuple(top != flag for flag in flags)
     # Once k earlier rows outrank a row, later batches cannot bring it back.
     # Place survivors first so ties retain their original order across batches.
+    passes = _sort_passes(keys, descending, True)
     batch = max(1024, 4 * k)
     winners = []
     for start in range(0, size, batch):
         winners.extend(range(start, min(start + batch, size)))
-        winners = _sort_indices(winners, keys, descending, True)[:k]
+        winners = _sort_rows(winners, passes)[:k]
     return winners
 
 

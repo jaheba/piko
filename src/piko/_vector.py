@@ -23,7 +23,13 @@ from piko._expr import (
     lit,
 )
 from piko._interpolate import _interpolate_values
-from piko._order import _changes, _extreme_indices, _ordered, _sort_indices
+from piko._order import (
+    _changes,
+    _extreme_indices,
+    _ordered,
+    _sort_passes,
+    _sort_rows,
+)
 from piko._positions import _gather_positions, _gather_values
 from piko._schema import (
     _check_int,
@@ -448,11 +454,12 @@ def evaluate(
         read = None
         if _scalar(source) and not _special(source):
             dtype, read = _compile(source, schema, grouped=True)
+        passes = _sort_passes(order, descending, nulls_last) if order else []
         inputs = _partition_inputs((source,), columns)
         # An empty partition still determines the output schema.
         for rows in groups if groups else [[]]:
-            if order:
-                rows = _sort_indices(rows, order, descending, nulls_last)
+            if passes:
+                rows = _sort_rows(rows, passes)
             if read is not None:
                 values, scalar = [read(columns, rows)] if rows else [], True
             else:

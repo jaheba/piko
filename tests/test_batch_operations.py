@@ -2721,3 +2721,20 @@ def test_membership_normalizes_nan_in_scalar_and_row_domains(pk):
         (False, False, False),
         (True, None, None),
     ]
+
+
+def test_ordered_windows_sort_nullable_secondary_keys_within_partitions(pk):
+    f = pk.DataFrame(
+        {
+            "group": ["x", "y", "x", "y", "x", "y"],
+            "a": [1, 0, 0, 0, 0, 0],
+            "b": [0.0, None, float("nan"), 2.0, 1.0, float("nan")],
+            "id": list(range(6)),
+        }
+    )
+    expr = (
+        pk.col("id")
+        .first()
+        .over("group", order_by=["a", "b"], nulls_last=True)
+    )
+    assert f.select(expr)["id"].to_list() == [4, 3, 4, 3, 4, 3]
