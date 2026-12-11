@@ -337,6 +337,29 @@ def _list_transform(op, types, arrays, option):
     return inner, result
 
 
+def _between(types, arrays, closed):
+    from piko._eval import _binary, _binary_type, _comparison
+
+    value_type, lower_type, upper_type = types
+    lower = "ge" if closed in ("left", "both") else "gt"
+    upper = "le" if closed in ("right", "both") else "lt"
+    _binary_type(lower, value_type, lower_type)
+    _binary_type(upper, value_type, upper_type)
+    if "Null" in (lower_type, upper_type):
+        return "Boolean", [None] * len(arrays[0])
+
+    above = _comparison(lower, value_type, lower_type)
+    below = _comparison(upper, value_type, upper_type)
+    return "Boolean", [
+        _binary(
+            "and",
+            None if value is None or lo is None else above(value, lo),
+            None if value is None or hi is None else below(value, hi),
+        )
+        for value, lo, hi in zip(*arrays)
+    ]
+
+
 def _elementwise(expr, operands, arrays):
     op, args = expr._op, expr._args
     types = [dtype for dtype, _, _ in operands]
@@ -400,12 +423,8 @@ def _elementwise(expr, operands, arrays):
                     raise
                 result.append(None)
         return target, result
-    if op == "is_in":
-        keys = {_cell_key(v) for v in args[1]}
-        return "Boolean", [
-            None if v is None and not args[2] else _cell_key(v) in keys
-            for v in values
-        ]
+    if op == "is_between":
+        return _between(types, arrays, args[3])
     if op in ("is_nan", "round", "abs", "clip"):
         if dtype not in ("Null", "Int64", "Float64"):
             raise TypeError(f"{op} requires numeric values")

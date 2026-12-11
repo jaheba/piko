@@ -39,6 +39,7 @@ from piko._schema import Struct as Struct
 from piko._series import Series as Series
 from piko.selectors import all as all
 from piko.selectors import exclude as exclude
+from piko.selectors import Selector as Selector
 
 __all__ = [
     "Boolean",
@@ -52,6 +53,7 @@ __all__ = [
     "Int64",
     "List",
     "Null",
+    "Selector",
     "Series",
     "String",
     "Struct",

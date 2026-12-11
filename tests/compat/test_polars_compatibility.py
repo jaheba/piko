@@ -140,6 +140,17 @@ def test_datetime_casts_use_microseconds_from_the_epoch(piko, polars):
     assert convert(piko).rows() == convert(polars).rows()
 
 
+def test_named_bounds_preserve_nullable_masks(piko, polars):
+    def masks(api):
+        frame = api.DataFrame({"x": [None, 1, 3, 5], "lo": [1, 1, None, 2]})
+        return frame.select(
+            missing=api.col("x").is_between(None, 3),
+            bounded=api.col("x").is_between("lo", 3, closed="right"),
+        ).rows()
+
+    assert masks(piko) == masks(polars)
+
+
 def test_float_predicates_match_polars_for_every_pair(piko, polars):
     domain = [
         None,

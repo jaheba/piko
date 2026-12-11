@@ -196,10 +196,11 @@ class Series:
         return self._evaluate_expr(Expr(op, _column("value"), *args))
 
     def _evaluate_expr(self, expr):
+        name = self.name or "value"
         return evaluate(
             expr,
-            {"value": self._values},
-            {"value": self.dtype},
+            {"value": self._values, name: self._values},
+            {"value": self.dtype, name: self.dtype},
             self.len(),
         )
 

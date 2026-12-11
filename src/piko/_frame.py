@@ -111,9 +111,13 @@ _ProjectionArg = (
 )
 
 
-_Predicate = Expr | Series | bool | list[bool | None] | tuple[bool | None, ...]
+_Predicate = (
+    str | Expr | Series | bool | list[bool | None] | tuple[bool | None, ...]
+)
 _PredicateArg = (
-    _Predicate | list[Expr | Series | bool] | tuple[Expr | Series | bool, ...]
+    _Predicate
+    | list[str | Expr | Series | bool]
+    | tuple[str | Expr | Series | bool, ...]
 )
 
 
@@ -847,7 +851,7 @@ class DataFrame:
         tests = []
         for predicate in predicates:
             if isinstance(predicate, (list, tuple)) and any(
-                isinstance(value, (Expr, Series)) for value in predicate
+                isinstance(value, (str, Expr, Series)) for value in predicate
             ):
                 tests.extend(predicate)
             else:
@@ -866,6 +870,8 @@ class DataFrame:
         return self._take(rows)
 
     def _predicate_indices(self, predicate):
+        if isinstance(predicate, str):
+            predicate = _column(predicate)
         if isinstance(predicate, (Series, list, tuple)):
             return _mask_indices(predicate, self._height)
         if isinstance(predicate, bool):
@@ -884,7 +890,7 @@ class DataFrame:
             )
             if dtype not in (Boolean, Null):
                 raise TypeError("filter expects a Boolean expression")
-            mask = _broadcast(values, scalar, self._height)
+            mask = _broadcast(values, scalar or len(values) == 1, self._height)
             return [i for i, keep in enumerate(mask) if keep is True]
         return _filter_indices(
             predicate, self._columns, self._schema, self._height

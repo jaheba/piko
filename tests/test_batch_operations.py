@@ -1272,6 +1272,67 @@ def test_filter_rejects_non_boolean_or_misaligned_series(piko):
     )
 
 
+def test_selectors_operate_on_column_sets(pk):
+    cs = pk.selectors
+    frame = pk.DataFrame(
+        {"f": [0.5], "other": ["x"], "n": [5], "flag": [True]}
+    )
+    floating = cs.by_dtype(pk.Float64)
+    assert frame.select(cs.numeric() - floating).to_dicts() == [{"n": 5}]
+    assert frame.select(cs.numeric() & floating).columns == ["f"]
+    assert frame.select(cs.boolean() | cs.numeric()).columns == [
+        "f",
+        "n",
+        "flag",
+    ]
+    assert frame.select(cs.numeric() ^ floating).columns == ["n"]
+    assert frame.select(~cs.numeric()).columns == ["other", "flag"]
+    assert frame.select(cs.all().exclude("^f.*$")).columns == ["other", "n"]
+
+
+def test_expression_operands_resolve_names_and_series(pk):
+    frame = pk.DataFrame(
+        {
+            "sku": ["cc", "aa", "zz"],
+            "allowed": [["cc"], ["xx"], ["zz"]],
+            "lower": ["bb", "aa", "aa"],
+            "upper": ["dd", "bb", "zz"],
+            "keep": [True, False, True],
+        }
+    )
+    sku = pk.col("sku")
+    assert frame.filter(sku.is_in("allowed")).get_column("sku").to_list() == [
+        "cc",
+        "zz",
+    ]
+    assert frame.filter(sku.is_between("lower", "upper")).height == 3
+    assert frame.filter("keep").get_column("sku").to_list() == ["cc", "zz"]
+    assert frame.select(sku.eq(pk.Series(["cc", "aa", "xx"]))).rows() == [
+        (True,),
+        (True,),
+        (False,),
+    ]
+    assert frame.select(sku.filter(pk.Series([True, False, True]))).rows() == [
+        ("cc",),
+        ("zz",),
+    ]
+    assert frame.select(
+        sku.is_in(pk.lit(pk.Series(["aa"])).implode())
+    ).rows() == [
+        (False,),
+        (True,),
+        (False,),
+    ]
+
+
+def test_membership_rejects_mismatched_boolean_and_numeric_values(piko):
+    frame = piko.DataFrame({"n": [1], "options": [[True]]})
+    for domain in ([True], "options"):
+        assert "is_in cannot check" in error_message(
+            TypeError, lambda: frame.select(piko.col("n").is_in(domain))
+        )
+
+
 def test_wildcard_and_multi_column_selectors(pk):
     frame = pk.DataFrame({"n": [2, 1, 4], "v": [10, 20, 30], "z": [4, 3, 2]})
     assert frame.select(pk.col("*")).rows() == frame.rows()

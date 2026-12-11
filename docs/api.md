@@ -235,9 +235,9 @@ argument a distinct output name.
 
 ### `filter(*predicates, **constraints) → DataFrame`
 
-Keep rows where every predicate is true, in input order. Pass expressions,
-Boolean scalars, Boolean Series, or list and tuple masks. Use a list or tuple
-of expressions to supply predicates together. All predicates evaluate against
+Keep rows where every predicate is true, in input order. Pass column names,
+expressions, Boolean scalars, Boolean Series, or list and tuple masks.
+Use a list or tuple of expressions to supply predicates together. All predicates evaluate against
 the original frame. False and null results drop the row.
 
 A single mask entry broadcasts. Otherwise, a mask must match the frame height.
@@ -567,6 +567,13 @@ select columns by type. Expressions such as `frame.select(pk.selectors.numeric()
 expand in schema order. Exact column names remain available through `col()`.
 Both `sort()` and `group_by()` accept computed keys.
 
+Two selectors combine as sets with `-`, `&`, `|`, or `^`. Use `~` for
+the complement and `.as_expr()` to apply ordinary expression operators to
+the selected values. For example, `cs.numeric() - cs.by_dtype(pk.Float64)`
+selects the non-float numeric columns. `exclude()` also accepts patterns
+anchored with `^` and `$`. Piko's dtype names are strings, so use selector
+difference with `by_dtype()` to exclude by type.
+
 Whole-frame reductions can be combined with row expressions in `select()`,
 `with_columns()`, and `filter()`. For example, `frame.filter(x.gt(x.mean()))`
 keeps rows above the frame mean. Scalar arithmetic works in either operand
@@ -580,8 +587,8 @@ order, including `10 - x` and `100 / x`.
 | `expr.fill_nan(value)`, `is_nan()`, `is_not_null()` | Replace NaNs, test for NaN, or test whether a cell has a value. |
 | `pk.when(*predicates, **constraints).then(value).otherwise(fallback)` | Choose a value per row. Predicates and equality constraints are combined with AND. Repeat `when(...).then(...)` to use the first matching branch. The fallback defaults to null. Bare strings in branches and in `coalesce` refer to columns. Use `lit` for text. |
 | `expr.cast(dtype, strict=True)` | Convert values, preserving nulls. With `strict=False` failed conversions yield null. |
-| `expr.is_in(values, nulls_equal=False)` | Check membership in a collection, or in a list-valued expression for each row. |
-| `expr.is_between(lower, upper, closed="both")` | Select a range. Other boundary modes are `left`, `right`, and `none`. |
+| `expr.is_in(values, nulls_equal=False)` | Check membership in a compatible collection or Series. A column name or expression can supply a list per row. |
+| `expr.is_between(lower, upper, closed="both")` | Check a range. String bounds refer to columns. Wrap literal text bounds with `lit()`. Other boundary modes are `left`, `right`, and `none`. |
 | `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. |
 
 Piko also accepts `when(predicate=expr)` as a single predicate for
@@ -616,6 +623,10 @@ The same methods are available on Series. Expressions and Series also
 support `drop_nulls()`, `drop_nans()`, and `fill_nan(value)`. Dropping
 NaNs keeps nulls. The expression methods can be combined in aggregations
 to collect the remaining values per group.
+
+`Expr.filter(*predicates, **constraints)` filters the values of one
+expression, including inside an aggregation. String predicates name Boolean
+columns. Multiple predicates and keyword equality constraints combine with AND.
 
 ### Windows and ordered expressions
 
@@ -777,7 +788,8 @@ literally named `*`. Other name patterns are literal.
 
 ### `lit(value, dtype=None) → Expr`
 
-Create an expression from a scalar, list, or struct value. Supply `dtype`
+Create an expression from a scalar, list, struct, or Series. A Series supplies
+a vector of values. Supply `dtype`
 to cast the value or to type a null or empty list. In `with_columns()`, the
 value broadcasts to every row. The default column name is `literal`.
 

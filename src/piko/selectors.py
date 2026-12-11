@@ -1,30 +1,104 @@
 """Schema-aware column selections in frame order."""
 
+import re
+
 from piko._expr import _HORIZONTAL, Expr, _column, _unpack
 
 
-def all() -> Expr:
-    return Expr("selector", "all")
+class Selector(Expr):
+    """A selection that supports column set operations."""
+
+    def __init__(self, kind, *args):
+        Expr.__init__(self, "selector", kind, *args)
+
+    def as_expr(self) -> Expr:
+        """Expand the selected columns as ordinary expression operands."""
+        return Expr(self._op, *self._args)
+
+    def __sub__(self, other):
+        if isinstance(other, Selector):
+            return Selector("difference", self, other)
+        return Expr.__sub__(self, other)
+
+    def __and__(self, other):
+        if isinstance(other, Selector):
+            return Selector("intersection", self, other)
+        return Expr.__and__(self, other)
+
+    def __or__(self, other):
+        if isinstance(other, Selector):
+            return Selector("union", self, other)
+        return Expr.__or__(self, other)
+
+    def __xor__(self, other):
+        if isinstance(other, Selector):
+            return Selector("symmetric_difference", self, other)
+        return NotImplemented
+
+    def __invert__(self):
+        return Selector("complement", self)
+
+    def exclude(self, *names) -> Selector:
+        return Selector("exclude", self, *_unpack(names))
 
 
-def by_dtype(*dtypes) -> Expr:
-    return Expr("selector", "dtype", *_unpack(dtypes))
+def all() -> Selector:
+    return Selector("all")
 
 
-def numeric() -> Expr:
+def by_dtype(*dtypes) -> Selector:
+    return Selector("dtype", *_unpack(dtypes))
+
+
+def numeric() -> Selector:
     return by_dtype("Int64", "Float64")
 
 
-def string() -> Expr:
+def string() -> Selector:
     return by_dtype("String")
 
 
-def boolean() -> Expr:
+def boolean() -> Selector:
     return by_dtype("Boolean")
 
 
-def exclude(*names) -> Expr:
+def exclude(*names) -> Selector:
     return all().exclude(*names)
+
+
+def _excluded(source, names, schema):
+    patterns = [
+        re.compile(name)
+        for name in names
+        if isinstance(name, str)
+        and name.startswith("^")
+        and name.endswith("$")
+    ]
+    return [
+        expr
+        for expr in _expand(source, schema)
+        if expr._args[0] not in names
+        and not any(pattern.search(expr._args[0]) for pattern in patterns)
+    ]
+
+
+def _set_selection(kind, values, schema):
+    left = {expr._args[0] for expr in _expand(values[0], schema)}
+    if kind == "complement":
+        chosen = set(schema) - left
+    else:
+        right = {expr._args[0] for expr in _expand(values[1], schema)}
+        if kind == "difference":
+            chosen = left - right
+        elif kind == "intersection":
+            chosen = left & right
+        elif kind == "union":
+            chosen = left | right
+        else:
+            chosen = left ^ right
+
+    # Set operations always emit columns in frame order.
+    return [_column(name) for name in schema if name in chosen]
 
 
 def _expand(expr, schema):
@@ -32,6 +106,16 @@ def _expand(expr, schema):
         kind, *values = expr._args
         if kind == "names":
             return [_column(name) for name in values]
+        if kind == "exclude":
+            return _excluded(values[0], values[1:], schema)
+        if kind in (
+            "difference",
+            "intersection",
+            "union",
+            "symmetric_difference",
+            "complement",
+        ):
+            return _set_selection(kind, values, schema)
         return [
             _column(name)
             for name, dtype in schema.items()
@@ -58,11 +142,7 @@ def _expand(expr, schema):
         return [Expr(expr._op, *inputs, *metadata)]
     if expr._op == "exclude":
         source, *names = expr._args
-        return [
-            value
-            for value in _expand(source, schema)
-            if value._args[0] not in names
-        ]
+        return _excluded(source, names, schema)
     # Expand selectors inside expressions, broadcasting ordinary operands.
     from piko._expr import _contains_op
 

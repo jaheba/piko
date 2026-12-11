@@ -118,9 +118,7 @@ class Expr:
 
     def _binary(self, op: str, other: Expr | Scalar) -> Expr:
         """Build a binary node, wrapping scalar operands as literals."""
-        if not isinstance(other, Expr):
-            other = lit(other)
-        return Expr(op, self, other)
+        return Expr(op, self, _into_expr(other, strings_as_columns=False))
 
     def __add__(self, other: Expr | Scalar) -> Expr:
         """Build a numeric addition expression."""
@@ -433,8 +431,16 @@ class Expr:
         """Select values by the k smallest sort keys."""
         return self._k_by(by, k, False, reverse)
 
-    def filter(self, predicate: Expr) -> Expr:
-        return Expr("filter_values", self, predicate)
+    def filter(self, *predicates, **constraints) -> Expr:
+        """Keep values for which all predicates and constraints are true."""
+        if not predicates and isinstance(constraints.get("predicate"), Expr):
+            # Preserve the old keyword spelling for the expression argument.
+            predicates = (constraints.pop("predicate"),)
+        return Expr(
+            "filter_values",
+            self,
+            _predicate_expr(predicates, constraints, "filter"),
+        )
 
     def drop_nulls(self) -> Expr:
         """Remove null values, including within grouped aggregations."""
@@ -466,27 +472,23 @@ class Expr:
         """Take every nth value starting at offset."""
         return Expr("gather_every", self, _stride(n, offset))
 
-    def is_in(
-        self, other: list | tuple | set | Expr, *, nulls_equal: bool = False
-    ) -> Expr:
-        if isinstance(other, Expr):
-            return Expr("is_in_column", self, other, nulls_equal)
-        return Expr("is_in", self, tuple(other), nulls_equal)
+    def is_in(self, other, *, nulls_equal: bool = False) -> Expr:
+        from piko._series import Series
+
+        if not isinstance(other, (str, Expr, Series)):
+            other = list(other)
+        return Expr("is_in", self, _into_expr(other), nulls_equal)
 
     def is_between(self, lower_bound, upper_bound, closed="both") -> Expr:
         if closed not in ("both", "left", "right", "none"):
             raise ValueError("invalid closed interval")
-        lower = (
-            self.ge(lower_bound)
-            if closed in ("both", "left")
-            else self.gt(lower_bound)
+        return Expr(
+            "is_between",
+            self,
+            _into_expr(lower_bound),
+            _into_expr(upper_bound),
+            closed,
         )
-        upper = (
-            self.le(upper_bound)
-            if closed in ("both", "right")
-            else self.lt(upper_bound)
-        )
-        return lower & upper
 
     def fill_null(
         self,
@@ -804,14 +806,14 @@ def struct(*exprs, **named_exprs) -> Expr:
     return Expr("struct_pack", *args)
 
 
-def _when_predicate(predicates, constraints) -> Expr:
+def _predicate_expr(predicates, constraints, operation) -> Expr:
     tests = [_into_expr(value) for value in _unpack(predicates)]
     tests.extend(
         _column(name).eq(_into_expr(value, strings_as_columns=False))
         for name, value in constraints.items()
     )
     if not tests:
-        raise ValueError("when requires at least one predicate")
+        raise ValueError(f"{operation} requires at least one predicate")
 
     combined = tests[0]
     for test in tests[1:]:
@@ -842,7 +844,9 @@ class _Then(Expr):
         Expr.__init__(self, expr._op, *expr._args)
 
     def when(self, *predicates, **constraints):
-        return _When(self._branches, _when_predicate(predicates, constraints))
+        return _When(
+            self._branches, _predicate_expr(predicates, constraints, "when")
+        )
 
     def otherwise(self, value):
         return _conditional(self._branches, _into_expr(value))
@@ -853,7 +857,7 @@ def when(*predicates, **constraints) -> _When:
     if not predicates and tuple(constraints) == ("predicate",):
         # Older Piko callers could pass the single predicate by keyword.
         predicates = (constraints.pop("predicate"),)
-    return _When((), _when_predicate(predicates, constraints))
+    return _When((), _predicate_expr(predicates, constraints, "when"))
 
 
 class _Namespace:
@@ -1027,7 +1031,15 @@ def element() -> Expr:
 
 
 def lit(value: Value, dtype: str | None = None) -> Expr:
-    """Build a literal expression with an optional scalar or nested dtype."""
+    """Build a typed literal expression or embed the values of a Series."""
+    from piko._series import Series
+
+    if isinstance(value, Series):
+        if dtype is not None:
+            value = value.cast(dtype)
+        return Expr(
+            "materialized", value.name or "literal", value.dtype, value._values
+        )
     if dtype is None:
         if not isinstance(value, (list, tuple, dict)):
             return Expr("lit", value)
@@ -1086,7 +1098,7 @@ def _contains_op(expr: Expr, ops: tuple[str, ...]) -> bool:
 
 def _output_name(expr: Expr) -> str:
     """Resolve the leftmost operand's name, unless an alias supplies one."""
-    if expr._op == "col":
+    if expr._op in ("col", "materialized"):
         return cast(str, expr._args[0])
     if expr._op in ("alias", "struct_field"):
         return cast(str, expr._args[1])

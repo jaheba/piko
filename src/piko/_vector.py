@@ -53,7 +53,7 @@ _ELEMENTWISE = (
     "fill_nan",
     "is_nan",
     "is_in",
-    "is_in_column",
+    "is_between",
     "round",
     "abs",
     "clip",
@@ -71,7 +71,8 @@ def _special(expr):
             and _contains_op(expr._args[0], _REDUCTIONS)
         )
         or op in _DISTINCT_MASKS
-        or op in ("value_counts", "interpolate", "interpolate_by")
+        or op
+        in ("materialized", "value_counts", "interpolate", "interpolate_by")
         or op in _ORDERED
         or op in _CHANGES
         or op in _GATHER
@@ -88,6 +89,7 @@ def _scalar(expr):
         return True
     if expr._op in (
         "col",
+        "materialized",
         "over",
         *_FILTERED,
         *_ORDERED,
@@ -160,6 +162,50 @@ def _list_eval(expr, dtype, values):
     return f"List({output})", result
 
 
+def _membership_types(value, other):
+    if value == other or "Null" in (value, other):
+        return True
+    return (
+        _is_list(value)
+        and _is_list(other)
+        and _membership_types(value[5:-1], other[5:-1])
+    )
+
+
+def _membership(source, domain, nulls_equal):
+    dtype, values, scalar = source
+    other, choices, other_scalar = domain
+    if _is_list(other) and _membership_types(dtype, other[5:-1]):
+        # A list column supplies a membership set per row. A scalar list
+        # supplies the same set to every value.
+        if not other_scalar:
+            values = _broadcast(values, scalar, len(choices))
+            result = []
+            for value, row in zip(values, choices):
+                if row is None or (value is None and not nulls_equal):
+                    result.append(None)
+                else:
+                    key = _cell_key(value)
+                    result.append(any(key == _cell_key(item) for item in row))
+            return "Boolean", result, False
+        if choices and choices[0] is None:
+            return "Boolean", [None] * len(values), scalar
+        choices = choices[0] if choices else []
+    elif not _membership_types(dtype, other):
+        raise TypeError(f"is_in cannot check {dtype} values in {other} data")
+    keys = {_cell_key(value) for value in choices}
+    return (
+        "Boolean",
+        [
+            None
+            if value is None and not nulls_equal
+            else _cell_key(value) in keys
+            for value in values
+        ],
+        scalar,
+    )
+
+
 def evaluate(expr, columns, schema, height, *, schema_only=False):
     """Return dtype, values, and whether the result broadcasts.
 
@@ -172,6 +218,8 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         )
     if op == "replace_sequence":
         return (*_replacement_sequence(args[0]), False)
+    if op == "materialized":
+        return args[1], [] if schema_only else args[2], False
     if op == "col":
         dtype, _ = _compile(expr, schema)
         return dtype, columns[args[0]], False
@@ -354,18 +402,11 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
             ),
             scalar,
         )
-    if op == "is_in_column" and not _is_list(operands[1][0]):
-        # A flat right column is a single membership set for every left row.
-        _, values, scalar = operands[0]
-        keys = {_cell_key(v) for v in operands[1][1]}
-        return (
-            "Boolean",
-            [
-                None if v is None and not args[2] else _cell_key(v) in keys
-                for v in values
-            ],
-            scalar,
-        )
+    if op == "is_in":
+        return _membership(*operands, args[2])
+    if op == "filter_values" and len(operands[1][1]) == 1:
+        dtype, values, _ = operands[1]
+        operands[1] = (dtype, values, True)
     sizes = [len(values) for _, values, scalar in operands if not scalar]
     scalar = not sizes
     size = sizes[0] if sizes else int(not schema_only)
@@ -373,14 +414,6 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         _broadcast(values, singleton, size)
         for _, values, singleton in operands
     ]
-    if op == "is_in_column":
-        result = [
-            None
-            if b is None or (a is None and not args[2])
-            else _cell_key(a) in [_cell_key(v) for v in b]
-            for a, b in zip(*arrays)
-        ]
-        return "Boolean", result, scalar
     if op == "filter_values":
         if operands[1][0] not in ("Null", "Boolean"):
             raise TypeError("filter requires a Boolean predicate")

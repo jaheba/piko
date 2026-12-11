@@ -912,6 +912,24 @@ def test_nan_cleaning_retains_nulls_and_other_columns(pk):
     assert cleaned.rows() == [("x", [1.5], [1.5]), ("y", [None, 2.5], [2.5])]
 
 
+def test_grouped_filter_accepts_column_names_and_constraints(pk):
+    frame = pk.DataFrame(
+        {
+            "group": ["a", "a", "a", "b"],
+            "value": [1, 2, 3, 4],
+            "keep": [True, True, False, False],
+            "kind": ["sale", "refund", "sale", "sale"],
+        }
+    )
+    value = pk.col("value")
+    result = frame.group_by("group", maintain_order=True).agg(
+        keep=value.filter("keep").n_unique(),
+        sales=value.filter("keep", kind="sale").sum(),
+        total=value.filter(True).sum(),
+    )
+    assert result.rows() == [("a", 2, 1, 6), ("b", 0, 0, 4)]
+
+
 def test_over_join_and_explode_handle_variable_group_lengths(pk):
     data = pk.DataFrame(
         {
