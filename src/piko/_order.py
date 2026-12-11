@@ -99,7 +99,14 @@ def _extreme_indices(size, keys, k, top, reverse=False):
 
     # Null keys are least preferred on both ends. Stable sorting resolves ties.
     descending = tuple(top != flag for flag in flags)
-    return _sort_indices(list(range(size)), keys, descending, True)[:k]
+    # Once k earlier rows outrank a row, later batches cannot bring it back.
+    # Place survivors first so ties retain their original order across batches.
+    batch = max(1024, 4 * k)
+    winners = []
+    for start in range(0, size, batch):
+        winners.extend(range(start, min(start + batch, size)))
+        winners = _sort_indices(winners, keys, descending, True)[:k]
+    return winners
 
 
 def _fill_strategy(dtype, values, strategy, limit):

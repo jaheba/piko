@@ -927,6 +927,23 @@ def test_top_k_preserves_tie_order_and_validates_key_directions(piko):
     )
 
 
+def test_top_k_keeps_stable_secondary_order_across_batches(piko):
+    rows = range(2500)
+    frame = piko.DataFrame(
+        {
+            "id": rows,
+            "score": [None if i % 7 == 0 else i % 13 for i in rows],
+            "tie": [i % 5 for i in rows],
+        }
+    )
+    keys = ["score", "tie"]
+    expected = frame.sort(keys, descending=[True, False], nulls_last=True)
+    assert (
+        frame.top_k(83, by=keys, reverse=[False, True]).rows()
+        == expected.head(83).rows()
+    )
+
+
 def test_frame_fill_reuses_dtypes_and_original_columns(pk):
     frame = pk.DataFrame(
         {
