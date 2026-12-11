@@ -20,7 +20,6 @@ from piko._schema import (
     _order_key,
     _promote_cell,
     _relaxed_type,
-    _scalar_order_key,
 )
 from piko._time import _UTC, _temporal_number
 
@@ -29,8 +28,6 @@ def _sort_key(
     values: list[Cell], dtype: str
 ) -> Callable[[int], Cell | _ListOrderKey]:
     # Top-level nulls are partitioned separately so nulls_last works in either direction.
-    if dtype == Float64:
-        return lambda row: _scalar_order_key(cast(float, values[row]))
     if dtype == "Datetime":
         return lambda row: _datetime_key(cast(datetime, values[row]))
     if _is_list(dtype) or _is_struct(dtype):
@@ -65,18 +62,24 @@ def _sort_indices(rows, sort_keys, descending=False, nulls_last=False):
         key = _sort_key(values, dtype)
         # A window sorts a subset of rows. Scanning the entire column for
         # every partition turns a sort of many small groups into quadratic work.
-        if len(rows) == len(values) and None not in values:
+        floats = dtype == Float64
+        if not floats and len(rows) == len(values) and None not in values:
             rows.sort(key=key, reverse=reverse)
             continue
 
-        present = []
-        missing = []
+        present, missing, nans = [], [], []
         for row in rows:
-            if values[row] is None:
+            value = values[row]
+            if value is None:
                 missing.append(row)
+            elif floats and isnan(value):
+                nans.append(row)
             else:
                 present.append(row)
         present.sort(key=key, reverse=reverse)
+        if nans:
+            # NaNs tie above every number, preserving secondary sort order.
+            present = nans + present if reverse else present + nans
         rows = (
             present + missing
             if null_placements[key_index]
