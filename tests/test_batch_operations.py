@@ -2700,3 +2700,24 @@ def test_rank_methods_handle_nan_ties_and_nulls(pk):
         (5, 1, 1, 1, 1.0),
         (4, 2, 2, 3, 2.5),
     ]
+
+
+def test_membership_normalizes_nan_in_scalar_and_row_domains(pk):
+    nan = float("nan")
+    frame = pk.DataFrame(
+        {
+            "v": [nan, None, 1.0, nan],
+            "domain": [[nan], [None], [None, nan], None],
+        }
+    )
+    value = pk.col("v")
+    assert frame.select(
+        constant=value.is_in([float("nan"), None], nulls_equal=True),
+        per_row=value.is_in(pk.col("domain"), nulls_equal=True),
+        contains=pk.col("domain").list.contains(value, nulls_equal=True),
+    ).rows() == [
+        (True, True, True),
+        (True, True, True),
+        (False, False, False),
+        (True, None, None),
+    ]

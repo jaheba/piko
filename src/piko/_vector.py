@@ -26,11 +26,11 @@ from piko._interpolate import _interpolate_values
 from piko._order import _changes, _extreme_indices, _ordered, _sort_indices
 from piko._positions import _gather_positions, _gather_values
 from piko._schema import (
-    _cell_key,
     _check_int,
     _column_keys,
     _group_rows,
     _is_list,
+    _list_contains,
     _validate_filter_dtype,
 )
 from piko._stats import _column_distinct_mask, _value_counts
@@ -324,22 +324,20 @@ def _membership(source, domain, nulls_equal):
                 if row is None or (value is None and not nulls_equal):
                     result.append(None)
                 else:
-                    key = _cell_key(value)
-                    result.append(any(key == _cell_key(item) for item in row))
+                    result.append(_list_contains(other[5:-1], row, value))
             return "Boolean", result, False
         if choices and choices[0] is None:
             return "Boolean", [None] * len(values), scalar
         choices = choices[0] if choices else []
+        other = other[5:-1]
     elif not _membership_types(dtype, other):
         raise TypeError(f"is_in cannot check {dtype} values in {other} data")
-    keys = {_cell_key(value) for value in choices}
+    keys = set(_column_keys(other, choices))
     return (
         "Boolean",
         [
-            None
-            if value is None and not nulls_equal
-            else _cell_key(value) in keys
-            for value in values
+            None if key is None and not nulls_equal else key in keys
+            for key in _column_keys(dtype, values)
         ],
         scalar,
     )

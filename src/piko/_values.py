@@ -15,6 +15,7 @@ from piko._schema import (
     _common,
     _is_list,
     _is_struct,
+    _list_contains,
     _order_key,
     _promote_cell,
     _scalar_type,
@@ -322,10 +323,7 @@ def _list_transform(op, types, arrays, option):
             if value is None or (item is None and not option):
                 result.append(None)
             else:
-                target = _cell_key(item)
-                result.append(
-                    any(_cell_key(current) == target for current in value)
-                )
+                result.append(_list_contains(inner, value, item))
         return "Boolean", result
     if any(operand not in ("Int64", "Null") for operand in types[1:]):
         raise TypeError(f"{op} requires integer positions and lengths")

@@ -177,6 +177,12 @@ def _column_keys(dtype, values):
     return values if dtype in _DIRECT_KEY_TYPES else map(_cell_key, values)
 
 
+def _list_contains(dtype, choices, value):
+    if dtype in _DIRECT_KEY_TYPES:
+        return value in choices
+    return _cell_key(value) in _column_keys(dtype, choices)
+
+
 def _row_keys(key_data, height, reverse=False):
     """Iterate hash keys in row order, normalizing only columns that need it."""
     columns = []
