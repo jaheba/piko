@@ -847,17 +847,22 @@ compatible scalar.
 
 | Operation | Operand types and result |
 | --- | --- |
-| `+`, `-`, `*` | Accept numeric or Null operands. The result type is Float64 if either operand has that type, Int64 if either has that type and neither is Float64, and Null if both have type Null. |
-| `/` | Accepts numeric or Null operands and produces Float64. |
-| `eq(other)`, `ne(other)` | Compare for equality or inequality and produce Boolean. |
+| `+`, `-`, `*` | Accept numeric or Null operands. A Float64 operand produces Float64, two Null operands produce Null, and other numeric results use Int64. Adding two strings concatenates them. |
+| `/` | Divides and produces Float64. Division by zero follows IEEE floating-point rules. |
+| `//`, `%` | Floor the quotient or return the corresponding remainder. Integer divisors of zero produce null. Float operands use the IEEE quotient. |
+| `eq(other)`, `ne(other)` | Compare for equality or inequality and propagate nulls. |
+| `eq_missing(other)`, `ne_missing(other)` | Compare for equality or inequality with two nulls treated as equal. Both return Boolean for every pair of values. |
 | `lt(other)`, `le(other)`, `gt(other)`, `ge(other)` | Compare order and produce Boolean. |
+
+Boolean operands work with numeric values. Adding two Booleans yields
+Int64 in Piko and UInt32 in Polars. Numeric list columns pair equal-length
+lists element by element. An entire null list produces null.
 
 Scalar comparisons accept matching operand types, mixed Int64 and Float64
 operands, or a Null operand. NaNs compare equal to each other and greater
 than every other number. Equality and inequality also accept matching list
 types, comparing elements in order with equal null elements and equal NaNs.
-Arithmetic and comparison values are null whenever either
-operand value is null. On CPython, the operators `==`, `!=`, `<`, `<=`, `>`, and
+Arithmetic propagates nulls. On CPython, the operators `==`, `!=`, `<`, `<=`, `>`, and
 `>=` also build expressions. Use a named method such as `pk.col("score").ge(80)`
 for queries that run in Monty. Integer results outside the Int64 range raise
 `OverflowError`.
@@ -1005,7 +1010,8 @@ or another Series. Two Series align by position and must have equal
 lengths unless one has a single value to broadcast.
 
 Comparison methods `eq()`, `ne()`, `lt()`, `le()`, `gt()`, and `ge()`
-return a Boolean Series, preserving nulls. CPython also supports comparison
+return a Boolean Series, preserving nulls. Use `eq_missing()` and `ne_missing()`
+to treat two nulls as equal. CPython also supports comparison
 operators such as `orders["amount"] > 0`. Use the named methods for ordered
 comparisons in Monty. Use `is_null()` or `is_not_null()`
 to test for null directly. Combine Boolean masks with `&`, `|`, and `~`.

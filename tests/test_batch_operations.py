@@ -190,7 +190,7 @@ def test_computed_output_names_follow_left_operand(pk):
     assert result.rows() == [(-1, 1)]
 
 
-def test_select_arithmetic_checks_overflow_and_zero_division(piko):
+def test_select_arithmetic_checks_integer_overflow(piko):
     maximum = 2**63 - 1
     minimum = -(2**63)
     frame = piko.DataFrame({"a": [None, maximum, minimum]})
@@ -201,9 +201,6 @@ def test_select_arithmetic_checks_overflow_and_zero_division(piko):
         assert "signed 64 bits" in error_message(
             OverflowError, lambda expr=expr: frame.select(expr)
         )
-
-    assert frame.head(1).select(a / 0).rows() == [(None,)]
-    assert error_message(ZeroDivisionError, lambda: frame.select(a / 0))
 
 
 def test_filter_comparisons_handle_nulls_in_either_operand(pk):
@@ -337,10 +334,10 @@ def test_filter_validates_simple_comparisons_before_scanning(piko):
 
 
 def test_comparison_evaluates_both_operands_when_one_is_null(piko):
-    frame = piko.DataFrame({"value": [1]})
-    predicate = piko.lit(None).eq(piko.col("value") / 0)
+    frame = piko.DataFrame({"value": [2**63 - 1]})
+    predicate = piko.lit(None).eq(piko.col("value") + 1)
 
-    assert error_message(ZeroDivisionError, lambda: frame.filter(predicate))
+    assert error_message(OverflowError, lambda: frame.filter(predicate))
 
 
 def test_sort_preserves_ties_across_nullable_and_non_nullable_keys(pk):
@@ -1284,6 +1281,109 @@ def test_frame_division_by_zero(pk):
     assert isinf(result[2]) and result[2] < 0
     assert result[3] is None
     assert (values // 0)["v"].to_list() == [None] * 4
+
+
+def test_expression_division_matches_series_on_zero_and_null(pk):
+    from math import copysign, isinf, isnan
+
+    frame = pk.DataFrame(
+        {"v": [3, 0, -3, 3, None], "d": [0.0, 0.0, 0.0, -0.0, 0.0]}
+    )
+    value, denominator = pk.col("v"), pk.col("d")
+    direct = frame.select(value / denominator).to_series().to_list()
+    nested = frame.select(value / (denominator * 1.0)).to_series().to_list()
+    series = (frame["v"] / frame["d"]).to_list()
+    for result in (direct, nested, series):
+        assert isinf(result[0]) and copysign(1, result[0]) == 1
+        assert isnan(result[1])
+        assert isinf(result[2]) and copysign(1, result[2]) == -1
+        assert isinf(result[3]) and copysign(1, result[3]) == -1
+        assert result[4] is None
+
+    missing = pk.DataFrame({"a": [None], "b": [None]})
+    result = missing.select(pk.col("a") / pk.col("b"))
+    assert result.schema == {"a": pk.Float64}
+    assert result.rows() == [(None,)]
+
+
+def test_expression_floor_division_and_remainder(pk):
+    frame = pk.DataFrame({"a": [7, -7, None, 4], "b": [3, 3, 2, 0]})
+    a, b = pk.col("a"), pk.col("b")
+    result = frame.select(
+        quotient=a // b, remainder=a % b, reflected=7 // b, reflected_mod=7 % b
+    )
+    assert result.rows() == [
+        (2, 1, 2, 1),
+        (-3, 2, 2, 1),
+        (None, None, 3, 1),
+        (None, None, None, None),
+    ]
+    assert result.dtypes == [pk.Int64] * 4
+    assert frame.head(0).select(quotient=a // b, remainder=a % b).dtypes == [
+        pk.Int64,
+        pk.Int64,
+    ]
+
+
+def test_expression_adds_strings_and_boolean_numbers(pk):
+    frame = pk.DataFrame(
+        {
+            "label": ["base", None, "new"],
+            "n": [2, 3, None],
+            "extra": [True, False, True],
+        }
+    )
+    result = frame.select(
+        label=pk.col("label") + "-id",
+        n=pk.col("n") + pk.col("extra"),
+        reverse="id-" + pk.col("label"),
+    )
+    assert result.rows() == [
+        ("base-id", 3, "id-base"),
+        (None, 3, None),
+        ("new-id", None, "id-new"),
+    ]
+    assert result.dtypes == [pk.String, pk.Int64, pk.String]
+
+
+def test_expression_arithmetic_pairs_list_elements(pk):
+    frame = pk.DataFrame({"a": [[6, None], [], None], "b": [[3, 5], [], [4]]})
+    a, b = pk.col("a"), pk.col("b")
+    result = frame.select(total=a + b, ratio=a / b)
+    assert result.rows() == [([9, None], [2.0, None]), ([], []), (None, None)]
+    assert result.dtypes == [pk.List(pk.Int64), pk.List(pk.Float64)]
+
+
+def test_null_safe_equality_in_projections_filters_and_series(pk):
+    frame = pk.DataFrame(
+        {
+            "a": [None, None, 1.0, float("nan")],
+            "b": [None, 1.0, 1.0, float("nan")],
+        }
+    )
+    a, b = pk.col("a"), pk.col("b")
+    equal, unequal = a.eq_missing(b), a.ne_missing(b)
+    assert frame.select(same=equal, different=unequal).rows() == [
+        (True, False),
+        (False, True),
+        (True, False),
+        (True, False),
+    ]
+    assert frame.filter(unequal).rows() == [(None, 1.0)]
+    assert frame.filter(a.eq_missing(None))["b"].to_list() == [None, 1.0]
+    assert frame.filter(pk.lit(None).ne_missing(a)).height == 2
+    assert frame["a"].eq_missing(frame["b"]).to_list() == [
+        True,
+        False,
+        True,
+        True,
+    ]
+    assert frame["a"].ne_missing(frame["b"]).to_list() == [
+        False,
+        True,
+        False,
+        False,
+    ]
 
 
 def test_series_comparisons_and_boolean_filters(pk):

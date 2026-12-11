@@ -75,6 +75,29 @@ def test_polars_top_scores(piko, polars):
     assert top_scores(piko) == top_scores(polars)
 
 
+def test_expression_arithmetic_pipeline_matches_polars(piko, polars):
+    def selected(api):
+        orders = api.DataFrame(
+            {
+                "id": ["a", None, "c"],
+                "units": [7, -7, 4],
+                "bonus": [True, False, True],
+            }
+        )
+        units, bonus = api.col("units"), api.col("bonus")
+        result = orders.with_columns(
+            order=api.col("id") + "-line",
+            total=units + bonus,
+        ).select(
+            "order",
+            packages=api.col("total") // 3,
+            remainder=api.col("total") % 3,
+        )
+        return result.filter(api.col("order").ne_missing("a-line")).rows()
+
+    assert selected(piko) == selected(polars)
+
+
 def test_dataframe_constructor_pipeline_matches_polars(piko, polars):
     def imported_orders(api):
         order_schema = {"order": api.Int64, "total": api.Float64}

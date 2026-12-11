@@ -450,6 +450,14 @@ class Series:
     def ne(self, other: Series | Scalar) -> Series:
         return self._binary_op("ne", other)
 
+    def eq_missing(self, other: Series | Scalar) -> Series:
+        """Compare for equality, treating two nulls as equal."""
+        return self._binary_op("eq_missing", other)
+
+    def ne_missing(self, other: Series | Scalar) -> Series:
+        """Compare for inequality, treating two nulls as equal."""
+        return self._binary_op("ne_missing", other)
+
     def lt(self, other: Series | Scalar) -> Series:
         return self._binary_op("lt", other)
 

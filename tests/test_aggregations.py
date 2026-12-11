@@ -681,11 +681,30 @@ def test_all_and_any_reject_unsupported_operands_and_null_options(piko):
 
 
 def test_any_evaluates_computed_operands_after_a_true_value(piko):
-    frame = piko.DataFrame({"denominator": [1, 0]})
-    succeeds = (piko.lit(1) / piko.col("denominator")).gt(0)
-    assert "division by zero" in error_message(
-        ZeroDivisionError, lambda: frame.select(succeeds.any())
+    frame = piko.DataFrame({"value": [1, 2**63 - 1]})
+    succeeds = (piko.col("value") + 1).gt(0)
+    assert "signed 64 bits" in error_message(
+        OverflowError, lambda: frame.select(succeeds.any())
     )
+
+
+def test_grouped_expressions_use_same_arithmetic_as_projections(pk):
+    from math import isinf
+
+    frame = pk.DataFrame(
+        {"tag": ["a", "a", "b"], "n": [6, 1, 4], "d": [0, 3, 3]}
+    )
+    n, d = pk.col("n"), pk.col("d")
+    result = frame.group_by("tag", maintain_order=True).agg(
+        rate=n.sum() / d.first(),
+        quotient=n.sum() // 3,
+        remaining=(n % d).sum(),
+    )
+    rows = result.rows()
+    assert rows[0][0] == "a"
+    assert isinf(rows[0][1]) and rows[0][1] > 0
+    assert rows[0][2:] == (2, 1)
+    assert rows[1] == ("b", 4 / 3, 1, 1)
 
 
 def test_additional_reductions_include_group_relative_indices(pk):

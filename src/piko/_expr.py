@@ -121,7 +121,7 @@ class Expr:
         return Expr(op, self, _into_expr(other, strings_as_columns=False))
 
     def __add__(self, other: Expr | Scalar) -> Expr:
-        """Build a numeric addition expression."""
+        """Add numeric values or concatenate strings."""
         return self._binary("add", other)
 
     def __sub__(self, other: Expr | Scalar) -> Expr:
@@ -135,6 +135,14 @@ class Expr:
     def __truediv__(self, other: Expr | Scalar) -> Expr:
         """Build a division expression with a Float64 result type."""
         return self._binary("div", other)
+
+    def __floordiv__(self, other: Expr | Scalar) -> Expr:
+        """Divide and round the quotient down."""
+        return self._binary("floordiv", other)
+
+    def __mod__(self, other: Expr | Scalar) -> Expr:
+        """Calculate the remainder after floor division."""
+        return self._binary("mod", other)
 
     # These operators build predicates for use in dataframe expressions.
     def __eq__(self, other: object) -> Expr:  # ty: ignore[invalid-method-override]
@@ -166,6 +174,14 @@ class Expr:
     def ne(self, other: Expr | Scalar) -> Expr:
         """Compare for inequality, returning null if either operand is null."""
         return self._binary("ne", other)
+
+    def eq_missing(self, other: Expr | Scalar) -> Expr:
+        """Compare for equality, treating two nulls as equal."""
+        return self._binary("eq_missing", other)
+
+    def ne_missing(self, other: Expr | Scalar) -> Expr:
+        """Compare for inequality, treating two nulls as equal."""
+        return self._binary("ne_missing", other)
 
     def lt(self, other: Expr | Scalar) -> Expr:
         """Build a less-than comparison."""
@@ -302,6 +318,12 @@ class Expr:
 
     def __rtruediv__(self, other: Scalar) -> Expr:
         return lit(other).__truediv__(self)
+
+    def __rfloordiv__(self, other: Scalar) -> Expr:
+        return lit(other).__floordiv__(self)
+
+    def __rmod__(self, other: Scalar) -> Expr:
+        return lit(other).__mod__(self)
 
     def approx_n_unique(self) -> Expr:
         return Expr("approx_n_unique", self)

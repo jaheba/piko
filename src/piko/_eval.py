@@ -42,8 +42,9 @@ _COMPARISONS = {
     "gt": lambda left, right: left > right,
     "ge": lambda left, right: left >= right,
 }
+_NULL_EQUALITY = {"eq_missing": "eq", "ne_missing": "ne"}
 _REVERSED_ORDER = {"lt": "gt", "le": "ge", "gt": "lt", "ge": "le"}
-_ARITHMETIC = ("add", "sub", "mul", "div")
+_ARITHMETIC = ("add", "sub", "mul", "div", "floordiv", "mod")
 
 # All-null columns can participate in arithmetic and numeric reductions.
 _NUMERIC = ("Int64", "Float64", "Null")
@@ -51,46 +52,43 @@ _NUMERIC = ("Int64", "Float64", "Null")
 
 def _binary_type(op: str, left: str, right: str) -> str:
     """Resolve the result dtype or reject incompatible operand dtypes."""
-    if (
-        op == "sub"
-        and left == right
-        and left in ("Date", "Datetime", "Duration")
-    ):
-        return "Duration"
-    if (
-        op in ("add", "sub")
-        and left in ("Date", "Datetime", "Duration")
-        and right == "Duration"
-    ):
-        return left
-    if op == "add" and left == "Duration" and right in ("Date", "Datetime"):
-        return right
+    if op in _ARITHMETIC:
+        return _arithmetic_type(op, left, right)
     if op in ("and", "or"):
         if left in ("Boolean", "Null") and right in ("Boolean", "Null"):
             return "Boolean"
-    elif op in _COMPARISONS:
+    elif op in _COMPARISONS or op in _NULL_EQUALITY:
+        numeric = _NUMERIC_TYPES if op in _NULL_EQUALITY else _NUMERIC
         compatible = (
             left == right
             or "Null" in (left, right)
-            or (left in _NUMERIC and right in _NUMERIC)
+            or (left in numeric and right in numeric)
         )
         # Ordering predicates operate on scalars. Lists support equality.
         if compatible and (
-            op in ("eq", "ne") or (left in _DTYPES and right in _DTYPES)
+            op in ("eq", "ne")
+            or op in _NULL_EQUALITY
+            or (left in _DTYPES and right in _DTYPES)
         ):
             return "Boolean"
-    elif op in _ARITHMETIC and left in _NUMERIC and right in _NUMERIC:
-        if op == "div" or "Float64" in (left, right):
-            return "Float64"
-        if "Int64" in (left, right):
-            return "Int64"
-        return "Null"
     raise TypeError(f"cannot apply {op} to {left} and {right}")
 
 
 def _comparison(
     op: str, left_type: str, right_type: str
 ) -> Callable[[Cell, Cell], bool]:
+    if op in _NULL_EQUALITY:
+        ordinary = _NULL_EQUALITY[op]
+        compare_values = _comparison(ordinary, left_type, right_type)
+
+        def compare_nullable(left: Cell, right: Cell) -> bool:
+            if left is None or right is None:
+                both_null = left is None and right is None
+                return both_null if ordinary == "eq" else not both_null
+            return compare_values(left, right)
+
+        return compare_nullable
+
     compare = _COMPARISONS[op]
     if left_type == right_type == "Datetime":
         return lambda left, right: compare(
@@ -140,8 +138,6 @@ def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
         result = left - right  # type: ignore
     elif op == "mul":
         result = left * right  # type: ignore
-    elif op == "div":
-        return left / right  # type: ignore
     elif op == "and":
         return left and right
     else:
@@ -152,14 +148,16 @@ def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
     return result
 
 
-def _eager_arithmetic_type(op: str, left: str, right: str) -> str:
-    """Resolve the output type for arithmetic on materialized columns."""
+def _arithmetic_type(
+    op: str, left: str, right: str, *, coerce_text: bool = False
+) -> str:
+    """Resolve the output type shared by grouped, row, and eager arithmetic."""
     if "Null" in (left, right):
         dtype = right if left == "Null" else left
         if dtype == "Null":
-            return dtype
+            return "Float64" if op == "div" else dtype
         if _is_list(dtype):
-            inner = _eager_arithmetic_type(op, dtype[5:-1], "Null")
+            inner = _arithmetic_type(op, dtype[5:-1], "Null")
             return f"List({inner})"
         if dtype in _NUMERIC_TYPES or op == "add":
             if op == "div" and dtype in _NUMERIC_TYPES:
@@ -170,23 +168,41 @@ def _eager_arithmetic_type(op: str, left: str, right: str) -> str:
         # Lists pair numeric elements within each row.
         numeric = (*_NUMERIC_TYPES, "Null")
         if left[5:-1] in numeric and right[5:-1] in numeric:
-            inner = _eager_arithmetic_type(op, left[5:-1], right[5:-1])
+            inner = _arithmetic_type(op, left[5:-1], right[5:-1])
             return f"List({inner})"
     if left in _NUMERIC_TYPES and right in _NUMERIC_TYPES:
-        if op != "add" and left == right == "Boolean":
+        if op not in ("add", "div") and left == right == "Boolean":
             raise TypeError(f"cannot apply {op} to two Boolean columns")
         return (
             "Float64" if op == "div" or "Float64" in (left, right) else "Int64"
         )
-    text_operands = (*_NUMERIC_TYPES, "String")
     if (
         op == "add"
         and "String" in (left, right)
-        and left in text_operands
-        and right in text_operands
+        and (
+            left == right
+            or (
+                coerce_text
+                and any(dtype in _NUMERIC_TYPES for dtype in (left, right))
+            )
+        )
     ):
         return "String"
-    return _binary_type(op, left, right)
+    if (
+        op == "sub"
+        and left == right
+        and left in ("Date", "Datetime", "Duration")
+    ):
+        return "Duration"
+    if (
+        op in ("add", "sub")
+        and left in ("Date", "Datetime", "Duration")
+        and right == "Duration"
+    ):
+        return left
+    if op == "add" and left == "Duration" and right in ("Date", "Datetime"):
+        return right
+    raise TypeError(f"cannot apply {op} to {left} and {right}")
 
 
 def _float_quotient(left, right):
@@ -229,6 +245,10 @@ def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
 
 
 def _eager_column(op, left, left_type, right, right_type):
+    if op in _NULL_EQUALITY:
+        _binary_type(op, left_type, right_type)
+        compare = _comparison(op, left_type, right_type)
+        return "Boolean", [compare(a, b) for a, b in zip(left, right)]
     if op in _COMPARISONS:
         # Eager comparisons use the same total ordering and nulls as expressions.
         if left_type not in _NUMERIC_TYPES or right_type not in _NUMERIC_TYPES:
@@ -241,12 +261,9 @@ def _eager_column(op, left, left_type, right, right_type):
     if op in ("and", "or"):
         dtype = _binary_type(op, left_type, right_type)
         return dtype, [_binary(op, a, b) for a, b in zip(left, right)]
-    dtype = _eager_arithmetic_type(op, left_type, right_type)
-    if dtype in ("Int64", "Float64") and op in ("add", "sub", "mul"):
-        return dtype, _arithmetic_column(op, left, right, dtype)
-    return dtype, [
-        _eager_arithmetic(op, a, b, dtype) for a, b in zip(left, right)
-    ]
+    # Eager addition has historically accepted mixed text and numeric data.
+    dtype = _arithmetic_type(op, left_type, right_type, coerce_text=True)
+    return dtype, _arithmetic_column(op, left, right, dtype)
 
 
 def _reduce(
@@ -619,18 +636,26 @@ def _compile(
     left_type, left = _compile(cast(Expr, args[0]), schema, grouped)
     right_type, right = _compile(cast(Expr, args[1]), schema, grouped)
     dtype = _binary_type(op, left_type, right_type)
-    if op in _COMPARISONS:
+    if op in _COMPARISONS or op in _NULL_EQUALITY:
         comparison = _comparison(op, left_type, right_type)
+        propagate_null = op not in _NULL_EQUALITY
 
         def compare(columns: Columns, row: int | _Rows) -> bool | None:
             # Evaluate both operands so nulls do not suppress operand errors.
             left_value = left(columns, row)
             right_value = right(columns, row)
-            if left_value is None or right_value is None:
+            if propagate_null and (left_value is None or right_value is None):
                 return None
             return comparison(left_value, right_value)
 
         return dtype, compare
+
+    if op in ("div", "floordiv", "mod") or (
+        op in _ARITHMETIC and (dtype == "String" or _is_list(dtype))
+    ):
+        return dtype, lambda columns, row: _eager_arithmetic(
+            op, left(columns, row), right(columns, row), dtype
+        )
 
     return dtype, lambda columns, row: _binary(
         op,
@@ -728,23 +753,30 @@ def _filter_indices(
     return [i for i in range(height) if read(columns, i) is True]
 
 
-def _numeric_operand(
+def _column_operand(
     expr: Expr, columns: Columns, height: int
-) -> Iterable[int | float | None]:
+) -> Iterable[Cell]:
     # Compilation has already validated each column reference and literal.
     if expr._op == "col":
         name = cast(str, expr._args[0])
-        return cast("list[int | float | None]", columns[name])
-    return repeat(cast("int | float | None", expr._args[0]), height)
+        return columns[name]
+    return repeat(cast("Cell", expr._args[0]), height)
 
 
 def _arithmetic_column(
     op: str,
-    left: Iterable[int | float | None],
-    right: Iterable[int | float | None],
+    left: Iterable[Cell],
+    right: Iterable[Cell],
     dtype: str,
 ) -> list[Cell]:
     pairs = zip(left, right)
+    if (
+        dtype in ("String", "Null")
+        or _is_list(dtype)
+        or op in ("floordiv", "mod")
+    ):
+        return [_eager_arithmetic(op, a, b, dtype) for a, b in pairs]
+
     values: list[Cell]
     if op == "add":
         values = [
@@ -766,7 +798,11 @@ def _arithmetic_column(
         ]
     else:
         return [
-            a / b if a is not None and b is not None else None
+            None
+            if a is None or b is None
+            else a / b
+            if b
+            else _float_quotient(a, b)
             for a, b in pairs
         ]
 
@@ -792,8 +828,8 @@ def _evaluate_column(
         if left._op in ("col", "lit") and right._op in ("col", "lit"):
             values = _arithmetic_column(
                 op,
-                _numeric_operand(left, columns, height),
-                _numeric_operand(right, columns, height),
+                _column_operand(left, columns, height),
+                _column_operand(right, columns, height),
                 dtype,
             )
             return dtype, values
