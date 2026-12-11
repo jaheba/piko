@@ -328,6 +328,21 @@ def test_frame_arithmetic_result_schema(piko, polars, operation):
     ]
 
 
+@pytest.mark.parametrize("fmt", ["csv", "json", "ndjson"])
+def test_text_writers_export_utf8_paths(piko, polars, tmp_path, fmt):
+    columns = {"team": ["Île", "東京"], "n": [2, None]}
+    expected = [("Île", 2), ("東京", None)]
+    for api in (piko, polars):
+        destination = tmp_path / f"{api.__name__}.{fmt}"
+        frame = api.DataFrame(columns)
+        assert getattr(frame, f"write_{fmt}")(destination) is None
+        assert "東京" in destination.read_text(encoding="utf-8")
+        for reader in (piko, polars):
+            assert (
+                getattr(reader, f"read_{fmt}")(destination).rows() == expected
+            )
+
+
 @pytest.mark.parametrize("op", ["eq", "ne", "lt", "le", "gt", "ge"])
 def test_series_operator_filters_rows_with_nulls_and_nan(piko, polars, op):
     def compute(api):

@@ -557,7 +557,8 @@ it returns text when no destination is supplied.
 
 `write_csv(file=None, *, include_header=True, separator=",")` accepts scalar
 columns. `write_json(file=None)` writes row records. Both return text if
-`file` is omitted, or write to a path or text stream.
+`file` is omitted, or write to a path or text stream. Paths receive UTF-8
+bytes and can refer to a writable Monty mount.
 
 ## Expressions
 

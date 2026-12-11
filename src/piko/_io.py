@@ -37,7 +37,8 @@ def _write(text, file):
     if hasattr(file, "write"):
         file.write(text)
     else:
-        Path(file).write_text(text, encoding="utf-8")
+        # Monty's mounted write_text does not accept an encoding keyword.
+        Path(file).write_bytes(text.encode("utf-8"))
     return None
 
 

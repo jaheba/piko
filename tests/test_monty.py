@@ -29,6 +29,27 @@ def monty():
         yield pool, [source, tests, examples]
 
 
+def test_mounted_writers_round_trip_unicode(monty, tmp_path):
+    runtime = pytest.importorskip("pydantic_monty")
+    pool, mounts = monty
+    with (
+        runtime.MountDir(
+            host_path=tmp_path, virtual_path="/exports", mode="overlay"
+        ) as exports,
+        pool.checkout() as session,
+    ):
+        session.feed_run(
+            "import piko as pk\n"
+            "from pathlib import Path\n"
+            'frame = pk.DataFrame({"team": ["Île", "東京"], "n": [2, None]})\n'
+            'for fmt in ("csv", "json", "ndjson"):\n'
+            '    path = Path("/exports/teams." + fmt)\n'
+            '    assert getattr(frame, "write_" + fmt)(path) is None\n'
+            '    assert getattr(pk, "read_" + fmt)(path).rows() == frame.rows()',
+            mount=[*mounts, exports],
+        )
+
+
 @pytest.mark.parametrize(
     ("module", "name"),
     [
