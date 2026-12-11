@@ -412,3 +412,17 @@ def test_validation(piko):
         frame.sort("a", descending=[True, False])
     with pytest.raises(TypeError, match="nulls_last must be a bool"):
         frame.sort("a", nulls_last=[1])
+
+
+def test_public_frame_annotations_resolve(piko):
+    from typing import get_type_hints
+
+    assert get_type_hints(piko.from_dicts)["return"] is piko.DataFrame
+    assert (
+        get_type_hints(piko.concat)["return"] == piko.DataFrame | piko.Series
+    )
+    assert get_type_hints(piko.DataFrame.group_by)["return"] is piko.GroupBy
+    frame = piko.DataFrame({"n": [1]})
+    assert get_type_hints(frame.rolling)["return"] is type(
+        frame.rolling("n", period="1i")
+    )

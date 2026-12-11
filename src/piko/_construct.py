@@ -1,12 +1,8 @@
 """Normalize column, row and record inputs for eager frames."""
 
-from typing import TYPE_CHECKING
-
+import piko
 from piko._schema import Columns, Value, _input_column, _name, _valid_dtype
 from piko._series import Series
-
-if TYPE_CHECKING:
-    from piko._frame import DataFrame
 
 
 def _constructor_schema(schema):
@@ -123,7 +119,7 @@ def _constructor_columns(data, names, orient, *, match_names):
 
 def from_dicts(
     records: list[dict[str, Value]], *, schema: dict[str, str] | None = None
-) -> DataFrame:
+) -> piko.DataFrame:
     """Build a frame from row dictionaries, filling missing fields with null.
 
     Inferred columns follow first appearance. An explicit schema fixes column

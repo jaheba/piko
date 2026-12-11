@@ -5,8 +5,9 @@ from itertools import repeat, zip_longest
 from math import isnan
 
 # Monty exposes iterable and iterator types through typing.
-from typing import TYPE_CHECKING, Iterable, Iterator, Literal, cast  # noqa: UP035
+from typing import Iterable, Iterator, Literal, cast  # noqa: UP035
 
+import piko
 from piko import _reshape, _time
 from piko._concat import _concat_horizontal, concat
 from piko._construct import (
@@ -14,9 +15,6 @@ from piko._construct import (
     _constructor_schema,
     _constructor_sequence,
 )
-
-if TYPE_CHECKING:
-    from piko._group import GroupBy, _WindowGroupBy
 from piko._equality import _equal_columns
 from piko._eval import (
     _eager_column,
@@ -1448,7 +1446,7 @@ class DataFrame:
         *columns: _ExpressionArg,
         maintain_order: bool = False,
         **named_keys: Expr | Scalar,
-    ) -> GroupBy:
+    ) -> piko.GroupBy:
         """Group by column names, keeping groups in first-seen order."""
         if not isinstance(maintain_order, bool):
             raise TypeError("maintain_order must be a bool")
@@ -1533,7 +1531,7 @@ class DataFrame:
         label: str = "left",
         group_by: _ExpressionArg | None = None,
         start_by: str = "window",
-    ) -> _WindowGroupBy:
+    ) -> piko._group._WindowGroupBy:
         """Group sorted observations into fixed or calendar windows."""
         return self._window_group_by(
             index_column,
@@ -1552,7 +1550,7 @@ class DataFrame:
         offset: str | timedelta | None = None,
         closed: str = "right",
         group_by: _ExpressionArg | None = None,
-    ) -> _WindowGroupBy:
+    ) -> piko._group._WindowGroupBy:
         """Create a trailing window for each observation of a sorted index."""
         return self._window_group_by(
             index_column,

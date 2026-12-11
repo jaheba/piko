@@ -1,13 +1,10 @@
 """Stack and align eager frames and series."""
 
-from typing import TYPE_CHECKING, Iterable, Literal  # noqa: UP035
+from typing import Iterable, Literal  # noqa: UP035
 
+import piko
 from piko._schema import Columns, _promote_cell, _relaxed_type
 from piko._series import Series, _series
-
-if TYPE_CHECKING:
-    from piko._frame import DataFrame
-
 
 _ConcatHow = Literal[
     "vertical",
@@ -33,8 +30,8 @@ _ALIGN_MODES = {
 
 
 def _concat_horizontal(
-    items: Iterable[DataFrame], *, extend: bool
-) -> DataFrame:
+    items: Iterable[piko.DataFrame], *, extend: bool
+) -> piko.DataFrame:
     from piko._frame import DataFrame, _frame
 
     columns: Columns = {}
@@ -108,11 +105,11 @@ def _concat_align(batches, how):
 
 
 def concat(
-    items: Iterable[DataFrame] | Iterable[Series] | None = None,
+    items: Iterable[piko.DataFrame] | Iterable[Series] | None = None,
     *,
     how: _ConcatHow = "vertical",
-    frames: Iterable[DataFrame] | Iterable[Series] | None = None,
-) -> DataFrame | Series:
+    frames: Iterable[piko.DataFrame] | Iterable[Series] | None = None,
+) -> piko.DataFrame | Series:
     """Stack or align a non-empty iterable of DataFrames or Series."""
     from piko._frame import DataFrame, _frame
 
