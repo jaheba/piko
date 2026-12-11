@@ -173,6 +173,36 @@ def _range_pairs(points, lower, upper, left_closed, right_closed, key, swap):
     return [i for i, _ in pairs], [j for _, j in pairs]
 
 
+def _indexed_join_indices(predicate, left, right, schema):
+    # Reuse the equality join index for one or more cross-frame equalities.
+    pending = [predicate]
+    left_keys, right_keys = [], []
+    while pending:
+        node = pending.pop()
+        if node._op == "and":
+            pending.extend(node._args)
+            continue
+        if node._op != "eq" or any(arg._op != "col" for arg in node._args):
+            break
+        a, b = (arg._args[0] for arg in node._args)
+        if a in right:
+            a, b = b, a
+        if a not in left or b not in right or schema[a] != schema[b]:
+            break
+        left_keys.append(left[a])
+        right_keys.append(right[b])
+    else:
+        return _join_indices(
+            left_keys,
+            right_keys,
+            how="inner",
+            validate="m:m",
+            nulls_equal=False,
+            maintain_order="left",
+        )
+    return _range_join_indices(predicate, left, right, schema)
+
+
 def _range_join_indices(predicate, left, right, schema):
     """Return pairs for one point column and two bounds on the other side."""
     comparisons = _range_comparisons(predicate)

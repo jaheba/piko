@@ -1395,3 +1395,16 @@ def test_equality_keeps_temporal_units_and_large_integers_exact(piko):
     )
     assert not piko.Series([2**53 + 1]).equals(piko.Series([float(2**53)]))
     assert not piko.from_dicts([{}]).equals(piko.DataFrame({}))
+
+
+def test_join_where_compound_equality_preserves_pair_order(piko):
+    left = piko.DataFrame({"k": [2, 1, None, 2], "x": [[1], [], [], [1]]})
+    right = piko.DataFrame({"k": [1, 2, None, 2], "y": [[], [1], [], [1]]})
+    keys = piko.col("k_right").eq(piko.col("k"))
+    lists = piko.col("x").eq(piko.col("y"))
+    result = left.join_where(right, keys, lists)
+    assert result.height == 5
+    assert (
+        result.rows()
+        == left.join(right, how="cross").filter(keys, lists).rows()
+    )

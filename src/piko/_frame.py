@@ -43,10 +43,10 @@ from piko._join import (
     JoinValidation,
     _asof_indices,
     _asof_tolerance,
+    _indexed_join_indices,
     _join_indices,
     _join_keys,
     _predicate_join_indices,
-    _range_join_indices,
 )
 from piko._order import _extreme_indices, _sort_indices
 from piko._positions import (
@@ -1891,7 +1891,7 @@ class DataFrame:
 
         right_names = list(template._columns)[len(self._columns) :]
         right = dict(zip(right_names, other._columns.values()))
-        pairs = _range_join_indices(
+        pairs = _indexed_join_indices(
             predicate, self._columns, right, template._schema
         )
         if pairs is None:
