@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 _DAY = 86_400_000_000
 _EPOCH = date(1970, 1, 1)
+_UTC = timezone.utc  # noqa: UP017 - Monty 1.7 lacks datetime.UTC.
 _MONDAY = date(1970, 1, 5)
 _WEEKDAYS = (
     "monday",
@@ -37,6 +38,39 @@ def _micros(duration: timedelta) -> int:
 
 def _midnight(value: date, tz=None) -> datetime:
     return datetime(value.year, value.month, value.day, tzinfo=tz)
+
+
+def _temporal_number(value, dtype):
+    if dtype == "Date":
+        return (value - _EPOCH).days
+    if dtype == "Datetime":
+        tz = None if value.tzinfo is None else _UTC
+        value -= _midnight(_EPOCH, tz)
+    return _micros(value)
+
+
+def _from_temporal_number(number, dtype):
+    if dtype == "Date":
+        return _EPOCH + timedelta(days=number)
+    duration = timedelta(microseconds=number)
+    return duration if dtype == "Duration" else _midnight(_EPOCH) + duration
+
+
+def _parse_iso_temporal(text, dtype):
+    if re.fullmatch(r"[+-]?[0-9]+", text):
+        # Reject epoch strings before Monty's ISO parser can interpret them
+        # as seconds or milliseconds. Preserve the compact ISO date form.
+        if len(text) != 8 or text.startswith(("+", "-")):
+            raise ValueError(f"invalid ISO date {text!r}")
+        year, month, day = int(text[:4]), int(text[4:6]), int(text[6:])
+        if dtype == "Date":
+            return date(year, month, day)
+        return datetime(year, month, day)
+    return (
+        date.fromisoformat(text)
+        if dtype == "Date"
+        else datetime.fromisoformat(text)
+    )
 
 
 def _month_number(value: date) -> int:

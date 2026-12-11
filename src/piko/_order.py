@@ -1,7 +1,7 @@
 """Stable ordering of row indices for frames, expressions, and windows."""
 
 from collections import deque
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from math import isnan, sqrt
 from typing import Callable, cast  # noqa: UP035
 
@@ -19,7 +19,7 @@ from piko._schema import (
     _scalar_order_key,
 )
 
-_UTC = timezone.utc  # noqa: UP017 - Monty 1.7 lacks datetime.UTC.
+from piko._time import _UTC, _temporal_number
 
 
 def _sort_key(
@@ -166,17 +166,6 @@ def _fill_strategy(dtype, values, strategy, limit):
                 choose = min if strategy == "min" else max
                 fill = choose(ordered or present, key=_order_key)
     return dtype, [fill if value is None else value for value in values]
-
-
-def _temporal_number(value, dtype):
-    if dtype == "Date":
-        return (value - date(1970, 1, 1)).days
-    if dtype == "Datetime":
-        tz = None if value.tzinfo is None else _UTC
-        value = value - datetime(1970, 1, 1, tzinfo=tz)
-    return (
-        value.days * 86_400 + value.seconds
-    ) * 1_000_000 + value.microseconds
 
 
 def _changes(expr, dtype, values, offsets, *, schema_only):

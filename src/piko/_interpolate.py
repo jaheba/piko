@@ -3,8 +3,7 @@
 from datetime import timedelta
 from math import isfinite
 
-from piko._order import _temporal_number
-from piko._time import _micros
+from piko._time import _micros, _temporal_number
 
 _NUMBERS = ("Int64", "Float64")
 _TEMPORAL = ("Date", "Datetime", "Duration")

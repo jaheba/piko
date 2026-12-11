@@ -681,10 +681,17 @@ Int64 and raise on overflow. These methods are also available on Series.
 | `expr.list` | `len`, `contains`, `get`, `first`, `last`, `slice`, `head`, `tail`, `concat`, `sum`, `min`, `max`, `eval`, and `filter`. |
 
 Date parsing accepts ISO input or an explicit Python format string.
+Plain numeric strings are not Unix timestamps. An eight-digit
+`YYYYMMDD` string is accepted as an ISO date. To convert an epoch number,
+cast a numeric column to the temporal dtype. Date uses days since
+1970-01-01. Datetime uses microseconds since the Unix epoch, and Duration
+uses elapsed microseconds. Cast those types to Int64 to get the corresponding
+integer units. A timezone-aware Datetime is measured from the UTC epoch.
 List min and max skip nulls and prefer observed numbers over NaNs. Nested
 list and struct elements use the same ordering as dataframe sorting.
 `strict=False` returns null for invalid text. Subtracting two dates or
-datetimes produces a Duration. Piko uses Python's temporal precision.
+datetimes produces a Duration. Applying a Duration to a Date floors the signed
+offset to whole days. Piko uses Python's temporal precision.
 
 `dt.truncate(every)` rounds down to the beginning of a bucket and preserves
 the Date or Datetime dtype. For example, `"1d"` starts at midnight, `"1w"`

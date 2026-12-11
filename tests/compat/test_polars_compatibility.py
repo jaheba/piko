@@ -132,6 +132,14 @@ def test_csv_large_identifiers_remain_distinct(piko, polars):
     )
 
 
+def test_datetime_casts_use_microseconds_from_the_epoch(piko, polars):
+    def convert(api):
+        frame = api.DataFrame({"n": [-1, 0, 1, 86_400_000_000, None]})
+        return frame.select(api.col("n").cast(api.Datetime, strict=False))
+
+    assert convert(piko).rows() == convert(polars).rows()
+
+
 def test_float_predicates_match_polars_for_every_pair(piko, polars):
     domain = [
         None,

@@ -1,7 +1,7 @@
 """Typed element-wise cleaning, string, temporal, and list operations."""
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from math import isnan
 
 from piko._expr import _HORIZONTAL, _output_name
@@ -22,6 +22,13 @@ from piko._schema import (
     _text_value,
     _valid_dtype,
 )
+from piko._time import (
+    _from_temporal_number,
+    _parse_iso_temporal,
+    _temporal_number,
+)
+
+_TEMPORAL = ("Date", "Datetime", "Duration")
 
 
 def _cast(value, dtype):
@@ -43,7 +50,12 @@ def _cast(value, dtype):
         }
     if isinstance(value, (list, tuple, dict)):
         raise TypeError(f"cannot cast nested value to {dtype}")
-    _scalar_type(value)
+    source = _scalar_type(value)
+    if source in _TEMPORAL and dtype in ("Int64", "Float64"):
+        number = _temporal_number(value, source)
+        return _check_int(number) if dtype == "Int64" else float(number)
+    if source in _NUMERIC_TYPES and dtype in _TEMPORAL:
+        return _from_temporal_number(_check_int(int(value)), dtype)
     if dtype == "String":
         return str(value).lower() if isinstance(value, bool) else str(value)
     if dtype == "Int64":
@@ -54,18 +66,14 @@ def _cast(value, dtype):
         if isinstance(value, str):
             raise ValueError("cannot cast String to Boolean")
         return bool(value)
-    if dtype == "Date":
-        if isinstance(value, datetime):
-            return value.date()
-        return value if isinstance(value, date) else date.fromisoformat(value)
-    if dtype == "Datetime":
-        return (
-            value
-            if isinstance(value, datetime)
-            else datetime.fromisoformat(str(value))
-        )
-    if _scalar_type(value) == dtype:
+    if source == dtype:
         return value
+    if dtype == "Date" and source == "Datetime":
+        return value.date()
+    if dtype == "Datetime" and source == "Date":
+        return datetime(value.year, value.month, value.day)
+    if source == "String" and dtype in ("Date", "Datetime"):
+        return _parse_iso_temporal(value, dtype)
     raise ValueError(f"cannot cast value to {dtype}")
 
 

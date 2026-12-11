@@ -1715,6 +1715,65 @@ def test_account_balance_cleaning_and_rolling_pipeline(pk):
     ]
 
 
+def test_temporal_casts_use_explicit_epoch_units(pk):
+    from datetime import date, datetime, timedelta
+
+    frame = pk.DataFrame({"n": [-1, 0, 1, None]})
+    n = pk.col("n")
+    converted = frame.select(
+        day=n.cast(pk.Date),
+        instant=n.cast(pk.Datetime),
+        elapsed=n.cast(pk.Duration),
+    )
+    assert converted.rows()[0] == (
+        date(1969, 12, 31),
+        datetime(1969, 12, 31, 23, 59, 59, 999999),
+        timedelta(microseconds=-1),
+    )
+    assert converted.cast(pk.Int64).rows() == [
+        (-1, -1, -1),
+        (0, 0, 0),
+        (1, 1, 1),
+        (None, None, None),
+    ]
+    assert pk.Series([86_400_000_000]).cast(pk.Datetime)[0] == datetime(
+        1970, 1, 2
+    )
+
+
+def test_iso_temporal_parsing_does_not_infer_epoch_units(piko):
+    from datetime import date, datetime
+
+    frame = piko.DataFrame({"x": ["0", "86400000000", "20240229"]})
+    x = piko.col("x")
+    assert frame.select(
+        day=x.cast(piko.Date, strict=False),
+        instant=x.str.to_datetime(strict=False),
+    ).rows() == [
+        (None, None),
+        (None, None),
+        (date(2024, 2, 29), datetime(2024, 2, 29)),
+    ]
+    assert "ISO date" in error_message(
+        ValueError,
+        lambda: piko.read_csv(
+            b"x\n86400000000\n", schema={"x": piko.Datetime}
+        ),
+    )
+
+
+def test_date_subtraction_floors_the_signed_offset(pk):
+    from datetime import date, timedelta
+
+    frame = pk.DataFrame({"day": [date(2025, 2, 1), None]})
+    day = pk.col("day")
+    hour = timedelta(hours=1)
+    assert frame.select(early=day - hour, late=day - (-hour)).rows() == [
+        (date(2025, 1, 31), date(2025, 2, 1)),
+        (None, None),
+    ]
+
+
 def test_calendar_truncation_preserves_date_and_fixed_offset_datetime(pk):
     from datetime import date, datetime, timedelta, timezone
 

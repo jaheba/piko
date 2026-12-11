@@ -1,5 +1,6 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
+from datetime import date, timedelta
 from itertools import repeat
 from math import ceil, copysign, floor, isfinite, isnan, sqrt
 
@@ -123,6 +124,10 @@ def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
     if op == "add":
         result = left + right  # type: ignore
     elif op == "sub":
+        if type(left) is date and isinstance(right, timedelta):
+            # Floor the signed offset at midnight, including fractional days.
+            days = -right.days - bool(right.seconds or right.microseconds)
+            return left + timedelta(days=days)
         result = left - right  # type: ignore
     elif op == "mul":
         result = left * right  # type: ignore
@@ -741,6 +746,9 @@ def _arithmetic_column(
             for a, b in pairs
         ]
     elif op == "sub":
+        if dtype == "Date":
+            # Date subtraction needs the same midnight rule as grouped reads.
+            return [_binary(op, a, b) for a, b in pairs]
         values = [
             a - b if a is not None and b is not None else None
             for a, b in pairs
