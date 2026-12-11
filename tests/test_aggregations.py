@@ -1203,3 +1203,29 @@ def test_rolling_quantiles_retain_ties_and_reset_across_gaps(pk):
         3,
     ]
     assert result["upper"].to_list() == [9, 9, 9, 9, 9, 8, 8, None, None, 3]
+
+
+def test_duplicate_rolling_timestamps_share_scalar_and_list_results(pk):
+    f = pk.DataFrame(
+        {
+            "g": ["a", "b", "a", "a", "b", "a"],
+            "t": [1, 1, 1, 2, 1, 2],
+            "x": [4, 10, 2, 8, 20, None],
+        }
+    )
+    result = (
+        f.rolling("t", period="1i", group_by="g")
+        .agg(
+            mean=pk.col("x").mean(),
+            ordered=pk.col("x").sort(),
+        )
+        .sort(["g", "t"])
+    )
+    assert result.rows() == [
+        ("a", 1, 3.0, [2, 4]),
+        ("a", 1, 3.0, [2, 4]),
+        ("a", 2, 8.0, [None, 8]),
+        ("a", 2, 8.0, [None, 8]),
+        ("b", 1, 15.0, [10, 20]),
+        ("b", 1, 15.0, [10, 20]),
+    ]

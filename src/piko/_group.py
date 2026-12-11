@@ -91,13 +91,20 @@ def _aggregate_groups(
     for name in schema:
         if name not in data:
             data[name] = []
-    for rows in groups:
-        for name, read in readers.items():
-            data[name].append(read(source, rows))
-    if vector_exprs:
-        inputs = _partition_inputs(vector_exprs.values(), source)
-        # A real empty window emits a result. A dummy partition only infers types.
-        for rows in groups if groups else ([],):
+    inputs = _partition_inputs(vector_exprs.values(), source)
+    previous = None
+    # A dummy partition only infers types. An actual empty window emits a result.
+    for rows in groups if groups else ([],):
+        if window is not None and rows == previous:
+            # Duplicate timestamps often select the same range of source rows.
+            for name, _ in expressions:
+                data[name].append(data[name][-1])
+            continue
+        previous = rows
+        if groups:
+            for name, read in readers.items():
+                data[name].append(read(source, rows))
+        if vector_exprs:
             subset = {
                 name: [values[i] for i in rows] for name, values in inputs
             }
