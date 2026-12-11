@@ -17,6 +17,7 @@ from piko._schema import (
     _input_column,
     _is_list,
     _is_struct,
+    _iter_column_rows,
     _name,
     _struct_fields,
     _valid_dtype,
@@ -456,13 +457,19 @@ def write_csv(frame, file, include_header, separator):
     quoted = csv.writer(buffer, delimiter=separator, quoting=csv.QUOTE_NOTNULL)
     if include_header:
         writer.writerow(frame._columns)
-    for row in frame.iter_rows():
+    columns = [
+        map(_csv_value, values)
+        if frame._schema[name] in (Boolean, "Datetime")
+        else values
+        for name, values in frame._columns.items()
+    ]
+    for row in _iter_column_rows(columns, frame._height):
         # Quoted empty strings must remain distinguishable from unquoted nulls.
         if row == (None,):
             writer.writerow([])
             continue
         row_writer = quoted if "" in row else writer
-        row_writer.writerow([_csv_value(v) for v in row])
+        row_writer.writerow(row)
     return _write("".join(buffer.parts), file)
 
 

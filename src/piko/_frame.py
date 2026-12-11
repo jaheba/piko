@@ -73,6 +73,7 @@ from piko._schema import (
     _group_rows,
     _input_column,
     _is_struct,
+    _iter_column_rows,
     _name,
     _row_keys,
     _scalar_type,
@@ -832,24 +833,21 @@ class DataFrame:
         self, *, named: bool = False
     ) -> Iterator[tuple[Value, ...] | dict[str, Value]]:
         """Export each row on demand as a tuple or a named dictionary."""
-        indices = range(self._height)
-        # Map stays lazy on Monty, where a generator expression is eager.
+        columns = [
+            map(_export_cell, values)
+            if self._schema[name].startswith(("List(", "Struct("))
+            else values
+            for name, values in self._columns.items()
+        ]
+        rows = _iter_column_rows(columns, self._height)
         if named:
-            items = tuple(self._columns.items())
+            names = tuple(self._columns)
 
-            def export_named(row: int) -> dict[str, Value]:
-                return {
-                    name: _export_cell(values[row]) for name, values in items
-                }
+            def named_row(row):
+                return dict(zip(names, row))
 
-            return map(export_named, indices)
-
-        columns = tuple(self._columns.values())
-
-        def export_row(row: int) -> tuple[Value, ...]:
-            return tuple(_export_cell(values[row]) for values in columns)
-
-        return map(export_row, indices)
+            return map(named_row, rows)
+        return rows
 
     def drop_nulls(self, subset=None):
         names = (

@@ -109,6 +109,9 @@ def test_iter_rows_exports_values_on_demand(piko):
         def __init__(self):
             self.reads = []
 
+        def __iter__(self):
+            return map(self.__getitem__, range(2))
+
         def __getitem__(self, row):
             self.reads.append(row)
             return row + 1

@@ -89,6 +89,13 @@ def Struct(fields: dict[str, str]) -> str:
     )
 
 
+def _iter_column_rows(columns, height):
+    # Monty eagerly materializes zip. A multi-argument map stays lazy on both runtimes.
+    return (
+        map(lambda *cells: cells, *columns) if columns else repeat((), height)
+    )
+
+
 def _export_cell(value: Cell) -> Value:
     if isinstance(value, tuple):
         return [_export_cell(item) for item in value]
