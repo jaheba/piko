@@ -1,5 +1,7 @@
 """Grouped reductions and reusable time-window aggregation plans."""
 
+from collections import Counter, deque
+
 from piko._eval import _compile_group, _Reader
 from piko._expr import (
     _REDUCTIONS,
@@ -12,7 +14,6 @@ from piko._expr import (
     _QuantileMethod,
     _validate_group_quantiles,
 )
-from piko._expr import len as row_count
 from piko._frame import (
     DataFrame,
     _ColumnExpr,
@@ -21,7 +22,15 @@ from piko._frame import (
     _expressions,
     _frame,
 )
-from piko._schema import Null, Scalar, _group_rows, _name
+from piko._schema import (
+    _DIRECT_KEY_TYPES,
+    Int64,
+    Null,
+    Scalar,
+    _group_rows,
+    _name,
+    _row_keys,
+)
 from piko._vector import (
     _partition_inputs,
     _scalar,
@@ -206,12 +215,18 @@ class GroupBy:
     def _slice_groups(self, n, tail):
         if type(n) is not int or n < 0:
             raise ValueError("group head/tail requires a non-negative integer")
-        groups = _group_rows(self._key_data, self._frame._height)
-        rows = [
-            i
-            for group in groups
-            for i in (group[-n:] if tail and n else group[:n])
-        ]
+        n = min(n, self._frame._height)
+        groups = {}
+        if n:
+            for i, key in enumerate(
+                _row_keys(self._key_data, self._frame._height)
+            ):
+                group = groups.get(key)
+                if group is None:
+                    group = groups[key] = deque(maxlen=n) if tail else []
+                if tail or len(group) < n:
+                    group.append(i)
+        rows = [i for group in groups.values() for i in group]
         # Group keys lead the output and computed keys replace homonymous inputs.
         columns = {
             name: values
@@ -272,4 +287,27 @@ class GroupBy:
 
     def len(self, name: str | None = None) -> DataFrame:
         """Return the number of rows in each group."""
-        return self.agg(row_count().alias("len" if name is None else name))
+        name = _name("len" if name is None else name)
+        if name in self._keys:
+            raise ValueError(f"duplicate output column {name!r}")
+        keys = _row_keys(self._key_data, self._frame._height)
+        if len(self._keys) == 1 and self._key_data[0][0] in _DIRECT_KEY_TYPES:
+            counts = Counter(keys)
+            data = {self._keys[0]: list(counts)}
+        else:
+            counts = {}
+            first = []
+            for i, key in enumerate(keys):
+                if key not in counts:
+                    first.append(i)
+                    counts[key] = 0
+                counts[key] += 1
+            data = {
+                key: [values[i] for i in first]
+                for key, (_, values) in zip(self._keys, self._key_data)
+            }
+        schema = {
+            key: dtype for key, (dtype, _) in zip(self._keys, self._key_data)
+        }
+        data[name], schema[name] = list(counts.values()), Int64
+        return _frame(data, schema, len(counts))

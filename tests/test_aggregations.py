@@ -485,6 +485,20 @@ def test_grouped_quantiles_require_scalar_fractions(piko):
         assert empty.schema == {"q": piko.List(piko.Float64)}
 
 
+def test_group_counts_and_tail_preserve_interleaved_key_order(pk):
+    data = pk.DataFrame(
+        {"g": ["b", None, "a", "b", "a", None, "b"], "i": list(range(7))}
+    )
+    plan = data.group_by("g", maintain_order=True)
+    assert plan.len(name="rows").rows() == [("b", 3), (None, 2), ("a", 2)]
+    assert plan.tail(2)["i"].to_list() == [3, 6, 1, 5, 2, 4]
+    assert plan.head(0).schema == data.schema
+    assert (
+        data.group_by("g", "i", maintain_order=True).len()["len"].to_list()
+        == [1] * 7
+    )
+
+
 def test_group_std_and_var_use_non_null_counts_and_ddof(pk):
     frame = pk.DataFrame(
         {"team": ["b", "a", "b", "c", "b"], "score": [2, 5, None, None, 4]}
