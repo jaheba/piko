@@ -2,7 +2,8 @@
 
 import json
 
-from piko._expr import _column
+from piko._eval import _compile
+from piko._expr import _column, len as _length
 from piko._schema import (
     _common,
     _is_struct,
@@ -10,7 +11,6 @@ from piko._schema import (
     _row_key,
     _struct_fields,
 )
-from piko._vector import evaluate
 
 
 def explode(frame, names, empty_as_null, keep_nulls):
@@ -122,25 +122,28 @@ def pivot(frame, on, index, values, aggregate, sort_columns, separator):
         raise ValueError("pivot requires on, index and value columns")
     index_data = [frame._columns[name] for name in index]
     on_data = [frame._columns[name] for name in on]
-    groups, categories, cells = {}, {}, {}
+    groups, first_rows, categories, cells = {}, [], {}, {}
     for i in range(frame._height):
         row = _row_key(index_data, i)
         key = _row_key(on_data, i)
-        groups.setdefault(row, i)
-        categories.setdefault(key, _pivot_name([v[i] for v in on_data]))
-        cells.setdefault((row, key), []).append(i)
+        group = groups.setdefault(row, len(groups))
+        if group == len(first_rows):
+            first_rows.append(i)
+        if key not in categories:
+            categories[key] = _pivot_name([v[i] for v in on_data])
+            cells[key] = {}
+        cells[key].setdefault(group, []).append(i)
     category_keys = list(categories)
     if sort_columns:
         category_keys.sort(key=lambda key: categories[key])
 
     schema = {name: frame._schema[name] for name in index}
     columns = {
-        name: [frame._columns[name][i] for i in groups.values()]
-        for name in index
+        name: [frame._columns[name][i] for i in first_rows] for name in index
     }
     for name in values:
         dtype = frame._schema[name]
-        reducer = None
+        read, missing = None, None
         if aggregate is not None:
             if aggregate not in (
                 "min",
@@ -155,31 +158,29 @@ def pivot(frame, on, index, values, aggregate, sort_columns, separator):
                 raise ValueError(
                     f"unsupported pivot aggregation {aggregate!r}"
                 )
-            reducer = getattr(_column(name), aggregate)()
+            if category_keys:
+                reducer = (
+                    _length()
+                    if aggregate == "len"
+                    else getattr(_column(name), aggregate)()
+                )
+                dtype, read = _compile(reducer, frame._schema, grouped=True)
+                missing = read(frame._columns, [])
         for key in category_keys:
             label = categories[key]
             if len(values) > 1:
                 label = name + separator + label
             if label in columns:
                 raise ValueError(f"duplicate pivot output {label!r}")
-            output = []
-            result_type = dtype
-            for row in groups:
-                indices = cells.get((row, key), [])
-                if reducer is None:
+            output = [missing] * len(groups)
+            for group, indices in cells[key].items():
+                if read is None:
                     if len(indices) > 1:
                         raise ValueError(
                             "multiple values in pivot cell require an aggregate function"
                         )
-                    value = (
-                        frame._columns[name][indices[0]] if indices else None
-                    )
+                    output[group] = frame._columns[name][indices[0]]
                 else:
-                    data = {name: [frame._columns[name][i] for i in indices]}
-                    result_type, reduced, _ = evaluate(
-                        reducer, data, {name: dtype}, len(indices)
-                    )
-                    value = reduced[0]
-                output.append(value)
-            columns[label], schema[label] = output, result_type
+                    output[group] = read(frame._columns, indices)
+            columns[label], schema[label] = output, dtype
     return columns, schema, len(groups)

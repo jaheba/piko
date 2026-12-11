@@ -779,6 +779,29 @@ def test_frame_reshaping_and_row_labels(pk):
     assert nested.explode("v").rows() == [(1, 1), (1, None), (3, None)]
 
 
+def test_sparse_pivot_reduces_observed_and_missing_cells(pk):
+    data = pk.DataFrame(
+        {
+            "id": [2, 1, 2, 3],
+            "k": ["y", "x", "y", "x"],
+            "v": [1, 3, None, None],
+        }
+    )
+    for op, rows in (
+        ("sum", [(2, 0, 1), (1, 3, 0), (3, 0, 0)]),
+        ("mean", [(2, None, 1.0), (1, 3.0, None), (3, None, None)]),
+        ("len", [(2, 0, 2), (1, 1, 0), (3, 1, 0)]),
+    ):
+        result = data.pivot(
+            "k",
+            index="id",
+            values="v",
+            aggregate_function=op,
+            sort_columns=True,
+        )
+        assert result.rows() == rows
+
+
 def test_computed_keys_and_selectors(pk):
     frame = pk.DataFrame(
         {"x": [3, 1, 2], "y": [4, 5, 6], "label": ["a", "b", "c"]}
