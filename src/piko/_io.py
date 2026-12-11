@@ -91,7 +91,7 @@ def read_csv(
     schema_overrides=None,
 ):
     """Read UTF-8 CSV from a path, bytes, or a readable stream."""
-    from itertools import chain
+    from itertools import chain, repeat
 
     from piko._frame import _frame
 
@@ -109,12 +109,21 @@ def read_csv(
     elif has_header:
         names = first
     else:
+        # Headerless blank records can represent nulls or zero-column rows.
+        # Use the first record with fields to infer their width.
+        leading_blanks = 0
+        while schema is None and first == []:
+            leading_blanks += 1
+            first = next(rows, None)
+
         names = (
             list(schema)
             if schema is not None
-            else [f"column_{i + 1}" for i in range(len(first))]
+            else [f"column_{i + 1}" for i in range(len(first or []))]
         )
-        rows = chain((first,), rows)
+        rows = chain(
+            repeat([], leading_blanks), () if first is None else (first,), rows
+        )
     for name in names:
         _name(name)
     if len(set(names)) != len(names):

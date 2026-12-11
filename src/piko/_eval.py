@@ -1,6 +1,6 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from itertools import repeat
 from math import ceil, copysign, floor, isfinite, isnan, sqrt
 
@@ -18,6 +18,7 @@ from piko._schema import (
     Scalar,
     _cell_key,
     _check_int,
+    _datetime_key,
     _is_list,
     _is_struct,
     _ListOrderKey,
@@ -90,6 +91,11 @@ def _comparison(
     op: str, left_type: str, right_type: str
 ) -> Callable[[Cell, Cell], bool]:
     compare = _COMPARISONS[op]
+    if left_type == right_type == "Datetime":
+        return lambda left, right: compare(
+            _datetime_key(cast(datetime, left)),
+            _datetime_key(cast(datetime, right)),
+        )
     if "Float64" in (left_type, right_type):
 
         def compare_numbers(left: Cell, right: Cell) -> bool:

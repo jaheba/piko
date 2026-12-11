@@ -228,6 +228,34 @@ def test_group_by_collects_value_lists(piko):
     assert grouped.len("rows").rows() == [("b", 1, 2), ("a", 2, 1)]
 
 
+def test_repeated_local_hour_keys_preserve_instants(piko):
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    zone = ZoneInfo("Europe/Berlin")
+    early = datetime(2025, 10, 26, 2, 30, tzinfo=zone)
+    late = early.replace(fold=1)
+    frame = piko.DataFrame(
+        {"t": [late, early, late.astimezone(UTC)], "v": [1, 2, 4]}
+    )
+
+    groups = frame.group_by("t").agg(piko.col("v").sum())
+    assert groups["v"].to_list() == [5, 2]
+    assert groups["t"][0].tzinfo is zone
+    assert groups["t"][0].fold == 1
+    assert frame.join(frame, on="t").height == 5
+    assert frame.n_unique("t") == 2
+    parts = frame.partition_by("t", as_dict=True)
+    assert parts[(early.astimezone(UTC),)]["v"].to_list() == [2]
+    assert parts[(late.astimezone(UTC),)]["v"].to_list() == [1, 4]
+    assert frame.filter(piko.col("t").eq(late))["v"].to_list() == [1, 4]
+    assert frame.sort("t")["v"].to_list() == [2, 1, 4]
+
+    left = piko.DataFrame({"t": [early, late]})
+    lookup = piko.DataFrame({"t": [early, late], "v": [2, 1]})
+    assert left.join_asof(lookup, on="t")["v"].to_list() == [2, 1]
+
+
 def test_group_by_nan_and_null_keys(piko):
     frame = piko.DataFrame(
         {

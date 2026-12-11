@@ -889,6 +889,48 @@ def test_csv_round_trips_frames_with_rows_but_no_columns(piko):
         assert piko.read_csv(source, has_header=header).shape == (3, 0)
 
 
+def test_headerless_csv_keeps_leading_null_records(pk):
+    frame = pk.DataFrame({"n": [None, None, 2, None]})
+    source = frame.write_csv(include_header=False).encode()
+    restored = pk.read_csv(source, has_header=False)
+    assert restored.columns == pk.read_csv(b"2\n", has_header=False).columns
+    assert restored.rows() == frame.rows()
+
+
+def test_headerless_csv_validates_blank_record_width(piko):
+    read = piko.read_csv
+    assert read(
+        b"\n\n", has_header=False, schema={"n": piko.Int64}
+    ).rows() == [(None,), (None,)]
+    assert "width" in error_message(
+        ValueError, lambda: read(b"\n1,2\n", has_header=False)
+    )
+
+
+def test_fill_without_matching_columns_preserves_frame(pk):
+    frame = pk.DataFrame({"n": [1, None], "s": ["a", None]})
+    for data in (frame, frame.head(0)):
+        for result in (data.fill_nan(0), data.fill_null(True)):
+            assert result.rows() == data.rows()
+            assert result.schema == data.schema
+
+
+def test_round_checks_int64_bounds(piko):
+    x = piko.col("x").round(-1)
+    for value in (2**63 - 1, -(2**63)):
+        data = piko.DataFrame({"x": [value]})
+        assert "64" in error_message(
+            OverflowError, lambda data=data: data.select(x)
+        )
+
+    data = piko.DataFrame({"x": [2**63 - 10, -(2**63) + 10, None]})
+    assert data.select(x).rows() == [
+        (9223372036854775800,),
+        (-9223372036854775800,),
+        (None,),
+    ]
+
+
 def test_slicing_outside_the_frame_and_reversing(piko):
     frame = piko.DataFrame({"n": [1, 2, 3, 4]})
     assert frame.slice(-8, 2).rows() == []

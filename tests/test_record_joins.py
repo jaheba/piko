@@ -629,13 +629,14 @@ def test_list_eval_schema_and_independent_nested_cardinality(pk):
     n = pk.col("n")
     result = data.select(
         constant=n.list.eval(pk.lit(True)),
+        last=n.list.eval(pk.element().get(-1, null_on_oob=True) + 1),
         counted=n.list.eval(pk.element().count().cast(pk.Int64)),
         collected=n.list.eval(pk.element().implode()),
     )
     assert result.rows() == [
-        ([True, True, True], [2], [[2, None, 4]]),
-        ([], [0], [[]]),
-        (None, None, None),
+        ([True, True, True], [5], [2], [[2, None, 4]]),
+        ([], [None], [0], [[]]),
+        (None, None, None, None),
     ]
     assert result.schema["collected"] == pk.List(pk.List(pk.Int64))
     empty = data.head(0).select(n.list.eval(pk.element().cast(pk.Float64)))

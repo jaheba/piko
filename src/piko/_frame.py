@@ -1,6 +1,6 @@
 """Eager dataframes and grouped operations."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import repeat, zip_longest
 from math import isnan
 
@@ -58,12 +58,14 @@ from piko._schema import (
     Boolean,
     Cell,
     Columns,
+    Datetime,
     Float64,
     Int64,
     Null,
     Scalar,
     Value,
     _check_int,
+    _datetime_key,
     _export_cell,
     _input_column,
     _is_struct,
@@ -1123,22 +1125,22 @@ class DataFrame:
             return self.with_columns(expr)
 
         value_type = _scalar_type(value)
+        types = (value_type, Null)
+        if matches_supertype and value_type in (Int64, Float64):
+            types = (Int64, Float64, Null)
         names = [
-            name
-            for name, dtype in self._schema.items()
-            if dtype in (value_type, Null)
-            or (
-                matches_supertype
-                and dtype in (Int64, Float64)
-                and value_type in (Int64, Float64)
-            )
+            name for name, dtype in self._schema.items() if dtype in types
         ]
+        if not names:
+            return _frame(self._columns, self._schema, self._height)
         return self.with_columns(
             [_column(name).fill_null(value) for name in names]
         )
 
     def fill_nan(self, value: Scalar | Expr) -> DataFrame:
         """Replace NaNs in floating-point columns and preserve nulls."""
+        if Float64 not in self._schema.values():
+            return _frame(self._columns, self._schema, self._height)
         return self.with_columns(
             [
                 _column(name).fill_nan(value)
@@ -1284,9 +1286,15 @@ class DataFrame:
         groups = _groups(keys, self._height)
         frame = self if include_key else self.drop(*names)
         if as_dict:
+
+            def export_key(value):
+                if isinstance(value, datetime):
+                    return _datetime_key(value)
+                return _export_cell(value)
+
             return {
                 tuple(
-                    _export_cell(column[rows[0]]) for column in keys
+                    export_key(column[rows[0]]) for column in keys
                 ): frame._take(rows)
                 for rows in groups.values()
             }
@@ -1626,6 +1634,14 @@ class DataFrame:
                 "nearest as-of joins require numeric or temporal keys"
             )
         tolerance = _asof_tolerance(left_type, tolerance)
+        if left_type == Datetime:
+            # Search and measure tolerance on the same timeline as equality joins.
+            left_values = [
+                None if v is None else _datetime_key(v) for v in left_values
+            ]
+            right_values = [
+                None if v is None else _datetime_key(v) for v in right_values
+            ]
         if left_by:
             self._keys(left_by)
             other._keys(right_by)
@@ -2299,10 +2315,10 @@ class GroupBy:
         keys = [values for _, values in self._key_data]
         key_dtype = schema[self._keys[0]] if len(keys) == 1 else None
         if key_dtype in _DTYPES:
-            # A single scalar needs no row tuple. Float keys still normalize NaNs.
-            normalize_nan = key_dtype == Float64
+            # Ordinary scalar keys can bypass NaN and datetime normalization.
+            normalize = key_dtype in (Float64, Datetime)
             for i, value in enumerate(cast("list[Scalar]", keys[0])):
-                key = _key_scalar(value) if normalize_nan else value
+                key = _key_scalar(value) if normalize else value
                 group = groups.get(key)
                 if group is None:
                     groups[key] = [i]

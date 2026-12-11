@@ -931,6 +931,24 @@ def test_eager_cleaning_matches_polars(piko, polars):
     assert clean(piko) == clean(polars)
 
 
+def test_fold_keys_match_polars(piko, polars):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    first = datetime(2025, 10, 26, 2, 30, tzinfo=ZoneInfo("Europe/Berlin"))
+
+    def keyed(api):
+        data = api.DataFrame(
+            {"t": [first, first.replace(fold=1)], "v": [2, 3]}
+        )
+        groups = data.group_by("t", maintain_order=True).agg(
+            api.col("v").sum()
+        )
+        return groups["v"].to_list(), data.join(data, on="t").height
+
+    assert keyed(piko) == keyed(polars) == ([2, 3], 2)
+
+
 def test_ordered_window_mapping_matches_polars(piko, polars):
     def map_groups(api):
         data = api.DataFrame(

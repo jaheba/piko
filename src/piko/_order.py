@@ -12,6 +12,7 @@ from piko._schema import (
     Float64,
     _cell_key,
     _check_int,
+    _datetime_key,
     _is_list,
     _is_struct,
     _ListOrderKey,
@@ -29,6 +30,8 @@ def _sort_key(
     # Top-level nulls are partitioned separately so nulls_last works in either direction.
     if dtype == Float64:
         return lambda row: _scalar_order_key(cast(float, values[row]))
+    if dtype == "Datetime":
+        return lambda row: _datetime_key(cast(datetime, values[row]))
     if _is_list(dtype) or _is_struct(dtype):
         return lambda row: _order_key(values[row])[1]
 

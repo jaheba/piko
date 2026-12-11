@@ -1,7 +1,7 @@
 """Validation for column names and values."""
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from math import isnan
 from typing import cast
@@ -95,12 +95,24 @@ def _export_cell(value: Cell) -> Value:
     return value
 
 
+def _datetime_key(value: datetime) -> datetime:
+    if value.tzinfo is None or isinstance(value.tzinfo, timezone):
+        return value
+
+    # Freeze the observed offset. Python ignores fold when two datetimes
+    # share a zone, even when they represent instants an hour apart.
+    offset = value.utcoffset()
+    return value.replace(tzinfo=None if offset is None else timezone(offset))
+
+
 def _scalar_order_key(value: Scalar) -> tuple[int, Scalar]:
     # Null precedes ordinary values and all NaNs tie after them.
     if value is None:
         return (0, None)
     if isinstance(value, float) and isnan(value):
         return (2, None)
+    if isinstance(value, datetime):
+        return (1, _datetime_key(value))
     return (1, value)
 
 
@@ -117,6 +129,8 @@ def _list_order_key(value: tuple[Cell, ...]) -> _ListOrderKey:
 
 
 def _key_scalar(value: Scalar) -> _KeyScalar:
+    if isinstance(value, datetime):
+        return _datetime_key(value)
     # An empty tuple cannot be a scalar value and gives all NaNs the same key.
     return () if isinstance(value, float) and isnan(value) else value
 

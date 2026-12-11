@@ -167,7 +167,7 @@ def _list_eval(expr, dtype, values):
     output, _, _ = evaluate(
         expr, {_ELEMENT_COLUMN: []}, inner_schema, 0, schema_only=True
     )
-    reduced = _contains_op(expr, _REDUCTIONS)
+    selects_one = _contains_op(expr, (*_REDUCTIONS, "get"))
     result = []
     for value in values:
         if value is None:
@@ -176,8 +176,8 @@ def _list_eval(expr, dtype, values):
         _, items, scalar = evaluate(
             expr, {_ELEMENT_COLUMN: list(value)}, inner_schema, len(value)
         )
-        # Constants fill a list. A reduction produces one item, even for an empty list.
-        if scalar and not reduced:
+        # Broadcast constants, but keep a positional lookup or reduction as one item.
+        if scalar and not selects_one:
             items = items * len(value)
         result.append(tuple(items))
     return f"List({output})", result

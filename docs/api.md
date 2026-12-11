@@ -253,6 +253,9 @@ match the scalar's dtype. Untyped Null columns can take the scalar's dtype
 in either mode. A strategy or expression is applied column by column using
 the original frame.
 
+`fill_null()` and `fill_nan()` preserve the frame's rows and schema when
+no columns match the fill operation.
+
 `fill_nan(value)` replaces NaNs in floating-point columns and preserves
 nulls. `drop_nulls(subset=None)` drops rows containing a null in the selected
 columns. `drop_nans(subset=None)` drops rows containing a NaN in the selected
@@ -311,6 +314,9 @@ column names or expressions.
 maintain_order=True)` splits the frame into groups in first-seen order.
 Set `include_key=False` to remove grouping columns from each frame.
 With `as_dict=True`, keys are tuples of the original scalar values.
+For datetimes with a named time zone, dictionary keys use the UTC offset
+observed at each timestamp so both occurrences of a repeated hour can
+serve as distinct keys. The partitions retain the original timestamps.
 
 ### `join(other, on=None, how="inner", **options) → DataFrame`
 
@@ -319,6 +325,8 @@ named separately. Each accepts column names, expressions, or sequences of
 either. Corresponding keys must have the same dtype, including nested
 Struct or List types. Set `nulls_equal=True` to match null key columns.
 Float NaN keys match other NaNs.
+Joins and grouping compare timezone-aware Datetime keys by instant.
+The two occurrences of a local time when clocks move back are distinct.
 
 | `how` | Output |
 | --- | --- |
@@ -548,6 +556,9 @@ quoted fields and unexpected characters after a closing quote. CSV records
 end at CR, LF, or CRLF. Other Unicode line breaks are field content. An unquoted
 empty field is null and a quoted empty field is an empty string. Piko preserves
 the row count when a zero-column frame is written to CSV and read back.
+For headerless CSV, leading blank records are null rows if a later record
+establishes a single column. If every record is blank, supply a one-column
+schema to read them as nulls. Without a schema they remain zero-column rows.
 JSON accepts an array of row dictionaries. `pk.read_ndjson(source, *, schema=None)` reads one JSON
 object per line and skips blank lines. Both JSON readers accept nested objects
 and arrays, including typed empty inputs. JSON output encodes non-finite
@@ -595,7 +606,7 @@ order, including `10 - x` and `100 / x`.
 | `expr.cast(dtype, strict=True)` | Convert values, preserving nulls. With `strict=False` failed conversions yield null at the affected list element or struct field. Struct casts in this mode keep the target fields. |
 | `expr.is_in(values, nulls_equal=False)` | Check membership in a compatible collection or Series. A column name or expression can supply a list per row. |
 | `expr.is_between(lower, upper, closed="both")` | Check a range. String bounds refer to columns. Wrap literal text bounds with `lit()`. Other boundary modes are `left`, `right`, and `none`. |
-| `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. |
+| `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. Negative decimal places round to tens, hundreds, and so on. An Int64 result outside its range raises `OverflowError`. |
 
 Piko also accepts `when(predicate=expr)` as a single predicate for
 compatibility with earlier releases. Use a positional equality expression
@@ -726,6 +737,9 @@ pk.element().struct.field("quantity").gt(0))` retains positive-quantity
 items while preserving the original row count. A null list stays null.
 Ordinary transformations preserve an empty list, while reductions such as
 `sum()` can produce a single value even from an empty list.
+Inside `list.eval()`, `element().get(i)` produces one item per list.
+With `null_on_oob=True`, a missing position produces a one-item list
+containing null.
 
 `list.get(index, null_on_oob=False)` takes an integer or integer expression.
 Negative positions count from the end. A null index produces null. Use

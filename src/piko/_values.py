@@ -446,6 +446,11 @@ def _elementwise(expr, operands, arrays):
                 result.append(_cast(v, dtype))
             return dtype, result
         if op == "round":
+            if dtype == "Int64":
+                return dtype, [
+                    None if v is None else _check_int(round(v, args[1]))
+                    for v in values
+                ]
             return dtype, [
                 None if v is None else round(v, args[1]) for v in values
             ]
