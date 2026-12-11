@@ -523,7 +523,7 @@ def _json_value(value):
         return value.isoformat()
     if isinstance(value, timedelta):
         return str(value)
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_json_value(item) for item in value]
     if isinstance(value, dict):
         return {name: _json_value(item) for name, item in value.items()}
@@ -531,10 +531,22 @@ def _json_value(value):
 
 
 def _json_records(frame):
-    return (
-        {name: _json_value(v) for name, v in record.items()}
-        for record in frame.iter_rows(named=True)
-    )
+    columns = [
+        (
+            name,
+            values,
+            frame._schema[name] not in (Null, Boolean, String, Int64),
+        )
+        for name, values in frame._columns.items()
+    ]
+
+    def record(row):
+        return {
+            name: _json_value(values[row]) if convert else values[row]
+            for name, values, convert in columns
+        }
+
+    return map(record, range(frame._height))
 
 
 def _json_dump(value):
