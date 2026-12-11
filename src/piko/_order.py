@@ -16,6 +16,8 @@ from piko._schema import (
     _is_struct,
     _ListOrderKey,
     _order_key,
+    _promote_cell,
+    _relaxed_type,
     _scalar_order_key,
 )
 
@@ -378,12 +380,27 @@ def _ordered(expr, operands, arrays):
         from piko._values import _cast
 
         n = args[1]
-        return dtype, [
-            values[i - n]
-            if 0 <= i - n < len(values)
-            else _cast(arrays[1][i], dtype)
-            for i in range(len(values))
-        ]
+        fill_type = operands[1][0]
+        common = _relaxed_type(dtype, fill_type, widen_scalars=True)
+        output = common or dtype
+        result = []
+        for i, fill in enumerate(arrays[1]):
+            old = i - n
+            if 0 <= old < len(values):
+                value = values[old]
+                result.append(
+                    value if output == dtype else _promote_cell(value, output)
+                )
+            elif common is None:
+                # Preserve explicit conversions when there is no shared type.
+                result.append(_cast(fill, dtype))
+            else:
+                result.append(
+                    fill
+                    if fill_type == output
+                    else _promote_cell(fill, output)
+                )
+        return output, result
     if op == "rank":
         method, descending = args[1:]
         if method not in ("average", "min", "max", "ordinal", "dense"):

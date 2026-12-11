@@ -31,21 +31,32 @@ from piko._time import (
 _TEMPORAL = ("Date", "Datetime", "Duration")
 
 
-def _cast(value, dtype):
+def _cast(value, dtype, *, strict=True):
+    if strict:
+        return _cast_value(value, dtype, strict=True)
+    try:
+        return _cast_value(value, dtype, strict=False)
+    except TypeError, ValueError, OverflowError:
+        return None
+
+
+def _cast_value(value, dtype, *, strict):
     if value is None:
         return None
     if _is_list(dtype):
         if not isinstance(value, (tuple, list)):
             raise TypeError(f"cannot cast scalar to {dtype}")
-        return tuple(_cast(v, dtype[5:-1]) for v in value)
+        return tuple(_cast(v, dtype[5:-1], strict=strict) for v in value)
     if _is_struct(dtype):
         if not isinstance(value, dict):
             raise TypeError(f"cannot cast scalar to {dtype}")
         fields = _struct_fields(dtype)
-        if any(name not in fields for name in value):
+        if strict and any(name not in fields for name in value):
             raise ValueError(f"unknown fields in value for {dtype}")
+        # A non-strict cast projects the target fields and nulls failed
+        # children independently, preserving the rest of the struct.
         return {
-            name: _cast(value.get(name), field)
+            name: _cast(value.get(name), field, strict=strict)
             for name, field in fields.items()
         }
     if isinstance(value, (list, tuple, dict)):
@@ -414,15 +425,9 @@ def _elementwise(expr, operands, arrays):
         target, strict = args[1:]
         if not _valid_dtype(target):
             raise ValueError(f"unknown dtype {target!r}")
-        result = []
-        for value in values:
-            try:
-                result.append(_cast(value, target))
-            except TypeError, ValueError, OverflowError:
-                if strict:
-                    raise
-                result.append(None)
-        return target, result
+        return target, [
+            _cast(value, target, strict=strict) for value in values
+        ]
     if op == "is_between":
         return _between(types, arrays, args[3])
     if op in ("is_nan", "round", "abs", "clip"):

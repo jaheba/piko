@@ -385,6 +385,32 @@ def test_nested_declared_schema_preserves_missing_fields(piko):
     )
 
 
+def test_non_strict_nested_cast_keeps_valid_children(pk):
+    source = pk.DataFrame(
+        {
+            "items": [["2", "bad", "3"], None, []],
+            "info": [
+                {"qty": "4", "sku": "A", "other": 1},
+                {"qty": "bad", "sku": "B", "other": 2},
+                None,
+            ],
+        }
+    )
+    info = pk.Struct({"sku": pk.String, "qty": pk.Int64})
+    result = source.cast(
+        {"items": pk.List(pk.Int64), "info": info},
+        strict=False,
+    )
+    assert result.rows() == [
+        ([2, None, 3], {"sku": "A", "qty": 4}),
+        (None, {"sku": "B", "qty": None}),
+        ([], None),
+    ]
+    assert pk.Series(
+        [["2", "bad", "3"]], dtype=pk.List(pk.Int64), strict=False
+    ).to_list() == [[2, None, 3]]
+
+
 def test_nested_values_are_independent_copies_and_can_group(piko):
     records = [
         {"key": {"tags": ["a"]}, "amount": 1},

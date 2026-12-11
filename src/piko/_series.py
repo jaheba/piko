@@ -70,14 +70,7 @@ class Series:
 
         from piko._values import _cast
 
-        cells = []
-        for value in values:
-            try:
-                cells.append(_cast(value, dtype))
-            except TypeError, ValueError, OverflowError:
-                if strict:
-                    raise
-                cells.append(None)
+        cells = [_cast(value, dtype, strict=strict) for value in values]
         self._set_column(dtype, cells)
 
     def _set_column(self, dtype: str, values: list[Cell]) -> None:

@@ -151,6 +151,24 @@ def test_named_bounds_preserve_nullable_masks(piko, polars):
     assert masks(piko) == masks(polars)
 
 
+def test_nested_cast_and_shift_keep_valid_values(piko, polars):
+    def result(api):
+        frame = api.DataFrame(
+            {"units": [["2", "bad", "4"], None, ["5"]], "n": [1, 2, 4]}
+        )
+        n = api.col("n")
+        return frame.select(
+            units=api.col("units")
+            .cast(api.List(api.Int64), strict=False)
+            .list.sum(),
+            baseline=n.shift(fill_value=n.mean()),
+        ).rows()
+
+    assert (
+        result(piko) == result(polars) == [(6, 7 / 3), (None, 1.0), (5, 2.0)]
+    )
+
+
 def test_float_predicates_match_polars_for_every_pair(piko, polars):
     domain = [
         None,

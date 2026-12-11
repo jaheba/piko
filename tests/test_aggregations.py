@@ -930,6 +930,19 @@ def test_grouped_filter_accepts_column_names_and_constraints(pk):
     assert result.rows() == [("a", 2, 1, 6), ("b", 0, 0, 4)]
 
 
+def test_grouped_explode_keeps_empty_results_as_empty_lists(pk):
+    frame = pk.DataFrame({"group": ["x", "x", "y"], "values": [None, None, 5]})
+    values = (
+        pk.col("values").drop_nulls().over("group", mapping_strategy="explode")
+    )
+    assert frame.select(values).rows() == [(None,), (5,)]
+    result = frame.group_by("group", maintain_order=True).agg(values)
+    assert result.with_columns(count=pk.col("values").list.len()).rows() == [
+        ("x", [], 0),
+        ("y", [5], 1),
+    ]
+
+
 def test_over_join_and_explode_handle_variable_group_lengths(pk):
     data = pk.DataFrame(
         {

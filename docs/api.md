@@ -489,6 +489,8 @@ Month intervals use calendar arithmetic. Datetime groups require naive
 timestamps or a common fixed UTC offset. Set `closed` to `"left"`,
 `"right"`, `"both"`, or `"none"` to control endpoint inclusion. Piko emits
 groups in first-seen order and windows in index order within each group.
+When the index is a computed expression, aggregations can reference its
+computed values by the expression's output name.
 
 `upsample(time_column, *, every, group_by=None, maintain_order=False)`
 builds a regular grid from the first to the last observed index in each
@@ -586,7 +588,7 @@ order, including `10 - x` and `100 / x`.
 | `expr.fill_null(value)`, `pk.coalesce(*exprs)` | Use a fallback, or take the first non-null value across compatible columns. Selectors inside `coalesce` expand in frame order. |
 | `expr.fill_nan(value)`, `is_nan()`, `is_not_null()` | Replace NaNs, test for NaN, or test whether a cell has a value. |
 | `pk.when(*predicates, **constraints).then(value).otherwise(fallback)` | Choose a value per row. Predicates and equality constraints are combined with AND. Repeat `when(...).then(...)` to use the first matching branch. The fallback defaults to null. Bare strings in branches and in `coalesce` refer to columns. Use `lit` for text. |
-| `expr.cast(dtype, strict=True)` | Convert values, preserving nulls. With `strict=False` failed conversions yield null. |
+| `expr.cast(dtype, strict=True)` | Convert values, preserving nulls. With `strict=False` failed conversions yield null at the affected list element or struct field. Struct casts in this mode keep the target fields. |
 | `expr.is_in(values, nulls_equal=False)` | Check membership in a compatible collection or Series. A column name or expression can supply a list per row. |
 | `expr.is_between(lower, upper, closed="both")` | Check a range. String bounds refer to columns. Wrap literal text bounds with `lit()`. Other boundary modes are `left`, `right`, and `none`. |
 | `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. |
@@ -639,7 +641,7 @@ partition. Selectors used as keys expand in frame order.
 | --- | --- |
 | `"group_to_rows"` | Return results in original row order. Scalars broadcast and row expressions must return the partition length. |
 | `"join"` | Attach each partition's result to every original row in that partition. Scalars broadcast directly and row expressions become list values. |
-| `"explode"` | Append results in first-seen partition order. An empty result within an existing partition contributes one null. Use in `select()` when the result changes the row count or order. |
+| `"explode"` | Append results in first-seen partition order. An empty result contributes one null in `select()` and no values inside a grouped aggregation. |
 
 With `"join"`, Piko preserves the scalar result dtype when the input is empty.
 
@@ -664,6 +666,9 @@ computing changes when missing observations should carry the last value.
 Both operations are also available on Series.
 
 `shift(n=1, fill_value=None)` supports positive and negative offsets.
+Compatible input and fill types promote to a shared type, so an integer
+column can retain a fractional fill value. Piko applies this rule to
+compatible list element types as well.
 `cum_sum(reverse=False)` skips nulls while preserving their positions.
 `rank(method="average", descending=False)` supports average, dense, min,
 max, and ordinal ranks. `sort_by(by, *more, descending=False, nulls_last=False)`

@@ -1954,6 +1954,40 @@ def test_dynamic_date_windows_have_explicit_boundaries(pk):
     ]
 
 
+def test_windows_aggregate_the_computed_index(pk):
+    frame = pk.DataFrame({"t": [1, 3, 5]})
+    index = pk.col("t") + 1
+    assert frame.group_by_dynamic(index, every="2i").agg(
+        total=pk.col("t").sum()
+    ).rows() == [(2, 2), (4, 4), (6, 6)]
+    assert frame.rolling(index, period="3i").agg(
+        total=pk.col("t").sum()
+    ).rows() == [(2, 2), (4, 6), (6, 10)]
+    assert frame.group_by_dynamic(index.alias("axis"), every="2i").agg(
+        transformed=pk.col("axis").sum(), original=pk.col("t").sum()
+    ).rows() == [(2, 2, 1), (4, 4, 3), (6, 6, 5)]
+
+
+def test_shift_promotes_fill_values(pk):
+    from datetime import date, datetime
+
+    frame = pk.DataFrame(
+        {"n": [1, 2, 4], "day": [date(2025, 1, i) for i in (1, 2, 3)]}
+    )
+    n = pk.col("n")
+    result = frame.select(
+        n.shift(fill_value=n.mean()),
+        pk.col("day").shift(-1, fill_value=datetime(2025, 1, 4, 12)),
+    )
+    assert result.schema["n"] == pk.Float64
+    assert result.schema["day"] == pk.Datetime
+    assert result.rows() == [
+        (7 / 3, datetime(2025, 1, 2)),
+        (1.0, datetime(2025, 1, 3)),
+        (2.0, datetime(2025, 1, 4, 12)),
+    ]
+
+
 def test_rolling_month_windows_keep_ties_and_original_end(pk):
     from datetime import date
 

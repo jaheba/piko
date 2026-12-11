@@ -1846,7 +1846,15 @@ class DataFrame:
                     data[boundaries[0]].append(lower)
                     data[boundaries[1]].append(upper)
             offset += len(partition)
-        return _WindowGroupBy(self, groups, data, schema, row_order)
+        frame = self
+        if index[0]._op != "col":
+            # Aggregations read the same computed index used to find windows.
+            frame = _frame(
+                {**self._columns, index_name: axis},
+                {**self._schema, index_name: dtype},
+                self._height,
+            )
+        return _WindowGroupBy(frame, groups, data, schema, row_order)
 
     def get_column(self, name: str) -> Series:
         """Return a named column as a Series."""
@@ -2151,6 +2159,7 @@ def _aggregate_groups(
                     frame._schema,
                     len(rows),
                     schema_only=not groups,
+                    grouped=True,
                 )
                 if scalar:
                     schema[name] = dtype

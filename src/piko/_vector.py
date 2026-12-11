@@ -206,7 +206,9 @@ def _membership(source, domain, nulls_equal):
     )
 
 
-def evaluate(expr, columns, schema, height, *, schema_only=False):
+def evaluate(
+    expr, columns, schema, height, *, schema_only=False, grouped=False
+):
     """Return dtype, values, and whether the result broadcasts.
 
     Empty partitions need output types but never execute scalar arithmetic.
@@ -214,7 +216,12 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
     op, args = expr._op, expr._args
     if op == "alias":
         return evaluate(
-            args[0], columns, schema, height, schema_only=schema_only
+            args[0],
+            columns,
+            schema,
+            height,
+            schema_only=schema_only,
+            grouped=grouped,
         )
     if op == "replace_sequence":
         return (*_replacement_sequence(args[0]), False)
@@ -238,13 +245,23 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         keys = []
         for key in partition._args:
             _, values, scalar = evaluate(
-                key, columns, schema, height, schema_only=schema_only
+                key,
+                columns,
+                schema,
+                height,
+                schema_only=schema_only,
+                grouped=grouped,
             )
             keys.append(_broadcast(values, scalar, height))
         order = []
         for key in ordering._args:
             dtype, values, scalar = evaluate(
-                key, columns, schema, height, schema_only=schema_only
+                key,
+                columns,
+                schema,
+                height,
+                schema_only=schema_only,
+                grouped=grouped,
             )
             order.append((dtype, _broadcast(values, scalar, height)))
         if not keys and not order:
@@ -259,7 +276,12 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
         ):
             # A constant expression is independent of every partition.
             return evaluate(
-                source, columns, schema, height, schema_only=schema_only
+                source,
+                columns,
+                schema,
+                height,
+                schema_only=schema_only,
+                grouped=grouped,
             )
 
         groups = _groups(keys, height)
@@ -273,12 +295,18 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
                 name: [values[i] for i in rows] for name, values in inputs
             }
             dtype, values, scalar = evaluate(
-                source, subset, schema, len(rows), schema_only=not rows
+                source,
+                subset,
+                schema,
+                len(rows),
+                schema_only=not rows,
+                grouped=grouped,
             )
             if mapping == "explode":
                 if rows:
-                    # Exploding an empty group result contributes one null.
-                    result.extend(values or [None])
+                    # Projection preserves an empty partition with one null.
+                    # Grouped aggregation collects only surviving values.
+                    result.extend(values if grouped else values or [None])
             else:
                 if mapping == "join" and not scalar:
                     dtype = f"List({dtype})"
@@ -299,7 +327,14 @@ def evaluate(expr, columns, schema, height, *, schema_only=False):
     if op == "extreme_by":
         children = [args[0], args[1], *args[2]._args]
     operands = [
-        evaluate(child, columns, schema, height, schema_only=schema_only)
+        evaluate(
+            child,
+            columns,
+            schema,
+            height,
+            schema_only=schema_only,
+            grouped=grouped,
+        )
         for child in children
     ]
     if op in ("drop_nulls", "drop_nans"):
