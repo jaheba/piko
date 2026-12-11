@@ -69,6 +69,7 @@ from piko._schema import (
     _check_int,
     _datetime_key,
     _export_cell,
+    _group_rows,
     _input_column,
     _is_struct,
     _name,
@@ -87,7 +88,6 @@ from piko._series import (
 from piko._stats import _distinct_mask
 from piko._vector import (
     _broadcast,
-    _groups,
     _row_local,
     _special,
     evaluate,
@@ -1051,8 +1051,8 @@ class DataFrame:
         names = self._names((by, *more_by))
         if not names:
             raise ValueError("partition_by requires at least one key")
-        keys = [self._columns[name] for name in names]
-        groups = _groups(keys, self._height)
+        keys = [(self._schema[name], self._columns[name]) for name in names]
+        groups = _group_rows(keys, self._height)
         frame = self if include_key else self.drop(*names)
         if as_dict:
 
@@ -1063,11 +1063,11 @@ class DataFrame:
 
             return {
                 tuple(
-                    export_key(column[rows[0]]) for column in keys
+                    export_key(column[rows[0]]) for _, column in keys
                 ): frame._take(rows)
-                for rows in groups.values()
+                for rows in groups
             }
-        return [frame._take(rows) for rows in groups.values()]
+        return [frame._take(rows) for rows in groups]
 
     def unique(
         self,
@@ -1489,10 +1489,13 @@ class DataFrame:
         if names:
             self._keys(names)
         axis = self._columns[time_column]
-        groups = _groups([self._columns[name] for name in names], self._height)
+        groups = _group_rows(
+            [(self._schema[name], self._columns[name]) for name in names],
+            self._height,
+        )
         columns: Columns = {name: [] for name in self._columns}
         height = 0
-        for rows in groups.values():
+        for rows in groups:
             present = [row for row in rows if axis[row] is not None]
             values = [axis[row] for row in present]
             if not values:
@@ -1607,9 +1610,7 @@ class DataFrame:
         data = {name: [] for name in schema}
         row_order = None
         if key_data:
-            partitions = _groups(
-                [values for _, values in key_data], self._height
-            ).values()
+            partitions = _group_rows(key_data, self._height)
             # Interleaved groups need one shared ordering. Each overlapping
             # window then occupies a range instead of copying its row indices.
             if any(rows[-1] - rows[0] + 1 != len(rows) for rows in partitions):

@@ -155,6 +155,29 @@ def _row_key(columns: list[list[Cell]], row: int) -> _RowKey:
     return tuple(key)
 
 
+def _group_rows(key_data, height):
+    """Partition row indices in first-seen order using typed key columns."""
+    if not key_data:
+        return [list(range(height))] if height else []
+
+    groups = {}
+    if len(key_data) == 1 and key_data[0][0] in _DTYPES:
+        dtype, values = key_data[0]
+        normalize = dtype in (Float64, Datetime)
+        for i, value in enumerate(values):
+            key = _key_scalar(value) if normalize else value
+            group = groups.get(key)
+            if group is None:
+                groups[key] = [i]
+            else:
+                group.append(i)
+    else:
+        keys = [values for _, values in key_data]
+        for i in range(height):
+            groups.setdefault(_row_key(keys, i), []).append(i)
+    return groups.values()
+
+
 def _validate_filter_dtype(dtype: str) -> None:
     if dtype not in (Boolean, Null):
         raise TypeError("filter expects a Boolean expression")

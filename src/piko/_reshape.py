@@ -3,7 +3,8 @@
 import json
 
 from piko._eval import _compile
-from piko._expr import _column, len as _length
+from piko._expr import _column
+from piko._expr import len as _length
 from piko._schema import (
     _common,
     _is_struct,

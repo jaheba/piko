@@ -22,8 +22,8 @@ from piko._order import _changes, _extreme_indices, _ordered, _sort_indices
 from piko._positions import _gather_positions, _gather_values
 from piko._schema import (
     _cell_key,
+    _group_rows,
     _is_list,
-    _row_key,
     _validate_filter_dtype,
 )
 from piko._stats import _column_distinct_mask, _value_counts
@@ -137,13 +137,6 @@ def _broadcast(values, scalar, height):
     if len(values) != height:
         raise ValueError("expression length does not match the output height")
     return values
-
-
-def _groups(keys, height):
-    groups = {}
-    for i in range(height):
-        groups.setdefault(_row_key(keys, i), []).append(i)
-    return groups
 
 
 def _referenced_columns(expressions):
@@ -360,7 +353,7 @@ def evaluate(
             _validate_group_quantiles(source)
         keys = []
         for key in partition._args:
-            _, values, scalar = evaluate(
+            dtype, values, scalar = evaluate(
                 key,
                 columns,
                 schema,
@@ -368,7 +361,7 @@ def evaluate(
                 schema_only=schema_only,
                 grouped=grouped,
             )
-            keys.append(_broadcast(values, scalar, height))
+            keys.append((dtype, _broadcast(values, scalar, height)))
         order = []
         for key in ordering._args:
             dtype, values, scalar = evaluate(
@@ -400,14 +393,14 @@ def evaluate(
                 grouped=grouped,
             )
 
-        groups = _groups(keys, height)
+        groups = _group_rows(keys, height)
         result = [] if mapping == "explode" else [None] * height
         read = None
         if _scalar(source) and not _special(source):
             dtype, read = _compile(source, schema, grouped=True)
         inputs = _partition_inputs((source,), columns)
         # An empty partition still determines the output schema.
-        for rows in groups.values() if groups else [[]]:
+        for rows in groups if groups else [[]]:
             if order:
                 rows = _sort_indices(rows, order, descending, nulls_last)
             if read is not None:

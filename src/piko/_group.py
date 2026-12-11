@@ -1,7 +1,5 @@
 """Grouped reductions and reusable time-window aggregation plans."""
 
-from typing import cast
-
 from piko._eval import _compile_group, _Reader
 from piko._expr import (
     _REDUCTIONS,
@@ -23,20 +21,8 @@ from piko._frame import (
     _expressions,
     _frame,
 )
-from piko._schema import (
-    _DTYPES,
-    Datetime,
-    Float64,
-    Null,
-    Scalar,
-    _key_scalar,
-    _KeyScalar,
-    _name,
-    _row_key,
-    _RowKey,
-)
+from piko._schema import Null, Scalar, _group_rows, _name
 from piko._vector import (
-    _groups,
     _partition_inputs,
     _scalar,
     _special,
@@ -195,29 +181,14 @@ class GroupBy:
         schema = {
             name: dtype for name, (dtype, _) in zip(self._keys, self._key_data)
         }
-        groups: dict[_KeyScalar | _RowKey, list[int]] = {}
-        keys = [values for _, values in self._key_data]
-        key_dtype = schema[self._keys[0]] if len(keys) == 1 else None
-        if key_dtype in _DTYPES:
-            # Ordinary scalar keys can bypass NaN and datetime normalization.
-            normalize = key_dtype in (Float64, Datetime)
-            for i, value in enumerate(cast("list[Scalar]", keys[0])):
-                key = _key_scalar(value) if normalize else value
-                group = groups.get(key)
-                if group is None:
-                    groups[key] = [i]
-                else:
-                    group.append(i)
-        else:
-            for i in range(frame._height):
-                groups.setdefault(_row_key(keys, i), []).append(i)
+        groups = _group_rows(self._key_data, frame._height)
 
         data = {
-            name: [values[rows[0]] for rows in groups.values()]
-            for name, values in zip(self._keys, keys)
+            name: [values[rows[0]] for rows in groups]
+            for name, (_, values) in zip(self._keys, self._key_data)
         }
         return _aggregate_groups(
-            frame, list(groups.values()), data, schema, columns, named_columns
+            frame, groups, data, schema, columns, named_columns
         )
 
     def _reduce_columns(self, op: str, *args: Expr | Scalar) -> DataFrame:
@@ -235,12 +206,10 @@ class GroupBy:
     def _slice_groups(self, n, tail):
         if type(n) is not int or n < 0:
             raise ValueError("group head/tail requires a non-negative integer")
-        groups = _groups(
-            [values for _, values in self._key_data], self._frame._height
-        )
+        groups = _group_rows(self._key_data, self._frame._height)
         rows = [
             i
-            for group in groups.values()
+            for group in groups
             for i in (group[-n:] if tail and n else group[:n])
         ]
         # Group keys lead the output and computed keys replace homonymous inputs.
