@@ -470,17 +470,23 @@ def _compile_quantile(
     result_type = "Null" if dtype == "Null" else "Float64"
     scalar = not _contains_op(operand, ("col",))
 
+    read_number = cast("_NumericReader", read)
+
     def sorted_values(
         columns: Columns, rows: int | _Rows
     ) -> list[int | float]:
         values: list[int | float] = []
+        nans: list[float] = []
         for row in range(1) if scalar else cast("_Rows", rows):
-            value = read(columns, row)
+            value = read_number(columns, row)
             if value is not None:
-                # Integer endpoints stay exact through addition for a midpoint.
-                values.append(cast("int | float", value))
-        # NaNs participate in quantiles and sort after all numeric values.
-        values.sort(key=lambda value: (isnan(value), value))
+                # Sort numbers directly and retain NaNs in their input order at the end.
+                if isinstance(value, float) and isnan(value):
+                    nans.append(value)
+                else:
+                    values.append(value)
+        values.sort()
+        values.extend(nans)
         return values
 
     if expr._op == "median":
