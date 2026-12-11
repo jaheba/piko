@@ -6,6 +6,7 @@ from math import isfinite, isnan
 from typing import Literal
 
 from piko._schema import (
+    _DIRECT_KEY_TYPES,
     Cell,
     _row_key,
     _RowKey,
@@ -29,14 +30,7 @@ def _join_keys(keys: JoinKeys) -> tuple[str, ...]:
 
 def _membership_join_rows(left, right, dtype, keep_matches, nulls_equal):
     # Semi and anti joins need only the distinct right keys, not their positions.
-    if len(left) == 1 and dtype in (
-        "Null",
-        "Int64",
-        "String",
-        "Boolean",
-        "Date",
-        "Duration",
-    ):
+    if len(left) == 1 and dtype in _DIRECT_KEY_TYPES:
         keys = set(right[0])
         if not nulls_equal:
             keys.discard(None)

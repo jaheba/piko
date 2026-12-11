@@ -1,18 +1,21 @@
 """Eager counts and masks for canonical cell and row keys."""
 
-from piko._schema import Boolean, Float64, Int64, Struct, _cell_key
+from collections import Counter
 
-
-def _frequencies(keys):
-    counts = {}
-    for key in keys:
-        counts[key] = counts.get(key, 0) + 1
-    return counts
+from piko._schema import (
+    Boolean,
+    Float64,
+    Int64,
+    Struct,
+    _column_keys,
+)
 
 
 def _distinct_mask(keys, op):
+    if not isinstance(keys, list):
+        keys = list(keys)
     if op in ("is_duplicated", "is_unique"):
-        counts = _frequencies(keys)
+        counts = Counter(keys)
         return [(counts[key] == 1) == (op == "is_unique") for key in keys]
     seen = set()
     indices = range(len(keys))
@@ -36,11 +39,15 @@ def _value_counts(name, dtype, values, sort, count_name, normalize):
             f"value_counts would produce duplicate field {name!r}"
         )
     output = Struct({name: dtype, count_name: Float64 if normalize else Int64})
-    keys = [_cell_key(value) for value in values]
-    counts = _frequencies(keys)
+    keys = _column_keys(dtype, values)
     representatives = {}
-    for key, value in zip(keys, values):
-        representatives.setdefault(key, value)
+    if keys is values:
+        counts = Counter(values)
+    else:
+        counts = Counter()
+        for key, value in zip(keys, values):
+            counts[key] += 1
+            representatives.setdefault(key, value)
     order = list(counts)
     if sort:
         # Stable ties preserve first appearance.
@@ -48,12 +55,12 @@ def _value_counts(name, dtype, values, sort, count_name, normalize):
     total = len(values)
     return output, [
         {
-            name: representatives[key],
+            name: representatives.get(key, key),
             count_name: counts[key] / total if normalize else counts[key],
         }
         for key in order
     ]
 
 
-def _column_distinct_mask(values, op):
-    return Boolean, _distinct_mask([_cell_key(value) for value in values], op)
+def _column_distinct_mask(dtype, values, op):
+    return Boolean, _distinct_mask(_column_keys(dtype, values), op)

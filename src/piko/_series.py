@@ -372,7 +372,8 @@ class Series:
 
     def _distinct_mask(self, operation: str) -> Series:
         return _series(
-            self.name, *_column_distinct_mask(self._values, operation)
+            self.name,
+            *_column_distinct_mask(self.dtype, self._values, operation),
         )
 
     def is_duplicated(self) -> Series:

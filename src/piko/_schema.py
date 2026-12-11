@@ -3,6 +3,7 @@
 import json
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
+from itertools import repeat
 from math import isnan
 from typing import cast
 
@@ -25,6 +26,7 @@ Date = "Date"
 Datetime = "Datetime"
 Duration = "Duration"
 
+_DIRECT_KEY_TYPES = (Boolean, Int64, String, Null, Date, Duration)
 _DTYPES = (Boolean, Int64, Float64, String, Null, Date, Datetime, Duration)
 _TEXT_TYPES = (Boolean, Int64, Float64, String, Date, Datetime, Null)
 _ListOrderKey = tuple[tuple[int, Scalar | tuple], ...]
@@ -155,26 +157,34 @@ def _row_key(columns: list[list[Cell]], row: int) -> _RowKey:
     return tuple(key)
 
 
+def _column_keys(dtype, values):
+    return values if dtype in _DIRECT_KEY_TYPES else map(_cell_key, values)
+
+
+def _row_keys(key_data, height, reverse=False):
+    """Iterate hash keys in row order, normalizing only columns that need it."""
+    columns = []
+    for dtype, values in key_data:
+        if reverse:
+            values = reversed(values)
+        columns.append(_column_keys(dtype, values))
+    if len(columns) == 1:
+        return columns[0]
+    return zip(*columns) if columns else repeat((), height)
+
+
 def _group_rows(key_data, height):
     """Partition row indices in first-seen order using typed key columns."""
     if not key_data:
         return [list(range(height))] if height else []
 
     groups = {}
-    if len(key_data) == 1 and key_data[0][0] in _DTYPES:
-        dtype, values = key_data[0]
-        normalize = dtype in (Float64, Datetime)
-        for i, value in enumerate(values):
-            key = _key_scalar(value) if normalize else value
-            group = groups.get(key)
-            if group is None:
-                groups[key] = [i]
-            else:
-                group.append(i)
-    else:
-        keys = [values for _, values in key_data]
-        for i in range(height):
-            groups.setdefault(_row_key(keys, i), []).append(i)
+    for i, key in enumerate(_row_keys(key_data, height)):
+        group = groups.get(key)
+        if group is None:
+            groups[key] = [i]
+        else:
+            group.append(i)
     return groups.values()
 
 

@@ -546,7 +546,10 @@ def evaluate(
             scalar,
         )
     if op in _DISTINCT_MASKS:
-        return (*_column_distinct_mask(operands[0][1], op), operands[0][2])
+        return (
+            *_column_distinct_mask(operands[0][0], operands[0][1], op),
+            operands[0][2],
+        )
     if op == "value_counts":
         dtype, values, _ = operands[0]
         return (

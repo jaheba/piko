@@ -74,8 +74,7 @@ from piko._schema import (
     _input_column,
     _is_struct,
     _name,
-    _row_key,
-    _RowKey,
+    _row_keys,
     _scalar_type,
     _validate_filter_dtype,
 )
@@ -1010,9 +1009,12 @@ class DataFrame:
         """Return a frame with its rows in reverse order."""
         return self._slice_rows(slice(None, None, -1))
 
+    def _distinct_keys(self, names, reverse=False):
+        keys = [(self._schema[name], self._columns[name]) for name in names]
+        return _row_keys(keys, self._height, reverse)
+
     def _row_mask(self, op: str) -> Series:
-        columns = list(self._columns.values())
-        keys = [_row_key(columns, row) for row in range(self._height)]
+        keys = self._distinct_keys(self._columns)
         return _series("", Boolean, _distinct_mask(keys, op))
 
     def is_duplicated(self) -> Series:
@@ -1032,8 +1034,7 @@ class DataFrame:
                 if projected._columns
                 else int(self._height > 0)
             )
-        columns = list(self._columns.values())
-        return len({_row_key(columns, row) for row in range(self._height)})
+        return len(set(self._distinct_keys(self._columns)))
 
     def partition_by(
         self,
@@ -1094,12 +1095,11 @@ class DataFrame:
             keys = (subset,) if isinstance(subset, str) else tuple(subset)
             self._keys(keys)
 
-        columns = [self._columns[name] for name in keys]
+        row_keys = self._distinct_keys(keys, reverse=keep == "last")
         if keep == "none":
             # Mark repeated keys while preserving the insertion order of singletons.
-            singletons: dict[_RowKey, int | None] = {}
-            for row in range(self._height):
-                key = _row_key(columns, row)
+            singletons = {}
+            for row, key in enumerate(row_keys):
                 singletons[key] = None if key in singletons else row
             return self._take(
                 [row for row in singletons.values() if row is not None]
@@ -1110,10 +1110,9 @@ class DataFrame:
             if keep == "last"
             else range(self._height)
         )
-        seen: set[_RowKey] = set()
+        seen = set()
         retained: list[int] = []
-        for row in rows:
-            key = _row_key(columns, row)
+        for row, key in zip(rows, row_keys):
             if key not in seen:
                 seen.add(key)
                 retained.append(row)
