@@ -506,6 +506,22 @@ def test_integer_variance_preserves_unit_differences(piko):
     assert frame.std().rows() == [(sqrt(0.5),)]
 
 
+def test_int64_quantiles_round_after_interpolation(piko):
+    values = piko.Series("x", [-(2**63), None, 2**63 - 1])
+    assert values.median() == -0.5
+    frame = values.to_frame().with_columns(g=piko.lit("group"))
+    assert frame.group_by("g").agg(piko.col("x").median()).rows() == [
+        ("group", -0.5)
+    ]
+    assert frame.select(
+        piko.col("x").quantile([0.25, 0.75], interpolation="midpoint")
+    ).item() == [-0.5, -0.5]
+    for mode in ("nearest", "lower", "higher", "equiprobable", "linear"):
+        assert (
+            type(frame.select(piko.col("x").quantile(0, mode)).item()) is float
+        )
+
+
 def test_quantile_interpolation_at_float_extremes(piko):
     frame = piko.DataFrame({"value": [-1e308, 1e308]})
     assert frame.median().rows() == [(0.0,)]

@@ -194,7 +194,7 @@ def _horizontal_extreme(op, types, arrays):
             observed = [
                 value for value in observed if not isnan(value)
             ] or observed
-        result.append(choose(observed, default=None))
+        result.append(choose(observed, key=_order_key, default=None))
     return output, result
 
 
@@ -558,9 +558,6 @@ def _namespace(op, args, dtype, values):
                 if output == "Float64" and present:
                     # NaN is the fallback only when every observed value is NaN.
                     present = [v for v in present if not isnan(v)] or present
-                if _is_list(output) or _is_struct(output):
-                    item = choose(present, key=_order_key, default=None)
-                else:
-                    item = choose(present, default=None)
+                item = choose(present, key=_order_key, default=None)
         result.append(item)
     return output, result

@@ -8,6 +8,7 @@ from math import ceil, copysign, floor, isfinite, isnan, sqrt
 from typing import Callable, Iterable, cast  # noqa: UP035
 
 from piko._expr import _REDUCTIONS, Expr, _contains_op, _quantile_fraction
+from piko._interpolate import _linear_step
 from piko._schema import (
     _DTYPES,
     _INT64_MAX,
@@ -130,6 +131,8 @@ def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
     if op == "add":
         result = left + right  # type: ignore
     elif op == "sub":
+        if isinstance(left, datetime) and isinstance(right, datetime):
+            return _datetime_key(left) - _datetime_key(right)
         if type(left) is date and isinstance(right, timedelta):
             # Floor the signed offset at midnight, including fractional days.
             days = -right.days - bool(right.seconds or right.microseconds)
@@ -370,9 +373,7 @@ def _extremum(op: str, read: _Reader, columns: Columns, rows: _Rows) -> Cell:
             if best is None:
                 best = value
             continue
-        key = (
-            _order_key(value)[1] if isinstance(value, (tuple, dict)) else value
-        )
+        key = _order_key(value)[1]
         # The input expression has one type, so the non-null keys are comparable.
         if best_key is None or (
             key < best_key if op == "min" else key > best_key  # ty: ignore[unsupported-operator]
@@ -393,28 +394,28 @@ def _endpoint(
 
 
 def _quantile_at(
-    values: list[float], quantile: float | None, interpolation: str
+    values: list[int | float], quantile: float | None, interpolation: str
 ) -> float | None:
     if not values or quantile is None:
         return None
     if interpolation == "equiprobable":
         # Equiprobable uses the inverse empirical distribution, including at ties.
-        return values[max(0, ceil(len(values) * quantile) - 1)]
+        return float(values[max(0, ceil(len(values) * quantile) - 1)])
 
     rank = (len(values) - 1) * quantile
     lower = int(rank)
     upper = ceil(rank)
     weight = rank - lower
     if interpolation == "nearest":
-        return values[upper if weight >= 0.5 else lower]
+        return float(values[upper if weight >= 0.5 else lower])
     if interpolation == "lower":
-        return values[lower]
+        return float(values[lower])
     if interpolation == "higher":
-        return values[upper]
+        return float(values[upper])
 
     low, high = values[lower], values[upper]
     if lower == upper or low == high:
-        return low
+        return float(low)
     if interpolation == "linear" and not (isfinite(low) and isfinite(high)):
         # Preserve the IEEE result of linear interpolation with infinite endpoints.
         return low + weight * (high - low)
@@ -425,11 +426,7 @@ def _quantile_at(
         # Large same-sign endpoints can overflow before division.
         return low / 2 + high / 2
 
-    difference = high - low
-    if isfinite(difference):
-        return low + weight * difference
-    # Opposite-sign endpoints can span more than the largest finite float.
-    return (1 - weight) * low + weight * high
+    return _linear_step(low, high, weight)
 
 
 def _compile_quantile(
@@ -444,12 +441,15 @@ def _compile_quantile(
     result_type = "Null" if dtype == "Null" else "Float64"
     scalar = not _contains_op(operand, ("col",))
 
-    def sorted_values(columns: Columns, rows: int | _Rows) -> list[float]:
-        values: list[float] = []
+    def sorted_values(
+        columns: Columns, rows: int | _Rows
+    ) -> list[int | float]:
+        values: list[int | float] = []
         for row in range(1) if scalar else cast("_Rows", rows):
             value = read(columns, row)
             if value is not None:
-                values.append(float(cast("int | float | bool", value)))
+                # Integer endpoints stay exact through addition for a midpoint.
+                values.append(cast("int | float", value))
         # NaNs participate in quantiles and sort after all numeric values.
         values.sort(key=lambda value: (isnan(value), value))
         return values
@@ -752,8 +752,8 @@ def _arithmetic_column(
             for a, b in pairs
         ]
     elif op == "sub":
-        if dtype == "Date":
-            # Date subtraction needs the same midnight rule as grouped reads.
+        if dtype in ("Date", "Duration"):
+            # Share the date-midnight and datetime-offset rules with grouped reads.
             return [_binary(op, a, b) for a, b in pairs]
         values = [
             a - b if a is not None and b is not None else None

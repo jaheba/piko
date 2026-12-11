@@ -3,6 +3,7 @@
 from datetime import timedelta
 from math import isfinite
 
+from piko._schema import _datetime_key
 from piko._time import _micros, _temporal_number
 
 _NUMBERS = ("Int64", "Float64")
@@ -10,15 +11,35 @@ _TEMPORAL = ("Date", "Datetime", "Duration")
 
 
 def _temporal_step(left, right, dtype, gap, width):
+    zone = None
+    if dtype == "Datetime":
+        zone = left.tzinfo
+        left, right = _datetime_key(left), _datetime_key(right)
     elapsed = right - left
     delta = (elapsed.days if dtype == "Date" else _micros(elapsed)) * gap
     # Match the underlying integer time units by truncating the added offset.
     units = (abs(delta) // width) * (-1 if delta < 0 else 1)
-    return left + (
+    value = left + (
         timedelta(days=units)
         if dtype == "Date"
         else timedelta(microseconds=units)
     )
+    return value.astimezone(zone) if zone is not None else value
+
+
+def _linear_step(left, right, gap, width=1):
+    if isinstance(left, int) and isinstance(right, int):
+        # Combine exact integer endpoints before rounding the result to Float64.
+        if not (isinstance(gap, int) and isinstance(width, int)):
+            gap, width = (gap / width).as_integer_ratio()
+        return (left * (width - gap) + right * gap) / width
+
+    weight = gap / width
+    difference = right - left
+    if isfinite(difference) or not (isfinite(left) and isfinite(right)):
+        return left + weight * difference
+    # Opposite-sign finite endpoints can span more than the largest float.
+    return (1 - weight) * left + weight * right
 
 
 def _interpolate_values(
@@ -71,17 +92,21 @@ def _interpolate_values(
             a, b = values[left_row], values[row]
             start, end = coordinates[left_row], coordinates[row]
             width = end - start
+            scaled = not isfinite(width)
+            if scaled:
+                # Halving finite coordinates keeps their differences representable.
+                start = start / 2
+                width = end / 2 - start
             for index in range(previous + 1, i):
                 missing_row = order[index]
-                gap = coordinates[missing_row] - start
+                point = coordinates[missing_row]
+                gap = (point / 2 if scaled else point) - start
                 if method == "nearest":
                     value = a if gap < width - gap else b
+                elif numeric and width == 0:
+                    value = float("nan")
                 elif numeric:
-                    value = (
-                        float("nan")
-                        if width == 0
-                        else a + (b - a) * (gap / width)
-                    )
+                    value = _linear_step(a, b, gap, width)
                 else:
                     value = _temporal_step(a, b, dtype, gap, width)
                 result[missing_row] = value

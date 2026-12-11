@@ -66,7 +66,9 @@ order, and `iter_columns()` yields them in the same order. Use
 
 Negative indices count from the end. In two-axis indexing, column selectors
 also accept positions, slices, and Boolean masks. Use an integer Series
-as a row index sequence or a string Series as a column selector. On CPython,
+as a row index sequence or a string Series as a column selector. An empty
+String Series selects zero columns. An empty Int64 Series selects zero rows
+and retains the frame schema. On CPython,
 named column slices include the end column, as in `df[:, "region":"amount"]`.
 Monty requires integer or omitted slice boundaries.
 
@@ -527,6 +529,8 @@ the closest observation, preferring the later one on a tie.
 input order after interpolation. It requires equal lengths and non-null,
 finite coordinates. Linear interpolation promotes integer values to
 Float64 and preserves temporal types for positional interpolation.
+Piko interpolates between finite numeric endpoints even if their difference
+overflows Float64. Polars can produce infinity for the same gap.
 
 ### As-of and predicate joins
 
@@ -726,6 +730,10 @@ Int64 and raise on overflow. These methods are also available on Series.
 | `expr.list` | `len`, `contains`, `get`, `first`, `last`, `slice`, `head`, `tail`, `concat`, `sum`, `min`, `max`, `eval`, and `filter`. |
 
 Date parsing accepts ISO input or an explicit Python format string.
+The ISO parser accepts calendar and week dates, including `2024-W09-4`,
+and basic or extended timestamps such as `20240229T120000` and
+`2024-02-29T12:00:00`. Times support fractional seconds to microsecond
+precision, `Z`, and signed UTC offsets in whole seconds.
 Plain numeric strings are not Unix timestamps. An eight-digit
 `YYYYMMDD` string is accepted as an ISO date. To convert an epoch number,
 cast a numeric column to the temporal dtype. Date uses days since
@@ -735,7 +743,9 @@ integer units. A timezone-aware Datetime is measured from the UTC epoch.
 List min and max skip nulls and prefer observed numbers over NaNs. Nested
 list and struct elements use the same ordering as dataframe sorting.
 `strict=False` returns null for invalid text. Subtracting two dates or
-datetimes produces a Duration. Applying a Duration to a Date floors the signed
+datetimes produces a Duration. For aware datetimes, subtraction measures elapsed
+time and extrema compare instants, including during a repeated local hour.
+Applying a Duration to a Date floors the signed
 offset to whole days. Piko uses Python's temporal precision.
 
 `dt.truncate(every)` rounds down to the beginning of a bucket and preserves
@@ -914,6 +924,8 @@ Float64 result. Nulls are skipped and empty or all-null inputs return null.
 An expression with type Null retains that type. NaNs sort after numeric
 values and can be part of the result. The median uses linear interpolation
 at 0.5.
+Integer midpoints are calculated before conversion to Float64. For example,
+the median of the minimum and maximum Int64 values is `-0.5`.
 Piko interpolates between finite endpoints even when their sum or difference
 exceeds the Float64 range. In those cases Polars can return infinity.
 

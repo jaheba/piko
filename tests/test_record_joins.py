@@ -914,6 +914,23 @@ def test_resample_and_interpolate_month_end_values(pk):
     ]
 
 
+def test_interpolation_between_extreme_finite_values(piko):
+    integers = piko.Series([-100, None, None, 200])
+    assert integers.interpolate().to_list() == [-100.0, 0.0, 100.0, 200.0]
+    for sign in (1, -1):
+        scale = sign * 1e308
+        x = piko.Series("x", [-scale, None, scale])
+        assert x.interpolate().to_list() == [-scale, 0.0, scale]
+        frame = x.to_frame().with_columns(
+            piko.Series("t", [-1e308, 0.0, 1e308])
+        )
+        assert frame.select(piko.col("x").interpolate_by("t"))[
+            "x"
+        ].to_list() == [-scale, 0.0, scale]
+        result = x.interpolate_by(piko.Series([0, 1, 4]))[1]
+        assert abs(result / scale + 0.5) < 1e-15
+
+
 def test_interpolate_nonuniform_coordinates_restores_input_order(pk):
     data = pk.DataFrame({"n": [10, None, 40, None, 20], "t": [1, 3, 4, 0, 2]})
     assert data.select(pk.col("n").interpolate_by("t")).rows() == [

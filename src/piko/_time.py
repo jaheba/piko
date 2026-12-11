@@ -56,20 +56,72 @@ def _from_temporal_number(number, dtype):
     return duration if dtype == "Duration" else _midnight(_EPOCH) + duration
 
 
-def _parse_iso_temporal(text, dtype):
-    if re.fullmatch(r"[+-]?[0-9]+", text):
-        # Reject epoch strings before Monty's ISO parser can interpret them
-        # as seconds or milliseconds. Preserve the compact ISO date form.
-        if len(text) != 8 or text.startswith(("+", "-")):
-            raise ValueError(f"invalid ISO date {text!r}")
-        year, month, day = int(text[:4]), int(text[4:6]), int(text[6:])
-        if dtype == "Date":
-            return date(year, month, day)
-        return datetime(year, month, day)
+_ISO_DAY = (
+    r"[0-9]{4}(?:-[0-9]{2}-[0-9]{2}|[0-9]{4}"
+    r"|-W[0-9]{2}(?:-[1-7])?|W[0-9]{2}[1-7]?)"
+)
+_ISO_CLOCK = (
+    r"(?:[0-9]{2}|[0-9]{4}|[0-9]{2}:[0-9]{2}"
+    r"|(?:[0-9]{6}|[0-9]{2}:[0-9]{2}:[0-9]{2})(?:[.,][0-9]+)?)"
+)
+_ISO_TIMESTAMP = re.compile(
+    rf"({_ISO_DAY})(?:[\s\S]({_ISO_CLOCK})(Z|[+-]{_ISO_CLOCK})?)?"
+)
+
+
+def _iso_day(text):
+    basic = text.replace("-", "")
+    year = int(basic[:4])
+    if basic[4] != "W":
+        return date(year, int(basic[4:6]), int(basic[6:]))
+
+    # January 4 belongs to ISO week one and December 28 to the final week.
+    january_fourth = date(year, 1, 4)
+    monday = january_fourth - timedelta(days=january_fourth.weekday())
+    week = int(basic[5:7])
+    if not 1 <= week <= 1 + (date(year, 12, 28) - monday).days // 7:
+        raise ValueError(f"invalid ISO week {text!r}")
+    weekday = int(basic[7:] or "1")
+    try:
+        return monday + timedelta(days=7 * (week - 1) + weekday - 1)
+    except OverflowError as error:
+        raise ValueError(f"ISO week date out of range {text!r}") from error
+
+
+def _iso_clock(text):
+    basic, _, fraction = text.replace(":", "").replace(",", ".").partition(".")
     return (
-        date.fromisoformat(text)
-        if dtype == "Date"
-        else datetime.fromisoformat(text)
+        int(basic[:2]),
+        int(basic[2:4] or "0"),
+        int(basic[4:6] or "0"),
+        int(fraction[:6].ljust(6, "0")),
+    )
+
+
+def _parse_iso_temporal(text, dtype):
+    # A common grammar keeps calendar dates, week dates and basic timestamps
+    # portable. A string of digits may be a compact date, never an epoch.
+    match = _ISO_TIMESTAMP.fullmatch(text)
+    if match is None or (text.isdigit() and len(text) != 8):
+        raise ValueError(f"invalid ISO date {text!r}")
+    calendar, clock, offset = match.groups()
+    day = _iso_day(calendar)
+    if dtype == "Date":
+        if clock is not None:
+            raise ValueError(f"unexpected time in ISO date {text!r}")
+        return day
+
+    zone = None
+    if offset == "Z":
+        zone = _UTC
+    elif offset:
+        hours, minutes, seconds, micros = _iso_clock(offset[1:])
+        if micros:
+            raise ValueError("ISO timezone offsets require whole seconds")
+        delta = timedelta(hours=hours, minutes=minutes, seconds=seconds)
+        zone = timezone(-delta if offset[0] == "-" else delta)
+    return datetime(
+        day.year, day.month, day.day, *_iso_clock(clock or "00"), tzinfo=zone
     )
 
 

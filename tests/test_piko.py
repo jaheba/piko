@@ -256,6 +256,28 @@ def test_repeated_local_hour_keys_preserve_instants(piko):
     assert left.join_asof(lookup, on="t")["v"].to_list() == [2, 1]
 
 
+def test_repeated_local_hour_arithmetic_and_extrema(piko):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    early = datetime(2025, 10, 26, 2, 30, tzinfo=ZoneInfo("Europe/Berlin"))
+    late = early.replace(fold=1)
+    frame = piko.DataFrame({"a": [late, early], "b": [early, late]})
+    a, b = piko.col("a"), piko.col("b")
+    hour = timedelta(hours=1)
+    assert frame.select(a - b)["a"].to_list() == [hour, -hour]
+    assert (frame["a"] - frame["b"]).to_list() == [hour, -hour]
+    assert frame["a"].diff().to_list() == [None, -hour]
+
+    assert frame["a"].min() is early
+    assert frame["b"].max() is late
+    assert frame.select(a.rolling_min(2)).item(1, 0) is early
+    assert frame.select(piko.max_horizontal(a, b)).item(1, 0) is late
+    assert frame.select(piko.concat_list(a, b).list.min()).item(0, 0) is early
+    midpoint = piko.Series([early, None, late]).interpolate()[1]
+    assert (midpoint.hour, midpoint.minute, midpoint.fold) == (2, 0, 1)
+
+
 def test_group_by_nan_and_null_keys(piko):
     frame = piko.DataFrame(
         {

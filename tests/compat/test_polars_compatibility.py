@@ -973,6 +973,23 @@ def test_fold_keys_match_polars(piko, polars):
     assert keyed(piko) == keyed(polars) == ([2, 3], 2)
 
 
+def test_repeated_hour_difference_and_extrema_match_polars(piko, polars):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    start = datetime(2025, 10, 26, 2, 30, tzinfo=ZoneInfo("Europe/Berlin"))
+
+    def reduce_times(api):
+        frame = api.DataFrame({"t": [start.replace(fold=1), start]})
+        t = api.col("t")
+        return frame.select(
+            span=t.max() - t.min(), change=t.diff().last()
+        ).row(0)
+
+    hour = timedelta(hours=1)
+    assert reduce_times(piko) == reduce_times(polars) == (hour, -hour)
+
+
 def test_ordered_window_mapping_matches_polars(piko, polars):
     def map_groups(api):
         data = api.DataFrame(

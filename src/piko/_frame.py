@@ -2124,6 +2124,9 @@ class DataFrame:
         if isinstance(key, str):
             return self.get_column(key)
         if isinstance(key, Series):
+            # An empty String Series still selects columns by name.
+            if key.dtype == "String":
+                return self._take_columns(self._column_names(key))
             key = key._values
         if (
             isinstance(key, tuple)

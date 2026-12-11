@@ -1225,6 +1225,10 @@ def test_frame_positional_and_named_indexing(pk):
     assert frame[[], ["token"]].shape == (0, 1)
     assert frame.select("token")[pk.Series([2, 0])].rows() == [("c",), ("a",)]
     assert frame[:, pk.Series(["token"])].columns == ["token"]
+    empty_names = pk.Series("names", [], dtype=pk.String)
+    assert frame[empty_names].shape == (0, 0)
+    assert frame[:, empty_names].shape == (0, 0)
+    assert frame[pk.Series("indices", [], dtype=pk.Int64)].shape == (0, 3)
 
 
 def test_frame_and_series_arithmetic(pk):
@@ -1864,6 +1868,67 @@ def test_iso_temporal_parsing_does_not_infer_epoch_units(piko):
             b"x\n86400000000\n", schema={"x": piko.Datetime}
         ),
     )
+
+
+def test_iso_week_dates_and_basic_timestamps(piko):
+    from datetime import date, datetime, timedelta, timezone
+
+    values = ["2024-W09-4", "2020W537", "2019-W01", "2021-W53-1"]
+    expected = [date(2024, 2, 29), date(2021, 1, 3), date(2018, 12, 31), None]
+    assert (
+        piko.Series(values).cast(piko.Date, strict=False).to_list() == expected
+    )
+
+    x = piko.col("x")
+    frame = piko.DataFrame(
+        {
+            "x": [
+                "20240229T120000",
+                "2024-02-29T12",
+                "2024-W09-4T1234Z",
+                "20240229T123456,1234567-0130",
+                "2024-W09-4T25:00",
+            ]
+        }
+    )
+    expected = [
+        datetime(2024, 2, 29, 12),
+        datetime(2024, 2, 29, 12),
+        datetime(2024, 2, 29, 12, 34, tzinfo=timezone(timedelta(0))),
+        datetime(
+            2024,
+            2,
+            29,
+            12,
+            34,
+            56,
+            123456,
+            tzinfo=timezone(-timedelta(minutes=90)),
+        ),
+        None,
+    ]
+    assert (
+        frame.select(x.str.to_datetime(strict=False))["x"].to_list()
+        == expected
+    )
+    assert (
+        frame.select(x.cast(piko.Datetime, strict=False))["x"].to_list()
+        == expected
+    )
+    assert error_message(ValueError, lambda: piko.lit("2021-W53-1", piko.Date))
+
+
+def test_datetime_difference_and_extrema_use_elapsed_time(pk):
+    from datetime import datetime, timedelta, timezone
+
+    hour = timedelta(hours=1)
+    early = datetime(2025, 10, 26, 2, 30, tzinfo=timezone(2 * hour))
+    late = datetime(2025, 10, 26, 2, 30, tzinfo=timezone(hour))
+    data = pk.DataFrame({"t": [late, early]})
+    t = pk.col("t")
+    assert data.select(
+        span=t.max() - t.min(), change=t.diff().last()
+    ).rows() == [(hour, -hour)]
 
 
 def test_date_subtraction_floors_the_signed_offset(pk):

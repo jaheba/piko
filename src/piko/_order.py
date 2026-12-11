@@ -344,7 +344,8 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
             )
             value = None if variance is None else sqrt(variance)
         else:
-            value = min(observed) if op == "rolling_min" else max(observed)
+            choose = min if op == "rolling_min" else max
+            value = choose(observed, key=_datetime_key)
         result.append(value)
     return output, result
 
