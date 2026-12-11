@@ -6,11 +6,10 @@ from math import isfinite, isnan
 from typing import Literal
 
 from piko._schema import (
-    _DIRECT_KEY_TYPES,
     Cell,
     _direct_datetime_order,
     _row_key,
-    _RowKey,
+    _row_keys,
     _scalar_order_key,
     _validate_filter_dtype,
 )
@@ -29,33 +28,29 @@ def _join_keys(keys: JoinKeys) -> tuple[str, ...]:
     return tuple(keys)
 
 
-def _membership_join_rows(left, right, dtype, keep_matches, nulls_equal):
-    # Semi and anti joins need only the distinct right keys, not their positions.
-    if len(left) == 1 and dtype in _DIRECT_KEY_TYPES:
-        keys = set(right[0])
-        if not nulls_equal:
-            keys.discard(None)
-        return [
-            i
-            for i, value in enumerate(left[0])
-            if (value in keys) == keep_matches
-        ]
+def _join_row_keys(columns, nulls_equal):
+    keys = _row_keys(columns, len(columns[0][1]))
+    if len(columns) > 1 and not nulls_equal:
+        # map stays lazy in Monty when probing composite keys.
+        return map(lambda key: None if None in key else key, keys)  # noqa: C417
+    return keys
 
-    keys = set()
-    for i in range(len(right[0])):
-        key = _row_key(right, i)
-        if nulls_equal or None not in key:
-            keys.add(key)
+
+def _membership_join_rows(left, right, keep_matches, nulls_equal):
+    # Semi and anti joins need only the distinct right keys, not their positions.
+    keys = set(_join_row_keys(right, nulls_equal))
+    if not nulls_equal:
+        keys.discard(None)
     return [
         i
-        for i in range(len(left[0]))
-        if (_row_key(left, i) in keys) == keep_matches
+        for i, key in enumerate(_join_row_keys(left, nulls_equal))
+        if (key in keys) == keep_matches
     ]
 
 
 def _join_indices(
-    left: list[list[Cell]],
-    right: list[list[Cell]],
+    left: list[tuple[str, list[Cell]]],
+    right: list[tuple[str, list[Cell]]],
     *,
     how: JoinHow,
     validate: JoinValidation,
@@ -63,31 +58,29 @@ def _join_indices(
     maintain_order: JoinOrder | None,
 ) -> tuple[list[int | None], list[int | None]]:
     """Pair rows, using None for an unmatched side."""
-    right_height = len(right[0])
-    right_index: dict[_RowKey, list[int]] = {}
+    right_height = len(right[0][1])
+    right_index = {}
     unique_right = validate in ("1:1", "m:1")
-    for row in range(right_height):
-        key = _row_key(right, row)
-        if not nulls_equal and None in key:
+    for row, key in enumerate(_join_row_keys(right, nulls_equal)):
+        if not nulls_equal and key is None:
             continue
         matches = right_index.setdefault(key, [])
         if unique_right and matches:
-            values = tuple(column[row] for column in right)
+            values = tuple(column[row] for _, column in right)
             raise ValueError(f"duplicate right join key {values!r}")
         matches.append(row)
 
     left_rows: list[int | None] = []
     right_rows: list[int | None] = []
     matched_right: set[int] = set()
-    seen: set[_RowKey] = set()
+    seen = set()
     unique_left = validate in ("1:1", "1:m")
-    for row in range(len(left[0])):
-        key = _row_key(left, row)
+    for row, key in enumerate(_join_row_keys(left, nulls_equal)):
         matches = None
-        if nulls_equal or None not in key:
+        if nulls_equal or key is not None:
             if unique_left:
                 if key in seen:
-                    values = tuple(column[row] for column in left)
+                    values = tuple(column[row] for _, column in left)
                     raise ValueError(f"duplicate left join key {values!r}")
                 seen.add(key)
             matches = right_index.get(key)
@@ -232,8 +225,8 @@ def _indexed_join_indices(predicate, left, right, schema):
             (left[a], right[b])
         ):
             break
-        left_keys.append(left[a])
-        right_keys.append(right[b])
+        left_keys.append((schema[a], left[a]))
+        right_keys.append((schema[b], right[b]))
     else:
         return _join_indices(
             left_keys,

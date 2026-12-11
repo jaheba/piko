@@ -1249,14 +1249,13 @@ class DataFrame:
                 raise TypeError(
                     f"join key {key} has types {left_type} and {right_type}"
                 )
-            left_columns.append(left)
-            right_columns.append(right)
+            left_columns.append((left_type, left))
+            right_columns.append((right_type, right))
 
         if how in ("semi", "anti"):
             rows = _membership_join_rows(
                 left_columns,
                 right_columns,
-                left_type,
                 how == "semi",
                 nulls_equal,
             )
@@ -1314,7 +1313,7 @@ class DataFrame:
         )
         if how == "full" and merge_keys:
             # The output owns these columns. Only right-only rows lack a left key.
-            for left_name, values in zip(left_names, right_columns):
+            for left_name, (_, values) in zip(left_names, right_columns):
                 column = result._columns[left_name]
                 for i, (left_row, right_row) in enumerate(
                     zip(left_rows, right_rows)
