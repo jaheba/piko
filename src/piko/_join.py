@@ -48,6 +48,19 @@ def _membership_join_rows(left, right, keep_matches, nulls_equal):
     ]
 
 
+def _matching_bounds(row, matches, bounds):
+    for left, right, compare in bounds:
+        value = left[row]
+        if value is None:
+            return []
+        matches = [
+            j
+            for j in matches
+            if right[j] is not None and compare(value, right[j])
+        ]
+    return matches
+
+
 def _join_indices(
     left: list[tuple[str, list[Cell]]],
     right: list[tuple[str, list[Cell]]],
@@ -56,6 +69,7 @@ def _join_indices(
     validate: JoinValidation,
     nulls_equal: bool,
     maintain_order: JoinOrder | None,
+    bounds=(),
 ) -> tuple[list[int | None], list[int | None]]:
     """Pair rows, using None for an unmatched side."""
     right_height = len(right[0][1])
@@ -84,6 +98,8 @@ def _join_indices(
                     raise ValueError(f"duplicate left join key {values!r}")
                 seen.add(key)
             matches = right_index.get(key)
+            if bounds and matches:
+                matches = _matching_bounds(row, matches, bounds)
 
         if matches:
             left_rows.extend([row] * len(matches))
@@ -206,27 +222,43 @@ def _range_pairs(points, lower, upper, left_closed, right_closed, key, swap):
 
 
 def _indexed_join_indices(predicate, left, right, schema):
-    # Reuse the equality join index for one or more cross-frame equalities.
+    from piko._eval import _REVERSED_ORDER, _comparison
+    from piko._expr import _contains_op
+
+    if not _contains_op(predicate, ("eq",)):
+        return _range_join_indices(predicate, left, right, schema)
+
     pending = [predicate]
-    left_keys, right_keys = [], []
+    left_keys, right_keys, bounds = [], [], []
     while pending:
         node = pending.pop()
         if node._op == "and":
             pending.extend(node._args)
             continue
-        if node._op != "eq" or any(arg._op != "col" for arg in node._args):
+        op = node._op
+        if op not in ("eq", *_RANGE_COMPARISONS) or any(
+            arg._op != "col" for arg in node._args
+        ):
             break
         a, b = (arg._args[0] for arg in node._args)
         if a in right:
             a, b = b, a
+            op = _REVERSED_ORDER.get(op, op)
         if a not in left or b not in right or schema[a] != schema[b]:
             break
-        if schema[a] == "Datetime" and not _direct_datetime_order(
+        dtype = schema[a]
+        if dtype == "Datetime" and not _direct_datetime_order(
             (left[a], right[b])
         ):
             break
-        left_keys.append((schema[a], left[a]))
-        right_keys.append((schema[b], right[b]))
+        if op == "eq":
+            left_keys.append((dtype, left[a]))
+            right_keys.append((dtype, right[b]))
+        elif dtype in _RANGE_TYPES:
+            # Plain scalar comparisons can safely skip pairs excluded by equality.
+            bounds.append((left[a], right[b], _comparison(op, dtype, dtype)))
+        else:
+            break
     else:
         return _join_indices(
             left_keys,
@@ -235,6 +267,7 @@ def _indexed_join_indices(predicate, left, right, schema):
             validate="m:m",
             nulls_equal=False,
             maintain_order="left",
+            bounds=bounds,
         )
     return _range_join_indices(predicate, left, right, schema)
 

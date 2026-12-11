@@ -492,6 +492,33 @@ def test_join_where_preserves_left_then_right_order(piko):
     assert empty.rows() == []
 
 
+def test_equality_and_bounds_only_keep_matching_pairs_in_input_order(piko):
+    left = piko.DataFrame(
+        {
+            "k": ["a", "a", None, "b"],
+            "v": [2.0, float("nan"), 4.0, 0.0],
+            "i": list(range(4)),
+        }
+    )
+    right = piko.DataFrame(
+        {
+            "k": ["b", "a", None, "a", "a"],
+            "lo": [0.0, 1.0, 1.0, None, 2.0],
+            "hi": [2.0, 5.0, 9.0, 9.0, float("nan")],
+            "j": list(range(5)),
+        }
+    )
+    k, v = piko.col("k"), piko.col("v")
+    equal, lower, upper = (
+        k.eq(piko.col("k_right")),
+        piko.col("lo").le(v),
+        v.lt(piko.col("hi")),
+    )
+    expected = left.join(right, how="cross").filter(equal & lower & upper)
+    result = left.join_where(right, upper, equal, lower)
+    assert result.select("i", "j").rows() == expected.select("i", "j").rows()
+
+
 def test_single_inequality_join_preserves_null_nan_and_duplicate_order(piko):
     nan = float("nan")
     left = piko.DataFrame(
