@@ -30,6 +30,7 @@ WORKLOADS = {
     "group_by": "group_totals.py",
     "to_dicts": "export_dicts.py",
     "invoice_review": "invoice_review.py",
+    "rolling_charges": "rolling_charges.py",
     "big_data": "big_data.py",
 }
 STANDARD_SIZES = (10, 100, 1_000, 10_000)
