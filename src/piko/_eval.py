@@ -856,29 +856,37 @@ def _compile_group(
     if window_columns is not None:
         while expr._op == "alias":
             expr = expr._args[0]
-        if expr._op in ("sum", "count") and expr._args[0]._op == "col":
+        op = expr._op
+        if op in ("sum", "count", "mean") and expr._args[0]._op == "col":
             name = expr._args[0]._args[0]
             dtype = schema.get(name)
             if dtype is not None and (
-                expr._op == "count" or dtype in ("Int64", "Boolean")
+                op == "count" or dtype in ("Int64", "Boolean")
             ):
-                # Window ranges index a common ordering. Integer prefix totals
-                # stay exact even when the whole column exceeds Int64.
+                # Differences between prefix totals stay exact for integer inputs.
                 prefix = [0]
-                total = 0
-                count = expr._op == "count"
+                present = [0]
+                total = count = 0
                 for value in window_columns[name]:
                     if value is not None:
-                        total += 1 if count else value
+                        total += 1 if op == "count" else value
+                        count += 1
                     prefix.append(total)
+                    if op == "mean":
+                        present.append(count)
 
                 def read_window(_columns, rows):
                     if not rows:
-                        return 0
+                        return None if op == "mean" else 0
                     # Monty 1.7 provides indexing but lacks range.start/stop.
-                    return _check_int(prefix[rows[-1] + 1] - prefix[rows[0]])
+                    start, stop = rows[0], rows[-1] + 1
+                    value = prefix[stop] - prefix[start]
+                    if op == "mean":
+                        n = present[stop] - present[start]
+                        return value / n if n else None
+                    return _check_int(value)
 
-                return "Int64", read_window
+                return "Float64" if op == "mean" else "Int64", read_window
 
     if _contains_op(expr, _REDUCTIONS) or not _contains_op(expr, ("col",)):
         return _compile(expr, schema, grouped=True)

@@ -2505,6 +2505,30 @@ def test_overlapping_windows_sum_and_count_interleaved_groups(pk):
     assert again.select("ticks", "first").rows()[5] == ([2, 3, 4, 5], 3)
 
 
+def test_overlapping_window_means_skip_nulls_and_empty_windows(pk):
+    data = pk.DataFrame(
+        {
+            "t": list(range(10)),
+            "v": [None, None, 2, 4, None, 6, 8, None, None, None],
+        }
+    )
+    result = data.rolling("t", period="3i", offset="0i").agg(
+        pk.col("v").mean()
+    )
+    assert result["v"].to_list() == [
+        3.0,
+        3.0,
+        5.0,
+        7.0,
+        7.0,
+        8.0,
+        None,
+        None,
+        None,
+        None,
+    ]
+
+
 def test_window_sums_check_only_emitted_totals(piko):
     high = 2**63 - 1
     frame = piko.DataFrame(
