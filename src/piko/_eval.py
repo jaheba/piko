@@ -1,7 +1,7 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
 from datetime import date, datetime, timedelta
-from itertools import repeat
+from itertools import repeat, zip_longest
 from math import ceil, copysign, floor, isfinite, isnan, sqrt
 
 # Monty exposes Callable and Iterable through typing.
@@ -827,7 +827,8 @@ def _arithmetic_column(
     right: Iterable[Cell],
     dtype: str,
 ) -> list[Cell]:
-    pairs = zip(left, right)
+    # Monty materializes zip. Unequal frame heights already require null padding.
+    pairs = zip_longest(left, right)
     if (
         dtype in ("String", "Null")
         or _is_list(dtype)

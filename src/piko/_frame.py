@@ -318,7 +318,6 @@ class DataFrame:
                 other._columns[right],
                 other._schema[right],
             )
-            result.extend([None] * (height - len(result)))
             schema[name], columns[name] = dtype, result
         return _frame(columns, schema, height)
 

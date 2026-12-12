@@ -1433,6 +1433,16 @@ def test_frame_and_series_arithmetic(pk):
     frame = pk.DataFrame({"x": [2, None, 6], "y": [4, 8, 12]})
     other = pk.DataFrame({"a": [1, 2, 3], "b": [2, 2, 4]})
     assert (frame - other).rows() == [(1, 2), (None, 6), (3, 8)]
+    assert (frame - other.head(1)).rows() == [
+        (1, 2),
+        (None, None),
+        (None, None),
+    ]
+    assert (frame.head(1) - other).rows() == [
+        (1, 2),
+        (None, None),
+        (None, None),
+    ]
     assert (frame * 2).rows() == [(4, 8), (None, 16), (12, 24)]
     assert (10 + frame).rows() == [(12, 14), (None, 18), (16, 22)]
     assert (frame / other).rows() == [(2.0, 2.0), (None, 4.0), (2.0, 3.0)]
