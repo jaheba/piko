@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.1
+
+All three packages now ship type stubs and public API docstrings. If you use
+`piko-np` or `piko-parquet`, upgrade them alongside `piko-piko`. Both extensions
+require `piko-piko==0.3.1`.
+
+### Types and documentation
+
+- Type checkers can distinguish between selecting a single column with `frame["name"]` (`Series`) and selecting a list of columns with `frame[["name"]]` (`DataFrame`).
+- Use Python’s `help()` to look up functions, methods and operators in `piko`, `piko.np` and `piko.parquet`.
+
+### Browser notebook
+
+- The notebook and documentation share a new layout. The file sidebar shows how many files each folder contains, including files in subfolders, and scrolls expanded folders into view.
+- Browse highlighted Python source and download individual files or an edited notebook. Notebook downloads include the current cells and omit execution outputs.
+
 ## 0.3.0
 
 Piko now ships as three distributions. Install `piko-piko` for the core library or

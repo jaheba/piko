@@ -8,8 +8,8 @@ hide:
 The examples use `import piko as pk`. See
 [Using Piko](usage.md) for complete CPython and Monty queries.
 
-The development version includes type stubs for `piko`, `piko.np`, and
-`piko.parquet`. Each distribution ships its own stubs. Type checkers can
+Starting with 0.3.1, each distribution ships type stubs for its own API
+(`piko`, `piko.np`, or `piko.parquet`). Type checkers can
 infer return types for calls such as `frame["name"]` (`Series`) and
 `frame[["name"]]` (`DataFrame`). Array shapes and element types are
 determined at runtime.
