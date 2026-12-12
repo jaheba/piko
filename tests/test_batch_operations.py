@@ -1044,6 +1044,22 @@ def test_csv_preserves_identifier_spellings(pk):
     ]
 
 
+def test_csv_inference_distinguishes_decimals_from_identifiers(piko):
+    data = (
+        b"decimal,exponent,flag,code,text,invalid\n"
+        b"+1.25,1e2,TRUE,+1,2.50,-.5\n"
+        b"-0.5,-3E-2,false,-2,1_0.0,1.2.3\n"
+        b".5,2,1,3,4,0\n"
+    )
+    frame = piko.read_csv(data)
+    assert frame.rows() == [
+        (1.25, 100.0, "TRUE", "+1", "2.50", "-.5"),
+        (-0.5, -0.03, "false", "-2", "1_0.0", "1.2.3"),
+        (0.5, 2.0, "1", "3", "4", "0"),
+    ]
+    assert piko.scan_csv(data).collect_schema() == frame.schema
+
+
 def test_csv_inferred_values_preserve_spelling_and_signed_zero(piko):
     from math import copysign
 

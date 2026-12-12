@@ -59,24 +59,42 @@ def _infer_csv_column(values, schema_only=False):
             if parsed is not None:
                 parsed.append(None)
             continue
+        # Once a Boolean is seen, any other non-null kind forces String.
+        if dtype == Boolean:
+            lower = value.lower()
+            if lower not in ("true", "false"):
+                return String, values
+            if parsed is not None:
+                parsed.append(lower == "true")
+            continue
         # Python accepts Unicode digits, whitespace and underscores in
         # numbers, but those spellings can distinguish CSV identifiers.
         if not value.isascii():
             return String, values
-        lower = value.lower()
-        if lower in ("true", "false"):
-            number = lower == "true"
-            kind = Boolean
-        elif value.isdigit() or (
-            value.startswith("-") and value[1:].isdigit()
-        ):
+        # Classify decimals before testing signed integers and booleans.
+        if value.isdigit():
+            kind = Int64
+        elif "." in value:
+            kind = Float64
+        else:
+            lower = value.lower()
+            if lower in ("true", "false"):
+                number = lower == "true"
+                kind = Boolean
+            elif value.startswith(("+", "-")) and value[1:].isdigit():
+                if value.startswith("+"):
+                    return String, values
+                kind = Int64
+            else:
+                kind = Float64
+
+        if kind == Int64:
             # Up to 15 digits always fit exactly in Int64 and Float64.
             if len(value) <= 15 and dtype == Float64:
                 number = float(value)
                 kind = Float64
             elif len(value) <= 15:
                 number = int(value)
-                kind = Int64
             else:
                 try:
                     number = _check_int(int(value))
@@ -84,21 +102,17 @@ def _infer_csv_column(values, schema_only=False):
                     return String, values
                 if not -(2**53) <= number <= 2**53:
                     lossy_float |= int(float(number)) != number
-                kind = Int64
-        else:
+        elif kind == Float64:
             if value != value.strip() or "_" in value:
-                return String, values
-            if value.startswith("+") and value[1:].isdigit():
                 return String, values
             try:
                 number = float(value)
-                kind = Float64
             except ValueError:
                 return String, values
         if dtype == Null:
             dtype = kind
         elif kind != dtype:
-            if kind == Boolean or dtype == Boolean or lossy_float:
+            if kind == Boolean or lossy_float:
                 return String, values
             # Let the bulk converter handle mixed columns, including
             # integer tokens like -0 whose sign matters for Float64.
