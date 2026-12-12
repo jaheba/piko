@@ -91,6 +91,27 @@ def _matching_bounds(row, matches, bounds):
     return matches
 
 
+def _unique_join_indices(left, lookup, how, nulls_equal):
+    """Probe a unique right index in left row order."""
+    if how == "left":
+        # Exactly one output per left row lets the frame reuse its columns.
+        keys = _join_row_keys(left, nulls_equal)
+        return range(len(left[0][1])), [lookup.get(key) for key in keys]
+
+    left_rows, right_rows = [], []
+    for row, key in _indexed_join_keys(left, nulls_equal):
+        match = lookup.get(key)
+        if match is not None:
+            left_rows.append(row)
+            right_rows.append(match)
+    return left_rows, right_rows
+
+
+def _duplicate_join_key(columns, row, side):
+    values = tuple(column[row] for _, column in columns)
+    return ValueError(f"duplicate {side} join key {values!r}")
+
+
 def _join_indices(
     left: list[tuple[str, list[Cell]]],
     right: list[tuple[str, list[Cell]]],
@@ -100,18 +121,42 @@ def _join_indices(
     nulls_equal: bool,
     maintain_order: JoinOrder | None,
     bounds=(),
-) -> tuple[list[int | None], list[int | None]]:
+    sides=("left", "right"),
+) -> tuple[range | list[int | None], list[int | None]]:
     """Pair rows, using None for an unmatched side."""
     right_height = len(right[0][1])
+    right_keys = _indexed_join_keys(right, nulls_equal, right_height)
     right_index = {}
     unique_right = validate in ("1:1", "m:1")
-    for row, key in _indexed_join_keys(right, nulls_equal, right_height):
+    if (
+        how in ("left", "inner")
+        and maintain_order not in ("right", "right_left")
+        and validate in ("m:m", "m:1")
+        and not bounds
+    ):
+        # Keep one row per key until a duplicate actually needs a list.
+        # Then widen the index and resume the same iterator without
+        # recomputing composite keys or dropping the first match.
+        lookup = {}
+        for row, key in right_keys:
+            if key is None and not nulls_equal:
+                continue
+            if lookup.setdefault(key, row) != row:
+                if unique_right:
+                    raise _duplicate_join_key(right, row, sides[1])
+                right_index = {k: [i] for k, i in lookup.items()}
+                right_index[key].append(row)
+                lookup = None
+                break
+        else:
+            return _unique_join_indices(left, lookup, how, nulls_equal)
+
+    for row, key in right_keys:
         if not nulls_equal and key is None:
             continue
         matches = right_index.setdefault(key, [])
         if unique_right and matches:
-            values = tuple(column[row] for _, column in right)
-            raise ValueError(f"duplicate right join key {values!r}")
+            raise _duplicate_join_key(right, row, sides[1])
         matches.append(row)
 
     left_rows: list[int | None] = []
@@ -124,8 +169,7 @@ def _join_indices(
         if nulls_equal or key is not None:
             if unique_left:
                 if key in seen:
-                    values = tuple(column[row] for _, column in left)
-                    raise ValueError(f"duplicate left join key {values!r}")
+                    raise _duplicate_join_key(left, row, sides[0])
                 seen.add(key)
             matches = right_index.get(key)
             if bounds and matches:
@@ -215,7 +259,8 @@ def _range_bounds(comparisons, points, intervals, schema):
 
         dtype = schema[name]
         if (point is not None and name != point) or (
-            dtype not in _RANGE_TYPES or dtype != schema[bound]
+            dtype not in _RANGE_TYPES
+            or _join_key_type(dtype, schema[bound]) is None
         ):
             return None
         point = name
@@ -280,9 +325,13 @@ def _indexed_join_indices(predicate, left, right, schema):
         if a in right:
             a, b = b, a
             op = _REVERSED_ORDER.get(op, op)
-        if a not in left or b not in right or schema[a] != schema[b]:
+        if a not in left or b not in right:
             return None
-        dtype = schema[a]
+        # A lossless widening preserves the stored keys. Mixed integer/float
+        # or signed/UInt128 comparisons still need the expression evaluator.
+        dtype = _join_key_type(schema[a], schema[b])
+        if dtype is None:
+            return None
         if dtype == "Datetime" and not _direct_datetime_order(
             (left[a], right[b])
         ):

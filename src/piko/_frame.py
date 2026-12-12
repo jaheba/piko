@@ -1162,6 +1162,7 @@ class DataFrame:
                 validate=reverse_validation,
                 nulls_equal=nulls_equal,
                 maintain_order=reverse_order,
+                sides=("right", "left"),
             )
             return self._joined(
                 other,
@@ -1226,7 +1227,7 @@ class DataFrame:
                     raise ValueError(
                         f"duplicate join output column {output!r}"
                     )
-                # As-of joins keep every left row in its original position.
+                # As-of and unique lookup joins can retain one side intact.
                 columns[output] = (
                     values
                     if whole

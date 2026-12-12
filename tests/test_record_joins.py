@@ -366,6 +366,61 @@ def test_composite_join_validation_respects_nulls_equal(piko):
     assert matches.rows() == [("a", None), ("a", None), ("b", 1)]
 
 
+def test_join_keeps_earlier_matches_when_a_late_key_repeats(pk):
+    left = pk.DataFrame({"k": [3, None, 1, 0, 4, 2]})
+    right = pk.DataFrame(
+        {"k": [0, None, 1, 2, 1, 3, 1, 0], "v": list(range(8))}
+    )
+    expected = [
+        (3, 5),
+        (None, 1),
+        (1, 2),
+        (1, 4),
+        (1, 6),
+        (0, 0),
+        (0, 7),
+        (4, None),
+        (2, 3),
+    ]
+    for how in ("left", "inner"):
+        joined = left.join(
+            right,
+            on="k",
+            how=how,
+            maintain_order="left_right",
+            nulls_equal=True,
+        )
+        assert joined.rows() == [
+            row for row in expected if how == "left" or row[1] is not None
+        ]
+
+
+def test_right_join_validation_names_the_original_input(piko):
+    repeated = piko.DataFrame({"k": [1, 1]})
+    unique = piko.DataFrame({"k": [1, 2]})
+    for order in ("left_right", "right_left"):
+        assert "duplicate left join key (1,)" in error_message(
+            ValueError,
+            lambda order=order: repeated.join(
+                unique,
+                on="k",
+                how="right",
+                validate="1:m",
+                maintain_order=order,
+            ),
+        )
+        assert "duplicate right join key (1,)" in error_message(
+            ValueError,
+            lambda order=order: unique.join(
+                repeated,
+                on="k",
+                how="right",
+                validate="m:1",
+                maintain_order=order,
+            ),
+        )
+
+
 def test_invoice_reconciliation_reports_amounts_and_missing_payments(piko):
     from examples.invoice_reconciliation import reconcile_invoices, result
 
@@ -524,6 +579,30 @@ def test_equality_and_bounds_only_keep_matching_pairs_in_input_order(piko):
         result = left.join_where(right, equal, bounded)
         assert (
             result.select("i", "j").rows() == expected.select("i", "j").rows()
+        )
+
+
+def test_mixed_width_predicate_join_preserves_exact_keys_and_bounds(piko):
+    big = 2**53
+    left = piko.DataFrame(
+        {"k": [big, big + 1, None, 1], "x": [2, 3, 0, 1]},
+        schema={"k": piko.UInt64, "x": piko.UInt8},
+    )
+    right = piko.DataFrame(
+        {
+            "id": [big + 1, 1, -1, big + 1],
+            "lo": [1, 1, None, 3],
+            "hi": [3, 4, 5, 6],
+        },
+        schema={"id": piko.Int64, "lo": piko.Int16, "hi": piko.UInt32},
+    )
+    same = piko.col("id").eq(piko.col("k"))
+    inside = piko.col("x").is_between("lo", "hi", closed="left")
+    cross = left.join(right, how="cross")
+    for predicate in (same, inside, same & inside):
+        assert (
+            left.join_where(right, predicate).rows()
+            == cross.filter(predicate).rows()
         )
 
 

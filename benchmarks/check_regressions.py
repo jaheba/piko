@@ -117,10 +117,15 @@ def check_csv_memory():
 
 
 def check_predicate_join_scaling():
-    for op in ("eq", "gt"):
+    for op, dtype in (
+        ("eq", pk.Int64),
+        ("gt", pk.Int64),
+        ("eq", pk.UInt32),
+        ("gt", pk.UInt32),
+    ):
         samples = []
         for n in (500, 4_000):
-            left = pk.DataFrame({"a": range(n)})
+            left = pk.DataFrame({"a": range(n)}, schema={"a": dtype})
             start = 0 if op == "eq" else n - 1
             right = pk.DataFrame({"b": range(start, start + n)})
             expr = getattr(pk.col("a"), op)(pk.col("b"))
@@ -131,7 +136,7 @@ def check_predicate_join_scaling():
             samples.append(median(repeat(run, number=3, repeat=5)))
         ratio = samples[1] / samples[0]
         print(
-            f"8× more rows on each side of {op} join took {ratio:.2f}× as long"
+            f"8× more rows on each side of {dtype}/Int64 {op} join took {ratio:.2f}× as long"
         )
         # A pairwise scan would examine 64 times as many pairs.
         assert ratio < 32, f"{op} join scanned the cross product"

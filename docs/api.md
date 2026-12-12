@@ -565,6 +565,9 @@ Semi and anti joins retain the original left row order.
 
 Uniqueness checks apply to matchable keys, including null keys when
 `nulls_equal=True`. Semi and anti joins use the default `validate="m:m"`.
+Piko supports validation on right joins, which Polars 2.2.0 rejects.
+With `nulls_equal=False`, repeated null keys are ignored during validation
+even in full joins, where Polars 2.2.0 can report a uniqueness violation.
 See the [invoice reconciliation example](https://github.com/jaheba/piko/blob/main/examples/invoice_reconciliation.py)
 for a one-to-one left join.
 
@@ -746,11 +749,14 @@ the same name appear once. Set `coalesce=False` to retain both columns.
 NaN is invalid as an as-of key.
 
 `join_where(other, *predicates, suffix="_right")` keeps pairs that satisfy all
-predicates. Equality predicates between same-dtype columns on opposite sides use
-a key index, including joins on multiple column pairs. When an equality join
+predicates. Equality predicates between compatible columns on opposite sides
+use a key index, including joins on multiple column pairs. Integer widths
+and float widths can differ under the same lossless promotion rules as
+`join()`. When an equality join
 also has simple cross-frame ordering predicates, Piko applies those predicates
 to rows with matching keys. Simple ranges use a sorted index when a point column
-and one or two bound columns from the other frame share a supported dtype. Other row-wise predicates
+and one or two bound columns from the other frame have compatible types.
+Other row-wise predicates
 can scan one left row at a time and retain only matches. Predicates that depend
 on the full input, such as reductions and shifts, evaluate over the cross
 product. Ordinary equality joins use a key index.
