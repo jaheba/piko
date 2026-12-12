@@ -8,6 +8,7 @@ from typing import Literal
 from piko._schema import (
     Cell,
     _direct_datetime_order,
+    _enumerate_rows,
     _row_keys,
     _scalar_order_key,
     _validate_filter_dtype,
@@ -35,6 +36,14 @@ def _join_row_keys(columns, nulls_equal, height=None):
     return keys
 
 
+def _indexed_join_keys(columns, nulls_equal, height=None):
+    if height is None:
+        height = len(columns[0][1])
+    return _enumerate_rows(
+        _join_row_keys(columns, nulls_equal, height), height
+    )
+
+
 def _membership_join_rows(left, right, keep_matches, nulls_equal):
     # Semi and anti joins need only the distinct right keys, not their positions.
     keys = set(_join_row_keys(right, nulls_equal))
@@ -42,7 +51,7 @@ def _membership_join_rows(left, right, keep_matches, nulls_equal):
         keys.discard(None)
     return [
         i
-        for i, key in enumerate(_join_row_keys(left, nulls_equal))
+        for i, key in _indexed_join_keys(left, nulls_equal)
         if (key in keys) == keep_matches
     ]
 
@@ -74,7 +83,7 @@ def _join_indices(
     right_height = len(right[0][1])
     right_index = {}
     unique_right = validate in ("1:1", "m:1")
-    for row, key in enumerate(_join_row_keys(right, nulls_equal)):
+    for row, key in _indexed_join_keys(right, nulls_equal, right_height):
         if not nulls_equal and key is None:
             continue
         matches = right_index.setdefault(key, [])
@@ -88,7 +97,7 @@ def _join_indices(
     matched_right: set[int] = set()
     seen = set()
     unique_left = validate in ("1:1", "1:m")
-    for row, key in enumerate(_join_row_keys(left, nulls_equal)):
+    for row, key in _indexed_join_keys(left, nulls_equal):
         matches = None
         if nulls_equal or key is not None:
             if unique_left:
@@ -382,7 +391,7 @@ def _asof_indices(
     after_key = bisect_left if allow_exact_matches else bisect_right
     # Separate sorted right-hand keys by partition; bisect also resolves ties.
     index = {}
-    for i, group in enumerate(_join_row_keys(right_groups, False, len(right))):
+    for i, group in _indexed_join_keys(right_groups, False, len(right)):
         value = right[i]
         if value is None:
             continue
@@ -400,7 +409,7 @@ def _asof_indices(
 
     previous = {}
     matches = []
-    for i, group in enumerate(_join_row_keys(left_groups, False, len(left))):
+    for i, group in _indexed_join_keys(left_groups, False, len(left)):
         value = left[i]
         match = None
         if isinstance(value, float) and isnan(value):

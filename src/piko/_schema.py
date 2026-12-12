@@ -201,13 +201,18 @@ def _row_keys(key_data, height, reverse=False):
     return _iter_column_rows(columns, height)
 
 
+def _enumerate_rows(values, height):
+    # Monty materializes enumerate. The index and value streams have equal length.
+    return zip_longest(range(height), values)
+
+
 def _group_rows(key_data, height):
     """Partition row indices in first-seen order using typed key columns."""
     if not key_data:
         return [list(range(height))] if height else []
 
     groups = {}
-    for i, key in enumerate(_row_keys(key_data, height)):
+    for i, key in _enumerate_rows(_row_keys(key_data, height), height):
         group = groups.get(key)
         if group is None:
             groups[key] = [i]

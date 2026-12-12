@@ -63,6 +63,20 @@ def test_compound_distinct_count_fits_memory_limit(monty):
         )
 
 
+def test_sorted_group_window_fits_notebook_memory_limit(monty):
+    pool, mounts = monty
+    with pool.checkout(limits={"max_memory": 32_000_000}) as session:
+        session.feed_run(
+            "import piko as pk\n"
+            "n = 100_000\n"
+            'f = pk.DataFrame({"g": [i % 19 for i in range(n)], "id": range(n), '
+            '"a": range(n), "b": range(n)})\n'
+            'result = f.sort("g").select("id", prev=pk.col("a").shift().over("g"))\n'
+            "assert result.height == n and result.head(2).rows() == [(0, None), (19, 0)]",
+            mount=mounts,
+        )
+
+
 @pytest.mark.parametrize("indexed", [True, False])
 def test_predicate_join_fits_memory_limit(monty, indexed):
     pool, mounts = monty

@@ -27,6 +27,7 @@ from piko._schema import (
     Int64,
     Null,
     Scalar,
+    _enumerate_rows,
     _group_rows,
     _name,
     _row_keys,
@@ -228,9 +229,8 @@ class GroupBy:
         n = min(n, self._frame._height)
         groups = {}
         if n:
-            for i, key in enumerate(
-                _row_keys(self._key_data, self._frame._height)
-            ):
+            keys = _row_keys(self._key_data, self._frame._height)
+            for i, key in _enumerate_rows(keys, self._frame._height):
                 group = groups.get(key)
                 if group is None:
                     group = groups[key] = deque(maxlen=n) if tail else []
@@ -307,7 +307,7 @@ class GroupBy:
         else:
             counts = {}
             first = []
-            for i, key in enumerate(keys):
+            for i, key in _enumerate_rows(keys, self._frame._height):
                 if key not in counts:
                     first.append(i)
                     counts[key] = 0
