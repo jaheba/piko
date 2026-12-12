@@ -183,3 +183,43 @@ def test_generated_lazy_alias_filter_and_top_k(rows, threshold, k, descending):
         return expected.rows()
 
     assert compute(piko) == compute(polars)
+
+
+@given(
+    join_rows,
+    join_rows,
+    st.sampled_from(["inner", "left", "right", "full", "semi", "anti"]),
+    st.booleans(),
+    st.booleans(),
+)
+@settings(deadline=None, derandomize=True)
+def test_generated_join_projections(left, right, how, coalesce, nulls_equal):
+    def compute(api):
+        def frame(rows):
+            return api.DataFrame(
+                rows,
+                schema={"key": api.Int64, "value": api.Int64},
+                orient="row",
+            )
+
+        a, b = frame(left), frame(right)
+        options = {
+            "how": how,
+            "on": "key",
+            "coalesce": coalesce,
+            "nulls_equal": nulls_equal,
+            "maintain_order": "left_right",
+            "suffix": "_lookup",
+        }
+        names = ["key", "value" if how in ("semi", "anti") else "value_lookup"]
+        if not coalesce and how not in ("semi", "anti"):
+            names.append("key_lookup")
+        expected = a.join(b, **options).select(names)
+        query = a.lazy().join(b.lazy(), **options).select(names)
+        assert list(query.collect_schema().items()) == list(
+            expected.schema.items()
+        )
+        assert query.collect().rows() == expected.rows()
+        return expected.rows()
+
+    assert compute(piko) == compute(polars)

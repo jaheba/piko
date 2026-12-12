@@ -260,14 +260,59 @@ requested a file-sized allocation. Even a one-row preview exceeded the
 `benchmarks/lazy_csv.py` runs a preview, a top-k and a grouped query in
 one session. Limits and reduction state span file boundaries.
 
-## 5. Next measurements and optimizations
+## 5. Narrowing wide joins and windows (implemented)
 
-1. Measure projection pushdown through joins on wide inputs. Preserve
-   suffixes, coalesced keys, null matching and key validation. Verify
-   both branch schemas before skipping input columns.
-2. Profile CSV type inference and conversion separately. Measure
-   partially declared schemas and high group counts under the same memory
-   caps used for the fully typed workloads.
-3. Benchmark windows in lazy projections. Restrict any streaming rewrite
-   to operations with known bounds and compare results at batch boundaries
-   against eager Piko and Polars.
+Run `uv run --locked --with pydantic-monty==1.7.0 python benchmarks/lazy_workloads.py`.
+The tables report milliseconds, taking the median of three runs. Each run
+rotates variants over five measured rounds after one warmup. Timings
+include reading CSV files and constructing the query. They exclude imports,
+fixture creation and comparison of output rows and schemas.
+
+The join uses two fully typed 12,000-row, 24-column CSV files. Each side
+needs just a key and one value. The selected right value has a suffix
+because the same column name also exists on the left. The window query
+computes a shift and a sum over 17 groups in the left file. Tuned eager
+specifies two input columns per scan. Lazy infers them from the query.
+
+| Runtime | Query | Eager | Tuned eager | Lazy |
+| --- | --- | ---: | ---: | ---: |
+| CPython | Join | 56.40 | 20.28 | 20.75 |
+| CPython | Windows | 26.16 | 10.72 | 10.73 |
+| Monty 22 MB | Join | Exceeded | 71.48 | 71.46 |
+| Monty 22 MB | Windows | 110.91 | 38.68 | 38.41 |
+| Monty 64 MB | Join | 230.50 | 71.41 | 71.32 |
+| Monty 64 MB | Windows | 110.97 | 38.65 | 38.40 |
+
+Projection pushdown avoids converting and storing 22 unused columns per
+file. The join materializes both projected inputs. The window query also
+materializes its inputs so partitions and ordering span batch boundaries.
+
+### CSV inference and group count
+
+For 30,000 already parsed integer strings, inferring the type took 3.57 ms
+on CPython and 16.92 ms on Monty at 64 MB. Converting the same strings with
+a known type took 1.28 ms and 5.30 ms respectively. These isolated timings
+exclude reading and splitting the CSV.
+
+The next table measures the full lazy scan and grouped sum for 30,000 rows
+with two integer columns. Partial typing declares only the group key. Full
+typing enables streaming. With 15,000 groups, the cost of retaining and
+updating group state takes up more of the total time.
+
+| Runtime | Groups | Inferred | Partial | Fully typed |
+| --- | ---: | ---: | ---: | ---: |
+| CPython | 17 | 18.64 | 15.81 | 12.09 |
+| CPython | 15,000 | 21.45 | 18.67 | 17.11 |
+| Monty 22 MB | 17 | 89.31 | 73.39 | 56.53 |
+| Monty 22 MB | 15,000 | 97.60 | 81.26 | 76.76 |
+| Monty 64 MB | 17 | 89.51 | 73.46 | 56.77 |
+| Monty 64 MB | 15,000 | 97.77 | 81.38 | 76.86 |
+
+## Next steps
+
+- Resolve join columns from CSV headers at collection time when only
+  partial types are declared. Keep `explain()` free of file access.
+- Investigate reusing parsed numeric values during inference. Preserve
+  mixed-type fallback and integers that would lose precision as floats.
+- Measure bounded shifts in input order separately from windows that
+  require all rows in a partition.

@@ -1,21 +1,24 @@
 """Plan row-wise rewrites, source projection and streaming boundaries."""
 
 from piko._eval import _compile
-from piko._execution import _expressions, _projection_inputs
-from piko._expr import Expr, _column, _output_name
+from piko._execution import _expressions, _projection_inputs, execute
+from piko._expr import Expr, _column, _contains_op, _output_name
 from piko._schema import _valid_dtype
+from piko._vector import _referenced_columns
 
 
 def _plan(steps, source, options):
     """Return executable steps, input columns, streaming end and read limit."""
-    if options is not None:
-        types = dict(options["schema"] or {})
-        types.update(options["schema_overrides"])
-        steps = _optimize(steps, types)
-        return steps, *_scan(steps, options, types)
-
-    schema = source._schema
+    schema = _source_schema(source, options)
+    if options is None or options["schema"] is not None:
+        for i, (op, _, _) in enumerate(steps):
+            if op == "join":
+                steps = _project_join(steps, i, schema)
+                break
     steps = _optimize(steps, schema)
+    if options is not None:
+        return steps, *_scan(steps, options, schema)
+
     if len(steps) > 1 and steps[0][0] == "filter":
         # A pushed filter should not copy columns a later select discards.
         names, _, _ = _scan(steps, None, schema)
@@ -26,6 +29,126 @@ def _plan(steps, source, options):
         ):
             return steps, names, 0, None
     return steps, None, 0, None
+
+
+def _source_schema(source, options):
+    if options is None:
+        return source._schema
+    types = dict(options["schema"] or {})
+    types.update(options["schema_overrides"])
+    return types
+
+
+def _window_inputs(expressions):
+    """Project explicit window inputs without treating the window as row-local."""
+    if any(
+        not isinstance(expr, Expr)
+        or _contains_op(expr, ("selector", "list_eval"))
+        for expr in expressions
+    ) or not any(_contains_op(expr, ("over",)) for expr in expressions):
+        return ()
+    return _referenced_columns(expressions)
+
+
+def _branch_schema(schema, steps):
+    """Resolve a branch without opening a file or executing a nested join."""
+    from piko._frame import _frame
+
+    if any(op == "join" for op, _, _ in steps):
+        return None
+    empty = _frame({name: [] for name in schema}, schema, 0)
+    return execute(empty, steps, schema_only=True)
+
+
+def _join_inputs(steps):
+    """Trace filters through the first explicit selection after a join."""
+    needed = {}
+    for op, args, kwargs in steps:
+        if op == "filter" and _filter_inputs(args, kwargs, needed):
+            continue
+        if op != "select":
+            return None
+        expressions = _projection_inputs(args, kwargs)
+        if not all(_inputs(expr, needed) for expr in expressions):
+            inputs = _window_inputs(expressions)
+            if not inputs:
+                return None
+            needed.update(dict.fromkeys(inputs))
+        return needed
+    return None
+
+
+def _project_join(steps, i, schema):
+    """Push explicit output dependencies into both sides of a named-key join."""
+    _, (right,), options = steps[i]
+    if right._options is not None and right._options["schema"] is None:
+        return steps
+    needed = _join_inputs(steps[i + 1 :])
+    membership = options["how"] in ("semi", "anti")
+    if needed is None and not membership:
+        return steps
+
+    keys = []
+    for side in ("left_on", "right_on"):
+        by = options["on"] if options["on"] is not None else options[side]
+        if by is None:
+            return steps
+        exprs = _expressions((by,))
+        if any(expr._op != "col" for expr in exprs):
+            return steps
+        keys.append({expr._args[0] for expr in exprs})
+    left_keys, right_keys = keys
+    left = _branch_schema(schema, steps[:i])
+    other = _branch_schema(
+        _source_schema(right._source, right._options), right._steps
+    )
+    if left is None or other is None:
+        return steps
+
+    # Check types, key options and collisions against the unpruned schemas.
+    # In particular, pruning must not make an invalid output name valid.
+    joined = left.join(other, **options)
+    if needed is None:
+        # Membership joins never expose the right payload.
+        needed = left._schema
+    if any(name not in joined._schema for name in needed):
+        return steps
+    how = options["how"]
+    merge = options["coalesce"]
+    if merge is None:
+        merge = how != "full"
+    visible = set(left.columns)
+    if how == "right" and merge:
+        visible -= left_keys
+    keep = left_keys | (visible & set(needed))
+    if not membership and (not merge or how == "right"):
+        # A visible right key must keep its original name for the join.
+        keep.update(visible & right_keys)
+
+    right_inputs = []
+    for name in other.columns:
+        if name in right_keys:
+            right_inputs.append(name)
+        elif not membership:
+            output = name + options["suffix"] if name in visible else name
+            if output not in needed:
+                continue
+            if output != name and name not in keep:
+                # Restore the suffix when the conflicting left column is gone.
+                if output in right_keys:
+                    return steps
+                right_inputs.append(_column(name).alias(output))
+            else:
+                right_inputs.append(name)
+    if len(right_inputs) < other.width or any(
+        isinstance(x, Expr) for x in right_inputs
+    ):
+        right = right.select(*right_inputs)
+    prefix = steps[:i]
+    if len(keep) < left.width:
+        columns = tuple(name for name in left.columns if name in keep)
+        prefix = (*prefix, ("select", columns, {}))
+    return (*prefix, ("join", (right,), options), *steps[i + 1 :])
 
 
 def _optimize(steps, schema):
@@ -298,13 +421,15 @@ def _scan(steps, options, types):
                 projection = list(options["schema"])
         elif op == "select":
             selected = {}
-            if (
-                not all(
-                    _inputs(expr, selected)
-                    for expr in _projection_inputs(args, kwargs)
-                )
-                or not selected
-            ):
+            expressions = _projection_inputs(args, kwargs)
+            if not all(_inputs(expr, selected) for expr in expressions):
+                if projection is None:
+                    inputs = _window_inputs(expressions)
+                    if inputs:
+                        names.update(dict.fromkeys(inputs))
+                        projection = list(names)
+                break
+            if not selected:
                 break
             # Keep projection order stable when filters move ahead of a select.
             # Later references belong to the projected schema, possibly aliases.

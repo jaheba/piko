@@ -341,3 +341,84 @@ def test_lazy_csv_parts(pk):
         ("B", 4),
         ("B", 20),
     ]
+
+
+def test_projected_join_keys_order_and_suffixes(pk):
+    a = pk.DataFrame(
+        {
+            "id": [1, None, 3],
+            "g": [1, 2, 3],
+            "x": [10, 20, 30],
+            "skip": [0, 1, 2],
+        }
+    )
+    b = pk.DataFrame(
+        {
+            "key": [1, None, 4],
+            "g": [1, 2, 4],
+            "x": [5, 6, 7],
+            "extra": [8, 9, 10],
+        }
+    )
+    for how in ("inner", "left", "full", "right", "semi", "anti"):
+        for coalesce in (True, False):
+            opts = {
+                "left_on": ["id", "g"],
+                "right_on": ["key", "g"],
+                "how": how,
+                "coalesce": coalesce,
+                "suffix": "_r",
+                "nulls_equal": True,
+                "maintain_order": "left_right",
+            }
+            names = (
+                ["x"]
+                if how in ("semi", "anti")
+                else ["x_r", "g" if how != "right" or not coalesce else "key"]
+            )
+            eager = a.join(b, **opts).select(names)
+            q = a.lazy().join(b.lazy(), **opts).select(names)
+            assert q.collect().rows() == eager.rows()
+            assert list(q.collect_schema().items()) == list(
+                eager.schema.items()
+            )
+    full = a.lazy().join(
+        b.lazy(),
+        left_on="id",
+        right_on="key",
+        how="full",
+        coalesce=True,
+        nulls_equal=True,
+        maintain_order="left_right",
+    )
+    assert full.select("id", "x_right").collect().rows() == [
+        (1, 5),
+        (None, 6),
+        (3, None),
+        (4, 7),
+    ]
+
+
+def test_projected_windows_after_join(pk):
+    a = pk.scan_csv(
+        b"id,g,skip\n1,a,9\n2,b,0\n3,a,0\n",
+        schema={"id": pk.Int64, "g": pk.String, "skip": pk.Int64},
+    )
+    b = pk.scan_csv(
+        b"id,v,t,skip\n1,2,2,8\n2,1,3,7\n3,5,1,6\n",
+        schema={
+            "id": pk.Int64,
+            "v": pk.Int64,
+            "t": pk.Int64,
+            "skip": pk.Int64,
+        },
+    )
+    q = (
+        a.join(b, on="id", maintain_order="left")
+        .select(
+            previous=pk.col("v").shift().over("g", order_by="t"),
+            total=pk.col("v").sum().over("g"),
+        )
+        .head(2)
+    )
+    assert q.collect().rows() == [(5, 7), (None, 1)]

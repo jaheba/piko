@@ -625,6 +625,32 @@ assert report.collect().rows() == [("DE", 1200, "EU")]
 
 #### Projection and predicate pushdown
 
+For joins on column names, an explicit `select` can narrow both inputs
+before the join. Piko keeps the join keys and any columns used in intervening
+row-wise filters. The original schemas determine suffixes and key coalescing.
+For example, the right value keeps its suffix even when the query discards
+the corresponding left value.
+
+```python
+a = pk.LazyFrame({"id": [1], "value": [10]})
+b = pk.LazyFrame({"id": [1], "value": [20], "extra": [0]})
+q = a.join(b, on="id").select("value_right")
+assert q.collect().rows() == [(20,)]
+```
+
+This rewrite needs both schemas before execution. Use `schema=` for CSV
+branches. Partial declarations, computed join keys, cross joins and nested
+right branches use the original join inputs. Semi and anti joins can discard
+the right payload even without a final selection. The planner checks for
+name collisions before pruning. Unused CSV fields can skip conversion, so
+errors in those values may go unreported. Join key uniqueness is still
+checked against the data when requested.
+
+A selection with explicit window expressions can also narrow a scan to its
+value, partition and ordering columns. Windows still see all input rows.
+For example, `select(pk.col("v").sum().over("g")).head(1)` must include
+later rows in the first group's total.
+
 A final `select` can prune unused expressions from earlier row-wise
 `with_columns` and `select` calls, including across simple filters.
 For example, the following query returns both the new price and the price

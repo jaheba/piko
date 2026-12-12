@@ -918,3 +918,93 @@ def test_integer_extrema_resume_after_null_batches():
         ("b", -4, -2),
         ("c", None, None),
     ]
+
+
+def test_join_projection():
+    left = pk.scan_csv(
+        b"id,n,x,unused\n1,2,bad,bad\n2,3,bad,bad\n",
+        schema={name: pk.Int64 for name in ("id", "n", "x", "unused")},
+    )
+    right = pk.scan_csv(
+        b"key,x,flag,extra\n1,7,1,bad\n2,9,0,bad\n",
+        schema={name: pk.Int64 for name in ("key", "x", "flag", "extra")},
+    )
+    joined = left.join(
+        right,
+        left_on="id",
+        right_on="key",
+        how="left",
+        suffix="_r",
+        validate="m:1",
+    )
+    q = joined.filter(pk.col("flag").eq(1)).select(
+        total=pk.col("n") + pk.col("x_r")
+    )
+    plan = q.explain()
+    assert "CSV SCAN id, n\n" in plan and "CSV SCAN key, x, flag\n" in plan
+    assert q.explain(optimized=False).count("CSV SCAN *") == 2
+    assert q.collect_schema() == {"total": pk.Int64}
+    assert q.collect().rows() == [(9,)]
+    assert joined.select("x_r").collect().rows() == [(7,), (9,)]
+    assert left.explain() == right.explain() == "CSV SCAN *"
+    for how in ("semi", "anti"):
+        q = left.join(right, left_on="id", right_on="key", how=how).select("n")
+        assert "CSV SCAN key\n" in q.explain()
+        assert q.collect().rows() == ([(2,), (3,)] if how == "semi" else [])
+
+
+def test_join_pushdown_preserves_validation():
+    import pytest
+
+    left = pk.LazyFrame({"id": [1], "x": [2], "x_right": [3]})
+    right = pk.LazyFrame({"id": [1, 1], "x": [1, 2]})
+    with pytest.raises(ValueError, match="duplicate join output"):
+        left.join(right, on="id").select("id").collect()
+    q = left.join(right, on="id", suffix="_new", validate="m:1").select("id")
+    assert q.collect_schema() == {"id": pk.Int64}
+    with pytest.raises(ValueError, match="duplicate right"):
+        q.collect()
+    with pytest.raises(TypeError, match="types"):
+        left.join(pk.LazyFrame({"id": ["1"]}), on="id").select("x").collect()
+    with pytest.raises(ValueError, match="unknown column"):
+        left.join(right, on="id", suffix="_new").select("missing").collect()
+
+
+def test_join_projection_fallbacks():
+    a = pk.scan_csv(b"id,x\n1,2\n")
+    b = pk.scan_csv(b"id,x\n1,3\n", schema_overrides={"id": pk.Int64})
+    q = a.join(b, on="id").select("x_right")
+    assert q.explain().count("CSV SCAN *") == 2
+    assert q.collect().rows() == [(3,)]
+    left = pk.LazyFrame({"id": [1], "v": [2]})
+    right = pk.LazyFrame({"id": [2], "v": [4]})
+    assert left.join(right, left_on=pk.col("id") + 1, right_on="id").select(
+        "v_right"
+    ).collect().rows() == [(4,)]
+    assert left.join(right, how="cross").select("v").collect().rows() == [(2,)]
+
+
+def test_window_projected_inputs():
+    schema = {"g": pk.String, "v": pk.Int64, "t": pk.Int64, "skip": pk.Int64}
+    data = b"g,v,t,skip\na,1,2,bad\n" + b"b,0,3,bad\n" * 2048 + b"a,5,1,bad\n"
+    q = (
+        pk.scan_csv(data, schema=schema)
+        .select(
+            previous=pk.col("v").shift().over("g", order_by="t"),
+            total=pk.col("v").sum().over("g"),
+        )
+        .head(1)
+    )
+    assert "skip" not in q.explain()
+    assert "LIMIT" not in q.explain()
+    assert q.collect_schema() == {"previous": pk.Int64, "total": pk.Int64}
+    assert q.collect().rows() == [(5, 6)]
+
+
+def test_membership_join_reads_only_right_keys():
+    left = pk.LazyFrame({"id": [1, 2], "x": ["a", "b"]})
+    right = pk.scan_csv(
+        b"id,v\n2,bad\n", schema={"id": pk.Int64, "v": pk.Int64}
+    )
+    assert left.join(right, on="id", how="semi").collect().rows() == [(2, "b")]
+    assert left.join(right, on="id", how="anti").collect().rows() == [(1, "a")]
