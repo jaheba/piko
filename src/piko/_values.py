@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from itertools import zip_longest
 from math import isnan
 
+from piko._decimal import _fixed
 from piko._expr import _HORIZONTAL, _output_name
 from piko._schema import (
     _DTYPES,
@@ -22,6 +23,8 @@ from piko._schema import (
     _is_list,
     _is_struct,
     _list_contains,
+    _map_entries,
+    _nanoseconds,
     _number,
     _order_key,
     _promote_cell,
@@ -52,6 +55,13 @@ def _cast(value, dtype, *, strict=True):
 def _cast_value(value, dtype, *, strict):
     if value is None:
         return None
+    if dtype in ("DatetimeNs", "DatetimeNsUTC", "TimeNs"):
+        return _nanoseconds(value, dtype)
+    if dtype.startswith("Decimal("):
+        return _fixed(value, dtype)
+    if dtype.startswith("Map("):
+        value = _map_entries(value)
+        dtype = "List(" + dtype[4:-1] + ")"
     if _is_list(dtype):
         if not isinstance(value, (tuple, list)):
             raise TypeError(f"cannot cast scalar to {dtype}")

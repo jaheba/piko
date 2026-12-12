@@ -2866,6 +2866,62 @@ def test_ordered_windows_sort_nullable_secondary_keys_within_partitions(pk):
     assert f.select(expr)["id"].to_list() == [4, 3, 4, 3, 4, 3]
 
 
+def test_parquet_nullable_columns_and_projection(piko):
+    from datetime import date
+
+    frame = piko.DataFrame(
+        {
+            "id": [-(2**63), None, 2**63 - 1] * 16,
+            "place": ["東京", "Île", None] * 16,
+            "active": [True, None, False] * 16,
+            "value": [-1.25, None, 5e-324] * 16,
+            "day": [date(1969, 12, 31), None, date(2024, 2, 29)] * 16,
+            "missing": [None] * 48,
+        }
+    )
+    for codec in ("uncompressed", "snappy", "zstd", "gzip", "lz4"):
+        data = frame.write_parquet(compression=codec, row_group_size=23)
+        assert data[:4] == data[-4:] == b"PAR1"
+        result = piko.read_parquet(data)
+        assert result.schema == frame.schema
+        assert result.rows() == frame.rows()
+        assert (
+            piko.read_parquet(data, columns=[2, 0], n_rows=25).rows()
+            == frame.select("active", "id").head(25).rows()
+        )
+        assert piko.read_parquet(data, columns=["place"], n_rows=0).schema == {
+            "place": piko.String
+        }
+
+
+def test_parquet_empty_and_all_null_keep_declared_types(piko):
+    for count in (0, 3):
+        frame = piko.DataFrame(
+            {"value": [None] * count, "flag": [None] * count},
+            schema={"value": piko.Float64, "flag": piko.Boolean},
+        )
+        result = piko.read_parquet(frame.write_parquet())
+        assert result.schema == frame.schema
+        assert result.rows() == frame.rows()
+
+
+def test_parquet_invalid_inputs(piko):
+    frame = piko.DataFrame({"n": [1, 2]})
+    data = frame.write_parquet()
+    for broken in (b"", data[:-1], b"PAR1bad!PAR1", data[:4] + data[5:]):
+        error_message(
+            ValueError, lambda broken=broken: piko.read_parquet(broken)
+        )
+    error_message(
+        ValueError, lambda: piko.read_parquet(data, columns=["n", "n"])
+    )
+    error_message(ValueError, lambda: piko.read_parquet(data, n_rows=-1))
+    error_message(ValueError, lambda: frame.write_parquet(row_group_size=0))
+    error_message(
+        ValueError, lambda: frame.write_parquet(compression="invalid")
+    )
+
+
 def test_integer_widths_and_nullable_casts(pk):
     for signed, unsigned, bits in (
         (pk.Int8, pk.UInt8, 8),
@@ -3082,3 +3138,183 @@ def test_numeric_width_streaming_and_windows(piko):
         (256, 256, -254, 1),
         (None, None, None, 0),
     ]
+
+
+def test_parquet_nested_values_and_timestamps(piko):
+    from datetime import datetime, timedelta, timezone
+
+    zone = timezone(timedelta(hours=2))
+    data = {
+        "visits": [
+            [{"id": 1, "tags": ["x", None]}, None, {"id": 2, "tags": []}],
+            None,
+            [],
+            [None],
+        ],
+        "matrix": [[[1], [], None, [2, None]], None, [[]], []],
+        "info": [None, {"ok": None}, {"ok": True}, {"ok": False}],
+        "local": [
+            datetime(1960, 1, 1, 1, 2, 3, 456789),
+            None,
+            None,
+            datetime(1999, 1, 1),
+        ],
+        "instant": [None, None, datetime(1970, 1, 1, tzinfo=zone), None],
+    }
+    frame = piko.DataFrame(data)
+    for codec in ("uncompressed", "snappy", "zstd", "gzip", "lz4"):
+        payload = frame.write_parquet(compression=codec, row_group_size=2)
+        result = piko.read_parquet(payload)
+        assert result.schema == frame.schema
+        assert result.rows() == frame.rows()
+        assert result["instant"][2].utcoffset() == timedelta(0)
+        assert piko.read_parquet(
+            payload, columns=["matrix"], n_rows=1
+        ).rows() == [(data["matrix"][0],)]
+        empty = frame.head(0)
+        assert piko.read_parquet(empty.write_parquet()).schema == frame.schema
+
+    mixed = piko.DataFrame(
+        {"t": [datetime(2020, 1, 1), datetime(2020, 1, 1, tzinfo=zone)]}
+    )
+    assert "naive" in error_message(
+        ValueError, lambda: mixed.write_parquet(row_group_size=1)
+    )
+
+
+def test_parquet_lazy_partitions_and_reductions(piko):
+    frame = piko.DataFrame({"team": ["a", "b"] * 15, "n": list(range(30))})
+    parts = [
+        frame.head(14).write_parquet(compression="zstd", row_group_size=5),
+        frame.slice(14).write_parquet(row_group_size=6),
+    ]
+    query = piko.scan_parquet(parts)
+    parts.clear()
+    matches = query.filter(piko.col("n").ge(11)).select("team", "n").head(5)
+    assert "PARQUET SCAN" in matches.explain()
+    assert matches.collect_schema() == frame.schema
+    assert matches.collect().rows() == frame.slice(11, 5).rows()
+    assert matches.collect().rows() == frame.slice(11, 5).rows()
+    totals = query.group_by("team").agg(piko.col("n").sum()).sort("team")
+    assert totals.collect().rows() == [("a", 210), ("b", 225)]
+    assert query.sort("n", descending=True).head(2).collect().rows() == [
+        ("b", 29),
+        ("a", 28),
+    ]
+    assert query.filter(piko.col("n").gt(30)).collect().schema == frame.schema
+    assert (
+        query.select(piko.col("n").shift(1)).collect().rows()
+        == frame.select(piko.col("n").shift(1)).rows()
+    )
+
+
+def test_parquet_map_decimal_binary(piko):
+    from decimal import Decimal
+
+    value = Decimal("-123456789012345678901234567890123456.78")
+    dtype = piko.Map(piko.Binary, piko.Decimal(38, 2))
+    frame = piko.DataFrame(
+        {
+            "m": [
+                [(b"\xff", value), (b"\xff", None)],
+                {},
+                None,
+                {b"": Decimal(0)},
+            ],
+            "b": [b"\0\xff", b"", None, b"abc"],
+        },
+        schema={"m": dtype, "b": piko.Binary},
+    )
+    assert frame["m"].to_list()[0] == [
+        {"key": b"\xff", "value": value},
+        {"key": b"\xff", "value": None},
+    ]
+    for codec in ("uncompressed", "snappy", "zstd"):
+        payload = frame.write_parquet(compression=codec, row_group_size=2)
+        result = piko.scan_parquet(payload).collect()
+        assert result.schema == frame.schema
+        assert result.rows() == frame.rows()
+
+    assert piko.Series([Decimal("0.001"), None]).dtype == piko.Decimal(38, 3)
+    error_message(
+        ValueError,
+        lambda: piko.DataFrame({"x": [[(None, None)]]}, schema={"x": dtype}),
+    )
+    error_message(
+        OverflowError,
+        lambda: piko.Series([Decimal(100)], dtype=piko.Decimal(2)),
+    )
+    error_message(
+        ValueError,
+        lambda: piko.Series([Decimal("0.001")], dtype=piko.Decimal(3, 2)),
+    )
+
+
+def test_parquet_widths_and_temporal_values(piko):
+    from datetime import timedelta
+
+    schema = {
+        "x": piko.Int8,
+        "y": piko.UInt16,
+        "z": piko.UInt32,
+        "w": piko.UInt64,
+        "f": piko.Float16,
+        "g": piko.Float32,
+        "s": piko.Int128,
+        "u": piko.UInt128,
+        "d": piko.Duration,
+        "t": piko.TimeNs,
+        "n": piko.DatetimeNsUTC,
+    }
+    row = (
+        -128,
+        65535,
+        2**32 - 1,
+        2**64 - 1,
+        2**-24,
+        2**-149,
+        -(2**127),
+        2**128 - 1,
+        timedelta(microseconds=-1),
+        86399999999999,
+        -1,
+    )
+    frame = piko.DataFrame(
+        {k: [v, None] for k, v in zip(schema, row)}, schema=schema
+    )
+    for source in (frame, frame.head(0)):
+        result = piko.read_parquet(source.write_parquet())
+        assert result.schema == source.schema
+        assert result.rows() == source.rows()
+
+
+def test_parquet_legacy_lists_and_int96(piko):
+    from datetime import datetime
+
+    frame = piko.DataFrame(
+        {
+            "xs": [[{"v": 1}, {"v": None}], [], None],
+            "ts": [
+                datetime(1900, 1, 1, 0, 0, 0, 1),
+                None,
+                datetime(2000, 1, 2),
+            ],
+        }
+    )
+    data = frame.write_parquet(
+        use_legacy_lists=True, use_deprecated_int96_timestamps=True
+    )
+    assert piko.read_parquet(data).rows() == frame.rows()
+    invalid = piko.DataFrame({"xs": [[None]]})
+    error_message(
+        ValueError, lambda: invalid.write_parquet(use_legacy_lists=True)
+    )
+
+    ns = piko.DataFrame(
+        {"ts": [-1, 0, None, 1]}, schema={"ts": piko.DatetimeNs}
+    )
+    payload = ns.write_parquet(use_deprecated_int96_timestamps=True)
+    error_message(ValueError, lambda: piko.read_parquet(payload))
+    query = piko.scan_parquet(payload, int96_as_ns=True)
+    assert query.collect_schema() == ns.schema
+    assert query.collect().rows() == ns.rows()

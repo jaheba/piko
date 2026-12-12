@@ -57,6 +57,9 @@ Pass an ordered list of paths to `pk.scan_csv` to process partitioned data.
   broadcast group results with `over()`, calculate rolling statistics, or
   aggregate over calendar and elapsed-time windows.
   Export rows as Python values, CSV, or JSON.
+- **Read and write Parquet.** The optional [piko-parquet](https://github.com/jaheba/piko/tree/main/piko-parquet)
+  package supports lazy scans, nested lists, structs, maps, decimals, binary
+  columns and nanosecond timestamps on CPython and Monty. See the [Parquet API](https://jaheba.github.io/piko/api/#parquet-input-and-output).
 
 The usage guide shows how to run Piko on CPython and how to mount it in a
 Monty session. The API reference covers supported types, expressions, and

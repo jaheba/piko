@@ -7,8 +7,21 @@ from itertools import repeat, zip_longest
 from math import copysign, frexp, isfinite, isnan, ldexp
 from typing import cast
 
+from piko._decimal import DecimalValue, _decimal_spec, _fixed, _infer_decimal
+
 # Monty supports assignment-style aliases.
-Scalar = bool | int | float | str | date | datetime | timedelta | None
+Scalar = (
+    bool
+    | int
+    | float
+    | str
+    | bytes
+    | DecimalValue
+    | date
+    | datetime
+    | timedelta
+    | None
+)
 # Columns own nested dictionaries and tuples, and export recursive copies.
 Cell = Scalar | tuple["Cell", ...] | dict[str, "Cell"]
 Value = Scalar | list["Value"] | dict[str, "Value"]
@@ -16,6 +29,7 @@ Columns = dict[str, list[Cell]]
 _KeyScalar = Scalar | tuple[()]
 _CellKey = Scalar | tuple
 
+Binary = "Binary"
 Boolean = "Boolean"
 Int8 = "Int8"
 Int16 = "Int16"
@@ -34,6 +48,9 @@ String = "String"
 Null = "Null"
 Date = "Date"
 Datetime = "Datetime"
+DatetimeNs = "DatetimeNs"
+DatetimeNsUTC = "DatetimeNsUTC"
+TimeNs = "TimeNs"
 Duration = "Duration"
 
 _SIGNED = (Int8, Int16, Int32, Int64, Int128)
@@ -50,7 +67,18 @@ for _width, _signed, _unsigned in zip(_WIDTHS, _SIGNED, _UNSIGNED):
     _BOUNDS[_unsigned] = (0, (1 << _width) - 1)
 
 _DIRECT_KEY_TYPES = (Boolean, *_INTEGERS, String, Null, Date, Duration)
-_DTYPES = (*_NUMERIC_TYPES, String, Null, Date, Datetime, Duration)
+_DTYPES = (
+    *_NUMERIC_TYPES,
+    Binary,
+    String,
+    Null,
+    Date,
+    Datetime,
+    Duration,
+    DatetimeNs,
+    DatetimeNsUTC,
+    TimeNs,
+)
 _TEXT_TYPES = (*_NUMERIC_TYPES, String, Date, Datetime, Null)
 _ListOrderKey = tuple[tuple[int, Scalar | tuple], ...]
 _INT64_MIN, _INT64_MAX = _BOUNDS[Int64]
@@ -75,6 +103,19 @@ def _valid_dtype(dtype: object) -> bool:
         return False
     if dtype in _DTYPES:
         return True
+    if dtype.startswith("Decimal("):
+        try:
+            _decimal_spec(dtype)
+        except ValueError:
+            return False
+        return True
+    if dtype.startswith("Map(") and dtype.endswith(")"):
+        inner = dtype[4:-1]
+        return (
+            _is_struct(inner)
+            and _valid_dtype(inner)
+            and list(_struct_fields(inner)) == ["key", "value"]
+        )
     if _is_list(dtype):
         return _valid_dtype(dtype[5:-1])
     if not _is_struct(dtype):
@@ -111,6 +152,34 @@ def Struct(fields: dict[str, str]) -> str:
     )
 
 
+def Map(key: str, value: str) -> str:
+    """Ordered key/value entries with required keys and nullable values."""
+    return "Map(" + Struct({"key": key, "value": value}) + ")"
+
+
+def _map_entries(value):
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        value = list(value.items())
+    if not isinstance(value, (list, tuple)):
+        raise TypeError("Map expects a mapping or a sequence of entries")
+    result = []
+    for entry in value:
+        if isinstance(entry, dict):
+            if set(entry) != {"key", "value"}:
+                raise ValueError("Map entries require key and value fields")
+            key, item = entry["key"], entry["value"]
+        elif isinstance(entry, (tuple, list)) and len(entry) == 2:
+            key, item = entry
+        else:
+            raise TypeError("expected a key/value pair")
+        if key is None:
+            raise ValueError("Map keys cannot be null")
+        result.append({"key": key, "value": item})
+    return result
+
+
 def _iter_column_rows(columns, height):
     # All columns have the same height. zip_longest stays lazy on Monty,
     # whose built-in zip materializes the entire set of row tuples.
@@ -129,7 +198,7 @@ def _export_values(dtype, values):
     # Scalar cells are immutable. Copy nested cells only as the caller consumes them.
     return (
         map(_export_cell, values)
-        if dtype.startswith(("List(", "Struct("))
+        if dtype.startswith(("List(", "Struct(", "Map("))
         else values
     )
 
@@ -397,6 +466,10 @@ def _scalar_type(value: object) -> str:
         return Float64
     if type(value) is str:
         return String
+    if type(value) is bytes:
+        return Binary
+    if isinstance(value, DecimalValue):
+        return _infer_decimal([value])
     if type(value) is datetime:
         return Datetime
     if type(value) is date:
@@ -465,6 +538,14 @@ def _column_type(
     raise ValueError(f"column {name!r} contains mixed types")
 
 
+def _nanoseconds(value, dtype):
+    if type(value) is not int:
+        raise TypeError("expected an integer nanosecond count")
+    if dtype == TimeNs and not 0 <= value < 86_400_000_000_000:
+        raise ValueError("time outside one day")
+    return _check_int(value)
+
+
 def _input_column(
     name: str,
     values: list[Value] | tuple[Value, ...] | range,
@@ -496,6 +577,30 @@ def _input_column(
         if value is not None:
             first = value
             break
+    if declared in (DatetimeNs, DatetimeNsUTC, TimeNs):
+        for v in values:
+            if v is not None:
+                _nanoseconds(v, declared)
+        return declared, list(values)
+
+    if declared is not None and declared.startswith("Map("):
+        # Keep duplicate keys and insertion order in the existing list/struct storage.
+        entries = [_map_entries(value) for value in values]
+        _, cells = _input_column(
+            name,
+            entries,
+            List(declared[4:-1]),
+            promote_numeric=promote_numeric,
+        )
+        return declared, cells
+
+    if declared is None and isinstance(first, DecimalValue):
+        declared = _infer_decimal(values)
+    if declared is not None and declared.startswith("Decimal("):
+        return declared, [
+            None if v is None else _fixed(v, declared) for v in values
+        ]
+
     if isinstance(first, list) or (
         first is None and declared is not None and _is_list(declared)
     ):
@@ -667,7 +772,8 @@ def _promote_cell(value: Cell, dtype: str) -> Cell:
     if value is None:
         return None
     if isinstance(value, tuple):
-        return tuple(_promote_cell(item, dtype[5:-1]) for item in value)
+        inner = dtype[4:-1] if dtype.startswith("Map(") else dtype[5:-1]
+        return tuple(_promote_cell(item, inner) for item in value)
     if isinstance(value, dict):
         return {
             name: _promote_cell(value.get(name), field)

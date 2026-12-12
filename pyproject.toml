@@ -13,6 +13,7 @@ dependencies = []
 dev = [
     "click>=8.5.1",
     "hypothesis>=6.173.0",
+    "piko-parquet",
     "polars",
     "pytest",
     "rich>=15.0.0",
@@ -32,3 +33,9 @@ line-length = 79
 [tool.ruff.format]
 quote-style = "double"
 docstring-code-format = true
+
+[tool.uv.workspace]
+members = ["piko-parquet"]
+
+[tool.uv.sources]
+piko-parquet = { workspace = true }

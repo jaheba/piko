@@ -44,7 +44,7 @@ def _source_schema(source, options):
     if options is None:
         return source._schema
     types = dict(options["schema"] or {})
-    types.update(options["schema_overrides"])
+    types.update(options.get("schema_overrides", {}))
     return types
 
 
@@ -66,10 +66,12 @@ def _needs_header(options):
 def _branch_schema(source, options, steps):
     """Resolve names without inferring data types for discarded columns."""
     from piko._frame import _frame
-    from piko._io import _read_csv
+    from piko._io import _read_csv, read_parquet
 
     if _needs_header(options):
         # Only filters can precede this scan. They leave its names unchanged.
+        if options.get("format") == "parquet":
+            return read_parquet(source[0], n_rows=0)
         return _read_csv(source, schema_only=True, **{**options, "n_rows": 0})
     schema = _source_schema(source, options)
     empty = _frame({name: [] for name in schema}, schema, 0)
@@ -119,7 +121,7 @@ def _project_join(steps, i, source, scan_options, read_headers):
     dynamic = False
     for _, scan, prefix in branches:
         if _needs_header(scan):
-            if not scan["has_header"] or any(
+            if not scan.get("has_header", True) or any(
                 op != "filter" for op, _, _ in prefix
             ):
                 return steps
@@ -519,7 +521,9 @@ def _scan(steps, options, types):
             if bounds is not None:
                 if (
                     shift is not None
-                    or not (options["has_header"] or options["schema"])
+                    or not (
+                        options.get("has_header", True) or options["schema"]
+                    )
                     or not all(
                         name in types and _valid_dtype(types[name])
                         for name in projection
@@ -533,7 +537,7 @@ def _scan(steps, options, types):
             limit = args[0]
             if type(limit) is not int or limit < 0:
                 break
-            if not options["has_header"] and not options["schema"]:
+            if not options.get("has_header", True) and not options["schema"]:
                 break
             # A bare scan with only overrides needs the header to verify coverage.
             if not types or any(
@@ -574,7 +578,7 @@ def _scan(steps, options, types):
                     names[column] = None
             projection = projection or list(names)
             # Without a header or schema the first nonblank record sets the width.
-            if (options["has_header"] or options["schema"]) and all(
+            if (options.get("has_header", True) or options["schema"]) and all(
                 name in types and _valid_dtype(types[name])
                 for name in projection
             ):

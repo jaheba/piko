@@ -1,6 +1,12 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.14"
+
+[manifest]
+members = [
+    "piko-parquet",
+    "piko-piko",
+]
 
 [[package]]
 name = "click"
@@ -122,6 +128,17 @@ wheels = [
 ]
 
 [[package]]
+name = "piko-parquet"
+version = "0.1.0"
+source = { editable = "piko-parquet" }
+dependencies = [
+    { name = "piko-piko" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "piko-piko", editable = "." }]
+
+[[package]]
 name = "piko-piko"
 version = "0.2.0"
 source = { editable = "." }
@@ -130,6 +147,7 @@ source = { editable = "." }
 dev = [
     { name = "click" },
     { name = "hypothesis" },
+    { name = "piko-parquet" },
     { name = "polars" },
     { name = "pytest" },
     { name = "rich" },
@@ -142,6 +160,7 @@ dev = [
 dev = [
     { name = "click", specifier = ">=8.5.1" },
     { name = "hypothesis", specifier = ">=6.173.0" },
+    { name = "piko-parquet", editable = "piko-parquet" },
     { name = "polars" },
     { name = "pytest" },
     { name = "rich", specifier = ">=15.0.0" },

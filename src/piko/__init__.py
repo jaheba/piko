@@ -4,6 +4,7 @@
 from piko import selectors as selectors
 from piko._concat import concat as concat
 from piko._construct import from_dicts as from_dicts
+from piko._decimal import Decimal as Decimal
 from piko._expr import Expr as Expr
 from piko._expr import all_horizontal as all_horizontal
 from piko._expr import any_horizontal as any_horizontal
@@ -25,11 +26,16 @@ from piko._group import GroupBy as GroupBy
 from piko._io import read_csv as read_csv
 from piko._io import read_json as read_json
 from piko._io import read_ndjson as read_ndjson
+from piko._io import read_parquet as read_parquet
 from piko._lazy import LazyFrame as LazyFrame
 from piko._lazy import scan_csv as scan_csv
+from piko._lazy import scan_parquet as scan_parquet
+from piko._schema import Binary as Binary
 from piko._schema import Boolean as Boolean
 from piko._schema import Date as Date
 from piko._schema import Datetime as Datetime
+from piko._schema import DatetimeNs as DatetimeNs
+from piko._schema import DatetimeNsUTC as DatetimeNsUTC
 from piko._schema import Duration as Duration
 from piko._schema import Float16 as Float16
 from piko._schema import Float32 as Float32
@@ -40,10 +46,12 @@ from piko._schema import Int32 as Int32
 from piko._schema import Int64 as Int64
 from piko._schema import Int128 as Int128
 from piko._schema import List as List
+from piko._schema import Map as Map
 from piko._schema import Null as Null
 from piko._schema import Scalar as Scalar
 from piko._schema import String as String
 from piko._schema import Struct as Struct
+from piko._schema import TimeNs as TimeNs
 from piko._schema import UInt8 as UInt8
 from piko._schema import UInt16 as UInt16
 from piko._schema import UInt32 as UInt32
@@ -55,10 +63,14 @@ from piko.selectors import all as all
 from piko.selectors import exclude as exclude
 
 __all__ = [
+    "Binary",
     "Boolean",
     "DataFrame",
     "Date",
     "Datetime",
+    "DatetimeNs",
+    "DatetimeNsUTC",
+    "Decimal",
     "Duration",
     "Expr",
     "Float16",
@@ -72,11 +84,13 @@ __all__ = [
     "Int128",
     "LazyFrame",
     "List",
+    "Map",
     "Null",
     "Selector",
     "Series",
     "String",
     "Struct",
+    "TimeNs",
     "UInt8",
     "UInt16",
     "UInt32",
@@ -101,7 +115,9 @@ __all__ = [
     "read_csv",
     "read_json",
     "read_ndjson",
+    "read_parquet",
     "scan_csv",
+    "scan_parquet",
     "selectors",
     "struct",
     "sum_horizontal",
