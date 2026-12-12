@@ -1341,6 +1341,9 @@ class DataFrame:
             (self, left_rows, omit_left),
             (other, right_rows, omit_right),
         ):
+            whole = isinstance(indices, range) and indices == range(
+                source._height
+            )
             for name, values in source._columns.items():
                 if name in omitted:
                     continue
@@ -1355,9 +1358,14 @@ class DataFrame:
                     raise ValueError(
                         f"duplicate join output column {output!r}"
                     )
-                columns[output] = [
-                    values[i] if i is not None else None for i in indices
-                ]
+                # As-of joins keep every left row in its original position.
+                columns[output] = (
+                    values
+                    if whole
+                    else [
+                        values[i] if i is not None else None for i in indices
+                    ]
+                )
                 schema[output] = source._schema[name]
         return _frame(columns, schema, len(left_rows))
 
