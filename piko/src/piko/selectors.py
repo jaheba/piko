@@ -10,6 +10,7 @@ class Selector(Expr):
     """A selection that supports column set operations."""
 
     def __init__(self, kind, *args):
+        """Build a column selection from its kind and operands."""
         Expr.__init__(self, "selector", kind, *args)
 
     def as_expr(self) -> Expr:
@@ -17,53 +18,65 @@ class Selector(Expr):
         return Expr(self._op, *self._args)
 
     def __sub__(self, other):
+        """Exclude another selection or subtract from each selected column."""
         if isinstance(other, Selector):
             return Selector("difference", self, other)
         return Expr.__sub__(self, other)
 
     def __and__(self, other):
+        """Intersect two selections or apply Boolean AND to their values."""
         if isinstance(other, Selector):
             return Selector("intersection", self, other)
         return Expr.__and__(self, other)
 
     def __or__(self, other):
+        """Unite two selections or apply Boolean OR to their values."""
         if isinstance(other, Selector):
             return Selector("union", self, other)
         return Expr.__or__(self, other)
 
     def __xor__(self, other):
+        """Select columns belonging to exactly one of the two selections."""
         if isinstance(other, Selector):
             return Selector("symmetric_difference", self, other)
         return NotImplemented
 
     def __invert__(self):
+        """Select all columns outside this selection."""
         return Selector("complement", self)
 
     def exclude(self, *names) -> Selector:
+        """Remove columns matching the given names or anchored patterns."""
         return Selector("exclude", self, *_unpack(names))
 
 
 def all() -> Selector:
+    """Select every column in frame order."""
     return Selector("all")
 
 
 def by_dtype(*dtypes) -> Selector:
+    """Select columns whose dtype matches any of the supplied dtypes."""
     return Selector("dtype", *_unpack(dtypes))
 
 
 def numeric() -> Selector:
+    """Select integer and floating-point columns in frame order."""
     return by_dtype(*_NUMBERS)
 
 
 def string() -> Selector:
+    """Select columns with the String dtype."""
     return by_dtype("String")
 
 
 def boolean() -> Selector:
+    """Select columns with the Boolean dtype."""
     return by_dtype("Boolean")
 
 
 def exclude(*names) -> Selector:
+    """Select all columns except the named columns or anchored matches."""
     return all().exclude(*names)
 
 

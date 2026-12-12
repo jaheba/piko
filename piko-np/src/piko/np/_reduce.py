@@ -124,18 +124,25 @@ def _reduce(a, op, axis, keepdims, *, skip_nan=False, dtype=None):
 
 
 def sum(a, axis=None, dtype=None, *, keepdims=False):
+    """Sum values over the selected axes or the entire array by default.
+
+    Use keepdims=True to retain the reduced axes with length one.
+    """
     return _reduce(a, builtins.sum, axis, keepdims, dtype=dtype)
 
 
 def nansum(a, axis=None, *, keepdims=False):
+    """Sum values along the selected axes, treating NaNs as zero."""
     return _reduce(a, builtins.sum, axis, keepdims, skip_nan=True)
 
 
 def min(a, axis=None, *, keepdims=False):
+    """Return the minimum over the selected axes, propagating NaNs."""
     return _reduce(a, builtins.min, axis, keepdims)
 
 
 def max(a, axis=None, *, keepdims=False):
+    """Return the maximum over the selected axes, propagating NaNs."""
     return _reduce(a, builtins.max, axis, keepdims)
 
 
@@ -144,10 +151,12 @@ def _mean(values):
 
 
 def mean(a, axis=None, dtype=None, *, keepdims=False):
+    """Average unmasked values over the selected axes."""
     return _reduce(a, _mean, axis, keepdims, dtype=dtype)
 
 
 def nanmean(a, axis=None, *, keepdims=False):
+    """Compute the mean excluding NaNs, yielding NaN for an all-NaN slice."""
     return _reduce(a, _mean, axis, keepdims, skip_nan=True)
 
 
@@ -180,14 +189,25 @@ def _variance(a, axis, ddof, keepdims, *, root=False):
 
 
 def var(a, axis=None, ddof=0, *, keepdims=False):
+    """Compute the variance over the selected axes.
+
+    The divisor is the observation count minus ddof. The default ddof=0 gives
+    the population variance.
+    """
     return _variance(a, axis, ddof, keepdims)
 
 
 def std(a, axis=None, ddof=0, *, keepdims=False):
+    """Compute the standard deviation over the selected axes.
+
+    The divisor is the observation count minus ddof. The default ddof=0 gives
+    the population standard deviation.
+    """
     return _variance(a, axis, ddof, keepdims, root=True)
 
 
 def percentile(a, q, axis=None, *, keepdims=False):
+    """Compute a single percentile from 0 to 100 by linear interpolation."""
     if not 0 <= q <= 100:
         raise ValueError("percentile must be between 0 and 100")
 
@@ -212,6 +232,10 @@ def _middle(values):
 
 
 def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
+    """Return the median along the selected axes, optionally writing into out.
+
+    The calculation uses private copies even when overwrite_input=True.
+    """
     from piko.np._array import _asanyarray
     from piko.np._temporal import _duration_median
 
@@ -260,10 +284,20 @@ def _argmax(values):
 
 
 def argmin(a, axis=None, *, keepdims=False):
+    """Return the index of the first minimum along an axis.
+
+    With axis=None, return a flat index. If a slice contains NaNs, return the
+    first NaN's index.
+    """
     return _reduce(a, _argmin, axis, keepdims)
 
 
 def argmax(a, axis=None, *, keepdims=False):
+    """Return the index of the first maximum along an axis.
+
+    With axis=None, return a flat index. If a slice contains NaNs, return the
+    first NaN's index.
+    """
     return _reduce(a, _argmax, axis, keepdims)
 
 
@@ -292,14 +326,23 @@ def _sorted(a, axis, indices):
 
 
 def sort(a, axis=-1):
+    """Return a sorted copy along the last axis by default.
+
+    Use axis=None to flatten first.
+    """
     return _sorted(a, axis, False)
 
 
 def argsort(a, axis=-1):
+    """Return indices that sort values along an axis.
+
+    Use axis=None for flat indices.
+    """
     return _sorted(a, axis, True)
 
 
 def unique(a):
+    """Return sorted distinct values in a vector, keeping at most one NaN."""
     a = asarray(a)
     values = set()
     has_nan = False
@@ -315,14 +358,17 @@ def unique(a):
 
 
 def nanmin(a, axis=None, *, keepdims=False):
+    """Find the minimum, ignoring NaNs unless all values are NaN."""
     return _reduce(a, builtins.min, axis, keepdims, skip_nan=True)
 
 
 def nanmax(a, axis=None, *, keepdims=False):
+    """Find the maximum, ignoring NaNs unless all values are NaN."""
     return _reduce(a, builtins.max, axis, keepdims, skip_nan=True)
 
 
 def nanmedian(a, axis=None, *, keepdims=False):
+    """Find the median excluding NaNs, yielding NaN for an all-NaN slice."""
     return _reduce(
         a,
         lambda g: _middle(g) if g else math.nan,
@@ -333,8 +379,10 @@ def nanmedian(a, axis=None, *, keepdims=False):
 
 
 def all(a, axis=None, *, keepdims=False):
+    """Test whether every visible value is true along the selected axes."""
     return _reduce(a, builtins.all, axis, keepdims)
 
 
 def any(a, axis=None, *, keepdims=False):
+    """Test whether any visible value is true along the selected axes."""
     return _reduce(a, builtins.any, axis, keepdims)

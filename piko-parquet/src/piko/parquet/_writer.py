@@ -166,7 +166,16 @@ def write_parquet(
     zstd_dict=None,
     page_entries=65536,
 ):
-    """Write a Piko frame to a binary stream or path, or return Parquet bytes."""
+    """Encode a frame as Parquet bytes or write it to a path or binary stream.
+
+    Omit file to return bytes. Writing to a destination returns None.
+    Compression defaults to uncompressed and also supports snappy, gzip, lz4,
+    and zstd.
+
+    Use row_group_size to limit rows per group and page_entries to limit
+    entries per page. If you supply a Zstandard dictionary, keep it for reading
+    the file.
+    """
     if compression not in _CODECS:
         raise ValueError(
             "compression must be 'uncompressed', 'snappy', 'gzip', 'lz4' or 'zstd'"

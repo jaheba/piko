@@ -384,7 +384,15 @@ def read_parquet(
     zstd_dict=None,
     external_files=None,
 ):
-    """Read selected columns from a path, binary stream or bytes into a Piko frame."""
+    """Read a Parquet frame from a path, binary stream, or bytes.
+
+    Select top-level columns by name or position in the desired order. Set
+    n_rows=0 to read only the schema. Non-seekable streams are buffered in
+    memory.
+
+    For external column chunks, supply a mapping from stored paths to bytes in
+    external_files. The reader never opens paths from file metadata.
+    """
     options = {
         "int96_as_ns": int96_as_ns,
         "zstd_dict": zstd_dict,

@@ -19,6 +19,7 @@ from piko.np._dtype import dtype as _dtype
 
 
 def full(shape, fill_value, dtype=None):
+    """Create an array filled with a single scalar value."""
     shape = _shape(shape)
     if hasattr(fill_value, "dtype") and hasattr(fill_value, "item"):
         scalar = asarray(fill_value)
@@ -29,14 +30,21 @@ def full(shape, fill_value, dtype=None):
 
 
 def zeros(shape, dtype=float):
+    """Create a zero-filled array of the requested shape and dtype."""
     return ndarray(shape, dtype)
 
 
 def ones(shape, dtype=float):
+    """Create an array of ones of the requested shape and dtype."""
     return full(shape, 1, dtype)
 
 
 def eye(N, M=None, k=0, dtype=float, order="C"):
+    """Create an N by M array with ones on diagonal k and zeros elsewhere.
+
+    M defaults to N. Positive k selects a diagonal above the main one. Use
+    order="F" for contiguous columns.
+    """
     n, m = _shape((N, N if M is None else M))
     k = operator.index(k)
     if order not in ("C", "F"):
@@ -48,6 +56,10 @@ def eye(N, M=None, k=0, dtype=float, order="C"):
 
 
 def arange(start, stop=None, step=1, dtype=None):
+    """Return evenly spaced values from start up to but excluding stop.
+
+    With one argument, start at zero and use the argument as stop.
+    """
     if stop is None:
         start, stop = 0, start
     if step == 0:
@@ -78,6 +90,11 @@ def arange(start, stop=None, step=1, dtype=None):
 def linspace(
     start, stop, num=50, endpoint=True, retstep=False, dtype=None, axis=0
 ):
+    """Sample num evenly spaced points between broadcastable endpoints.
+
+    Set endpoint=False to exclude stop. The axis argument places the new
+    sample dimension. Use retstep=True to also return the spacing.
+    """
     from piko.np._ops import _common_dtype
 
     num = operator.index(num)
@@ -128,23 +145,35 @@ def linspace(
 
 
 def reshape(a, shape):
+    """Return the requested shape, inferring one dimension marked -1.
+
+    Contiguous inputs share storage with the result. Changing the shape of a
+    strided view can require a copy.
+    """
     return _asanyarray(a).reshape(shape)
 
 
 def ravel(a):
+    """Flatten in row-major order, sharing storage when contiguous."""
     return _asanyarray(a).ravel()
 
 
 def transpose(a, axes=None):
+    """Return a view with permuted axes, reversing their order by default."""
     a = _asanyarray(a)
     return a.T if axes is None else a.transpose(axes)
 
 
 def squeeze(a, axis=None):
+    """Remove all length-one axes or just those specified by axis.
+
+    Selecting an axis whose length differs from one raises ValueError.
+    """
     return _asanyarray(a).squeeze(axis)
 
 
 def concatenate(arrays, axis=0):
+    """Join arrays along an axis. Use axis=None to flatten first."""
     arrays = [asarray(a) for a in arrays]
     if not arrays:
         raise ValueError("need at least one array to concatenate")
@@ -176,6 +205,7 @@ def concatenate(arrays, axis=0):
 
 
 def stack(arrays, axis=0):
+    """Combine arrays of equal shape along a new axis."""
     arrays = [asarray(a) for a in arrays]
     if not arrays or any(a.shape != arrays[0].shape for a in arrays):
         raise ValueError("stack requires arrays with the same shape")
@@ -223,27 +253,32 @@ def _stack_inputs(tup, dtype, casting):
 
 
 def vstack(tup, *, dtype=None, casting="same_kind"):
+    """Join arrays along the first axis, treating vectors as single rows."""
     arrays = _stack_inputs(tup, dtype, casting)
     return concatenate([a.reshape(1, -1) if a.ndim < 2 else a for a in arrays])
 
 
 def hstack(tup, *, dtype=None, casting="same_kind"):
+    """Join vectors end to end or join matrices column by column."""
     arrays = _stack_inputs(tup, dtype, casting)
     arrays = [a if a.ndim else a.reshape(1) for a in arrays]
     return concatenate(arrays, axis=1 if arrays[0].ndim > 1 else 0)
 
 
 def zeros_like(a, dtype=None):
+    """Create zeros with the input shape and, by default, its dtype."""
     a = asarray(a)
     return full(a.shape, 0, dtype or a.dtype)
 
 
 def ones_like(a, dtype=None):
+    """Create ones with the input shape and, by default, its dtype."""
     a = asarray(a)
     return full(a.shape, 1, dtype or a.dtype)
 
 
 def expand_dims(a, axis):
+    """Insert axes of length one at the specified positions in the result."""
     # Direct slicing preserves storage and masks on external arrays too.
     if not (
         hasattr(a, "ndim")
@@ -261,6 +296,7 @@ def expand_dims(a, axis):
 
 
 def tile(A, reps):
+    """Repeat the input as a block along each axis according to reps."""
     a = asarray(A)
     reps = _shape(reps)
     ndim = max(len(reps), a.ndim)
@@ -289,6 +325,11 @@ def _pairs(values, ndim, dtype=None):
 
 
 def pad(array, pad_width, mode="constant", *, constant_values=0):
+    """Pad the edges of an array with constant values, defaulting to zero.
+
+    Use a single width, a before-and-after pair, or one pair per axis. Later
+    axes determine the corner values.
+    """
     a = asarray(array)
     if mode != "constant":
         raise NotImplementedError(mode)
@@ -315,13 +356,20 @@ def pad(array, pad_width, mode="constant", *, constant_values=0):
 
 
 def empty(shape, dtype=float):
-    """List storage must initialize every element."""
+    """Allocate an initialized array with the requested shape and dtype.
+
+    Numeric arrays start at zero and object arrays start with None.
+    """
     if _dtype(dtype) == "object":
         return full(shape, None, dtype)
     return zeros(shape, dtype)
 
 
 def repeat(a, repeats, axis=None):
+    """Repeat individual elements or slices according to the given counts.
+
+    Omitting axis flattens the input before repetition.
+    """
     from piko.np._indexing import take
 
     a = asarray(a)
@@ -341,12 +389,18 @@ def repeat(a, repeats, axis=None):
 
 
 def append(arr, values, axis=None):
+    """Return a new array with values appended along an axis.
+
+    By default, flatten both inputs before joining them.
+    """
     return concatenate((arr, values), axis=axis)
 
 
 class _RowConcatenator:
+    """Join numeric inputs along the first axis, as in r_[0:3, 5]."""
+
     def __getitem__(self, key):
-        # The numeric form of r_ joins vectors and promotes scalars to length one.
+        """Expand slices into ranges and promote scalars to vectors."""
         items = key if isinstance(key, tuple) else (key,)
         arrays = []
         for item in items:

@@ -146,21 +146,27 @@ class Expr:
 
     # These operators build predicates for use in dataframe expressions.
     def __eq__(self, other: object) -> Expr:  # ty: ignore[invalid-method-override]
+        """Build a row-wise == predicate, preserving nulls."""
         return self.eq(cast("Expr | Scalar", other))
 
     def __ne__(self, other: object) -> Expr:  # ty: ignore[invalid-method-override]
+        """Build a row-wise != predicate, preserving nulls."""
         return self.ne(cast("Expr | Scalar", other))
 
     def __lt__(self, other: Expr | Scalar) -> Expr:
+        """Build a row-wise < predicate, preserving nulls."""
         return self.lt(other)
 
     def __le__(self, other: Expr | Scalar) -> Expr:
+        """Build a row-wise <= predicate, preserving nulls."""
         return self.le(other)
 
     def __gt__(self, other: Expr | Scalar) -> Expr:
+        """Build a row-wise > predicate, preserving nulls."""
         return self.gt(other)
 
     def __ge__(self, other: Expr | Scalar) -> Expr:
+        """Build a row-wise >= predicate, preserving nulls."""
         return self.ge(other)
 
     def __bool__(self) -> bool:
@@ -276,15 +282,19 @@ class Expr:
         return Expr("count", self)
 
     def is_duplicated(self) -> Expr:
+        """Mark every occurrence of each value that appears more than once."""
         return Expr("is_duplicated", self)
 
     def is_unique(self) -> Expr:
+        """Mark values that occur exactly once, counting null as a value."""
         return Expr("is_unique", self)
 
     def is_first_distinct(self) -> Expr:
+        """Mark the first occurrence of each distinct value."""
         return Expr("is_first_distinct", self)
 
     def is_last_distinct(self) -> Expr:
+        """Mark the last occurrence of each distinct value."""
         return Expr("is_last_distinct", self)
 
     def value_counts(
@@ -308,69 +318,94 @@ class Expr:
         return Expr("n_unique", self)
 
     def __radd__(self, other: Scalar) -> Expr:
+        """Add a literal on the left, preserving string order."""
         return lit(other).__add__(self)
 
     def __rsub__(self, other: Scalar) -> Expr:
+        """Subtract each expression value from a literal."""
         return lit(other).__sub__(self)
 
     def __rmul__(self, other: Scalar) -> Expr:
+        """Multiply a literal by each expression value."""
         return lit(other).__mul__(self)
 
     def __rtruediv__(self, other: Scalar) -> Expr:
+        """Divide a literal by each expression value."""
         return lit(other).__truediv__(self)
 
     def __rfloordiv__(self, other: Scalar) -> Expr:
+        """Divide a literal by each expression value and round down."""
         return lit(other).__floordiv__(self)
 
     def __rmod__(self, other: Scalar) -> Expr:
+        """Take the remainder of a literal divided by each value."""
         return lit(other).__mod__(self)
 
     def approx_n_unique(self) -> Expr:
+        """Count distinct values, including null.
+
+        Piko computes the exact count.
+        """
         return Expr("approx_n_unique", self)
 
     def arg_max(self) -> Expr:
+        """Return the maximum's position within the group or input."""
         return Expr("arg_max", self)
 
     def arg_min(self) -> Expr:
+        """Return the minimum's position within the group or input."""
         return Expr("arg_min", self)
 
     def bitwise_and(self) -> Expr:
+        """Combine non-null values with bitwise AND."""
         return Expr("bitwise_and", self)
 
     def bitwise_or(self) -> Expr:
+        """Combine non-null values with bitwise OR."""
         return Expr("bitwise_or", self)
 
     def bitwise_xor(self) -> Expr:
+        """Combine non-null values with bitwise XOR."""
         return Expr("bitwise_xor", self)
 
     def has_nulls(self) -> Expr:
+        """Return whether the input contains at least one null."""
         return Expr("has_nulls", self)
 
     def implode(self) -> Expr:
+        """Collect the input values, including nulls, into a single list."""
         return Expr("implode", self)
 
     def is_empty(self) -> Expr:
+        """Return whether the input contains zero values."""
         return Expr("is_empty", self)
 
     def len(self) -> Expr:
+        """Count all input values, including nulls."""
         return Expr("expr_len", self)
 
     def max_by(self, by: str | Expr) -> Expr:
+        """Return the value at the position of the largest key."""
         return Expr("max_by", self, _into_expr(by))
 
     def min_by(self, by: str | Expr) -> Expr:
+        """Return the value at the position of the smallest key."""
         return Expr("min_by", self, _into_expr(by))
 
     def nan_max(self) -> Expr:
+        """Return the maximum, propagating NaN if present."""
         return Expr("nan_max", self)
 
     def nan_min(self) -> Expr:
+        """Return the minimum, propagating NaN if present."""
         return Expr("nan_min", self)
 
     def null_count(self) -> Expr:
+        """Count null values in the current group or input."""
         return Expr("null_count", self)
 
     def product(self) -> Expr:
+        """Multiply the non-null values together."""
         return Expr("product", self)
 
     def over(
@@ -384,6 +419,12 @@ class Expr:
             "group_to_rows", "join", "explode"
         ] = "group_to_rows",
     ) -> Expr:
+        """Evaluate per partition, optionally ordering rows within each.
+
+        By default, map results back to the original rows. Use
+        mapping_strategy="join" to attach lists of row results or "explode" to
+        emit results in partition order.
+        """
         keys = () if partition_by is None else _unpack((partition_by, *more))
         order = () if order_by is None else _unpack((order_by,))
         if not keys and not order:
@@ -403,6 +444,10 @@ class Expr:
         )
 
     def sort_by(self, by, *more, descending=False, nulls_last=False) -> Expr:
+        """Reorder values by one or more keys.
+
+        Set sort direction and null placement separately for each key.
+        """
         keys = _unpack((by, *more))
         return Expr(
             "sort_values",
@@ -493,6 +538,10 @@ class Expr:
         return Expr("gather_every", self, _stride(n, offset))
 
     def is_in(self, other, *, nulls_equal: bool = False) -> Expr:
+        """Test membership in a collection, Series, or list supplied per row.
+
+        Set nulls_equal=True to treat null as a searchable value.
+        """
         from piko._series import Series
 
         if not isinstance(other, (str, Expr, Series)):
@@ -500,6 +549,11 @@ class Expr:
         return Expr("is_in", self, _into_expr(other), nulls_equal)
 
     def is_between(self, lower_bound, upper_bound, closed="both") -> Expr:
+        """Test for membership in a range, including both ends by default.
+
+        Use closed="left", "right", or "none" to change endpoint inclusion.
+        Wrap literal text bounds in lit().
+        """
         if closed not in ("both", "left", "right", "none"):
             raise ValueError("invalid closed interval")
         return Expr(
@@ -516,6 +570,11 @@ class Expr:
         strategy: str | None = None,
         limit: int | None = None,
     ) -> Expr:
+        """Replace nulls with a value or use a fill strategy.
+
+        For forward and backward fills, limit applies to each consecutive run
+        of nulls.
+        """
         if strategy is None:
             if value is _UNSET:
                 raise ValueError("fill_null requires a value or a strategy")
@@ -550,12 +609,18 @@ class Expr:
         return Expr("fill_strategy", self, strategy, limit)
 
     def forward_fill(self, limit: int | None = None) -> Expr:
+        """Fill each null run from the preceding value, up to limit rows."""
         return self.fill_null(strategy="forward", limit=limit)
 
     def backward_fill(self, limit: int | None = None) -> Expr:
+        """Fill each null run from the following value, up to limit rows."""
         return self.fill_null(strategy="backward", limit=limit)
 
     def replace(self, old, new=_UNSET) -> Expr:
+        """Replace values using a mapping or paired keys and replacements.
+
+        Preserve the original dtype and leave unmatched values unchanged.
+        """
         return _replace_expr(self, old, new, False, _UNSET, None)
 
     def replace_strict(
@@ -566,6 +631,11 @@ class Expr:
         default=_UNSET,
         return_dtype: str | None = None,
     ) -> Expr:
+        """Replace values, optionally changing the result dtype.
+
+        Unmatched non-null values raise an error unless a default is supplied.
+        Include a None key to replace nulls.
+        """
         return _replace_expr(self, old, new, True, default, return_dtype)
 
     def interpolate(self, method: str = "linear") -> Expr:
@@ -581,31 +651,48 @@ class Expr:
         return Expr("interpolate_by", self, _into_expr(by))
 
     def fill_nan(self, value: Scalar | Expr) -> Expr:
+        """Replace floating-point NaNs without filling nulls."""
         return Expr(
             "fill_nan", self, _into_expr(value, strings_as_columns=False)
         )
 
     def is_nan(self) -> Expr:
+        """Test each value for NaN, preserving nulls."""
         return Expr("is_nan", self)
 
     def is_not_null(self) -> Expr:
+        """Mark non-null values, including floating-point NaNs."""
         return ~self.is_null()
 
     def cast(self, dtype: str, *, strict: bool = True) -> Expr:
+        """Convert values to the given dtype, preserving nulls.
+
+        Set strict=False to turn failed conversions into nulls.
+        """
         return Expr("cast", self, dtype, strict)
 
     def abs(self) -> Expr:
+        """Return the absolute value of each non-null number."""
         return Expr("abs", self)
 
     def round(self, decimals: int = 0) -> Expr:
+        """Round to the given decimal places.
+
+        Negative places round to tens, hundreds, and so on.
+        """
         return Expr("round", self, decimals)
 
     def clip(self, lower_bound=None, upper_bound=None) -> Expr:
+        """Clamp values to the supplied lower and upper bounds."""
         return Expr(
             "clip", self, _into_expr(lower_bound), _into_expr(upper_bound)
         )
 
     def shift(self, n: int = 1, *, fill_value=None) -> Expr:
+        """Move values by n rows and fill vacated positions with fill_value.
+
+        Positive offsets move values down and negative offsets move them up.
+        """
         return Expr(
             "shift", self, n, _into_expr(fill_value, strings_as_columns=False)
         )
@@ -621,11 +708,16 @@ class Expr:
         return Expr("pct_change", self, _into_expr(n))
 
     def cum_sum(self, *, reverse: bool = False) -> Expr:
+        """Accumulate sums across non-null values, leaving nulls in place.
+
+        Use reverse=True to accumulate from the end.
+        """
         return Expr("cum_sum", self, reverse)
 
     def rank(
         self, method: str = "average", *, descending: bool = False
     ) -> Expr:
+        """Assign ranks to non-null values, averaging tied ranks by default."""
         return Expr("rank", self, method, descending)
 
     def _rolling(
@@ -654,6 +746,11 @@ class Expr:
         min_samples: int | None = None,
         center: bool = False,
     ) -> Expr:
+        """Compute the mean over a fixed row window, trailing by default.
+
+        Set min_samples to allow fewer non-null observations than the window
+        size. Use center=True to center the window on the current row.
+        """
         return self._rolling("rolling_mean", window_size, min_samples, center)
 
     def rolling_sum(
@@ -663,6 +760,11 @@ class Expr:
         min_samples: int | None = None,
         center: bool = False,
     ) -> Expr:
+        """Sum non-null values over a fixed row window, trailing by default.
+
+        Set min_samples to allow fewer non-null observations than the window
+        size. Use center=True to center the window on the current row.
+        """
         return self._rolling("rolling_sum", window_size, min_samples, center)
 
     def rolling_min(
@@ -672,6 +774,11 @@ class Expr:
         min_samples: int | None = None,
         center: bool = False,
     ) -> Expr:
+        """Find the minimum over a fixed row window, propagating NaNs.
+
+        The window ends at the current row unless centered. Nulls do not count
+        toward min_samples, which defaults to the window size.
+        """
         return self._rolling("rolling_min", window_size, min_samples, center)
 
     def rolling_max(
@@ -681,6 +788,11 @@ class Expr:
         min_samples: int | None = None,
         center: bool = False,
     ) -> Expr:
+        """Find the maximum over a fixed row window, propagating NaNs.
+
+        The window ends at the current row unless centered. Nulls do not count
+        toward min_samples, which defaults to the window size.
+        """
         return self._rolling("rolling_max", window_size, min_samples, center)
 
     def rolling_std(
@@ -691,11 +803,17 @@ class Expr:
         center: bool = False,
         ddof: int = 1,
     ) -> Expr:
+        """Compute the rolling standard deviation with divisor N - ddof.
+
+        N counts non-null values. Return null if N is at most ddof or below
+        min_samples, which defaults to the window size.
+        """
         return self._rolling(
             "rolling_std", window_size, min_samples, center, _ddof_arg(ddof)
         )
 
     def exclude(self, *names) -> Expr:
+        """Exclude names or anchored patterns during column expansion."""
         return Expr("exclude", self, *_unpack(names))
 
 
@@ -745,6 +863,10 @@ def _replace_expr(source, old, new, strict, default, return_dtype) -> Expr:
 
 
 def coalesce(*exprs) -> Expr:
+    """Take the first non-null value in each row, from left to right.
+
+    Strings refer to columns. Wrap literal text in lit().
+    """
     args = _unpack(exprs)
     if not args:
         raise ValueError("coalesce requires at least one expression")
@@ -849,26 +971,38 @@ def _conditional(branches, fallback: Expr) -> Expr:
 
 
 class _When:
+    """A condition awaiting the value to use for matching rows."""
+
     def __init__(self, branches, predicate):
+        """Record the earlier branches and the new condition."""
         self._branches = branches
         self._predicate = predicate
 
     def then(self, value):
+        """Supply the result for matching rows. Use lit() for literal text."""
         return _Then((*self._branches, (self._predicate, _into_expr(value))))
 
 
 class _Then(Expr):
+    """A conditional expression that defaults to null for unmatched rows."""
+
     def __init__(self, branches):
+        """Build a conditional expression with a null fallback."""
         self._branches = branches
         expr = _conditional(branches, lit(None))
         Expr.__init__(self, expr._op, *expr._args)
 
     def when(self, *predicates, **constraints):
+        """Add a condition for rows that matched no earlier branch."""
         return _When(
             self._branches, _predicate_expr(predicates, constraints, "when")
         )
 
     def otherwise(self, value):
+        """Supply the fallback for unmatched rows.
+
+        Bare strings refer to columns.
+        """
         return _conditional(self._branches, _into_expr(value))
 
 
@@ -894,62 +1028,93 @@ class _Namespace:
 
 
 class _Strings(_Namespace):
+    """String operations available through Expr.str."""
+
     def to_lowercase(self) -> Expr:
+        """Convert each string to lowercase."""
         return Expr("str_to_lowercase", self._operand())
 
     def to_uppercase(self) -> Expr:
+        """Convert each string to uppercase."""
         return Expr("str_to_uppercase", self._operand())
 
     def strip_chars(self, characters=None) -> Expr:
+        """Strip the given characters or whitespace from both ends."""
         return Expr("str_strip_chars", self._operand(), characters)
 
     def contains(self, pattern, *, literal=False) -> Expr:
+        """Search for a regex or, with literal=True, a substring."""
         return Expr("str_contains", self._operand(), pattern, literal)
 
     def starts_with(self, prefix) -> Expr:
+        """Test whether each string starts with the given prefix."""
         return Expr("str_starts_with", self._operand(), prefix)
 
     def ends_with(self, suffix) -> Expr:
+        """Test whether each string ends with the given suffix."""
         return Expr("str_ends_with", self._operand(), suffix)
 
     def len_chars(self) -> Expr:
+        """Count Unicode characters in each string."""
         return Expr("str_len_chars", self._operand())
 
     def replace_all(self, pattern, value, *, literal=False) -> Expr:
+        """Replace all regex matches or use literal=True for plain text."""
         return Expr(
             "str_replace_all", self._operand(), pattern, value, literal
         )
 
     def split(self, by) -> Expr:
+        """Split each string into a list.
+
+        An empty separator splits it into characters.
+        """
         return Expr("str_split", self._operand(), by)
 
     def to_date(self, format=None, *, strict=True) -> Expr:
+        """Parse dates using ISO syntax or a format string.
+
+        Use strict=False to return null on failure.
+        """
         return Expr("str_to_date", self._operand(), format, strict)
 
     def to_datetime(self, format=None, *, strict=True) -> Expr:
+        """Parse timestamps using ISO syntax or a format string.
+
+        Use strict=False to return null on failure.
+        """
         return Expr("str_to_datetime", self._operand(), format, strict)
 
 
 class _Temporal(_Namespace):
+    """Date and time operations available through Expr.dt."""
+
     def year(self) -> Expr:
+        """Extract the calendar year."""
         return Expr("dt_year", self._operand())
 
     def month(self) -> Expr:
+        """Extract the month number from 1 through 12."""
         return Expr("dt_month", self._operand())
 
     def day(self) -> Expr:
+        """Extract the day of the month, starting at 1."""
         return Expr("dt_day", self._operand())
 
     def hour(self) -> Expr:
+        """Extract the hour of the day from 0 through 23."""
         return Expr("dt_hour", self._operand())
 
     def minute(self) -> Expr:
+        """Extract the minute component of each timestamp."""
         return Expr("dt_minute", self._operand())
 
     def second(self) -> Expr:
+        """Extract the whole-second component of each timestamp."""
         return Expr("dt_second", self._operand())
 
     def date(self) -> Expr:
+        """Extract the calendar date, discarding the time of day."""
         return Expr("dt_date", self._operand())
 
     def truncate(self, every) -> Expr:
@@ -957,16 +1122,21 @@ class _Temporal(_Namespace):
         return Expr("dt_truncate", self._operand(), every)
 
     def weekday(self) -> Expr:
+        """Return the ISO weekday, from 1 for Monday to 7 for Sunday."""
         return Expr("dt_weekday", self._operand())
 
 
 class _Structs(_Namespace):
+    """Field selection for struct expressions through Expr.struct."""
+
     def field(self, name: str) -> Expr:
         """Read a named field, preserving the field type and the parent nulls."""
         return Expr("struct_field", self._operand(), _name(name))
 
 
 class _Lists(_Namespace):
+    """Operations on each list in a column through Expr.list."""
+
     def eval(self, expr: Expr) -> Expr:
         """Evaluate an expression inside each list with values from its row."""
         if not isinstance(expr, Expr):
@@ -979,9 +1149,16 @@ class _Lists(_Namespace):
         return self.eval(element().filter(predicate))
 
     def len(self) -> Expr:
+        """Count elements in each list, including null elements."""
         return Expr("list_len", self._operand())
 
     def contains(self, item, *, nulls_equal=True) -> Expr:
+        """Test whether each list contains the item.
+
+        Strings are literal values.
+
+        Use an expression to search for a different value in each row.
+        """
         return Expr(
             "list_contains",
             self._operand(),
@@ -990,11 +1167,18 @@ class _Lists(_Namespace):
         )
 
     def get(self, index, *, null_on_oob=False) -> Expr:
+        """Select an element by position in each list.
+
+        Negative indices count from the end.
+
+        With null_on_oob=True, out-of-bounds positions return null.
+        """
         return Expr(
             "list_get", self._operand(), _into_expr(index), null_on_oob
         )
 
     def concat(self, other) -> Expr:
+        """Append lists or scalars to each list, propagating null lists."""
         if isinstance(other, (list, tuple)) and all(
             isinstance(value, (str, Expr)) for value in other
         ):
@@ -1002,6 +1186,7 @@ class _Lists(_Namespace):
         return concat_list(self._operand(), other)
 
     def slice(self, offset, length=None) -> Expr:
+        """Take a slice of each list. Offset and length may vary by row."""
         return Expr(
             "list_slice",
             self._operand(),
@@ -1010,25 +1195,38 @@ class _Lists(_Namespace):
         )
 
     def head(self, n=5) -> Expr:
+        """Take the first n elements of each list."""
         return self.slice(0, n)
 
     def tail(self, n=5) -> Expr:
+        """Take the last n elements of each list."""
         length = _into_expr(n)
         return self.slice(lit(0) - length, length)
 
     def first(self) -> Expr:
+        """Return the first element of each list, or null for an empty list."""
         return Expr("list_first", self._operand())
 
     def last(self) -> Expr:
+        """Return the last element of each list, or null for an empty list."""
         return Expr("list_last", self._operand())
 
     def sum(self) -> Expr:
+        """Sum the non-null elements of each list."""
         return Expr("list_sum", self._operand())
 
     def min(self) -> Expr:
+        """Return the smallest non-null value in each list.
+
+        Prefer numbers over NaNs. An empty or all-null list yields null.
+        """
         return Expr("list_min", self._operand())
 
     def max(self) -> Expr:
+        """Return the largest non-null value in each list.
+
+        Prefer numbers over NaNs. An empty or all-null list yields null.
+        """
         return Expr("list_max", self._operand())
 
 

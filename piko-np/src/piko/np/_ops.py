@@ -175,42 +175,61 @@ def _unary(func, a, *, predicate=False):
 
 
 def sqrt(x):
+    """Compute square roots elementwise.
+
+    Negative real values yield NaN or are masked for masked inputs.
+    """
     return _unary(math.sqrt, x)
 
 
 def exp(x):
+    """Compute the exponential of each element with base e."""
     return _unary(math.exp, x)
 
 
 def log10(x):
+    """Compute base-10 logarithms elementwise.
+
+    Real zeros yield negative infinity.
+    """
     return _unary(math.log10, x)
 
 
 def log(x):
+    """Compute natural logarithms elementwise.
+
+    Real zeros yield negative infinity.
+    """
     return _unary(math.log, x)
 
 
 def sin(x):
+    """Compute the sine of each angle in radians."""
     return _unary(math.sin, x)
 
 
 def cos(x):
+    """Compute the cosine of each angle in radians."""
     return _unary(math.cos, x)
 
 
 def isnan(x):
+    """Test for NaN in either component of each number."""
     return _unary(math.isnan, x, predicate=True)
 
 
 def isfinite(x):
+    """Test whether each value is finite, including both complex components."""
     return _unary(math.isfinite, x, predicate=True)
 
 
 def abs(x):
+    """Return absolute values or the magnitudes of complex numbers."""
     return builtins.abs(x if isinstance(x, ndarray) else asarray(x))
 
 
 def round(a, decimals=0):
+    """Round to the given decimal places, retaining the array dtype."""
     a = asarray(a)
     return _result(
         (builtins.round(x, decimals) for x in a._flat()), a.shape, a.dtype
@@ -218,6 +237,7 @@ def round(a, decimals=0):
 
 
 def clip(a, a_min, a_max):
+    """Clamp values to the bounds. Pass None to omit either bound."""
     a = asarray(a)
     if a_min is not None:
         a = _apply(max, a, a_min)
@@ -227,6 +247,7 @@ def clip(a, a_min, a_max):
 
 
 def greater(x1, x2):
+    """Test where x1 exceeds x2 after broadcasting."""
     return _apply(operator.gt, x1, x2)
 
 
@@ -234,6 +255,10 @@ _MISSING = object()
 
 
 def where(condition, x=_MISSING, y=_MISSING, /):
+    """Choose x for true entries and y for false ones after broadcasting.
+
+    With only a condition, return the indices of true elements as in nonzero().
+    """
     if x is _MISSING and y is _MISSING:
         from piko.np._indexing import nonzero
 
@@ -272,6 +297,7 @@ def where(condition, x=_MISSING, y=_MISSING, /):
 
 
 def matmul(x1, x2):
+    """Multiply vectors or matrices, returning a scalar for two vectors."""
     a, b = asarray(x1), asarray(x2)
     if a.ndim not in (1, 2) or b.ndim not in (1, 2):
         raise ValueError("matmul requires vectors or matrices")
@@ -291,6 +317,7 @@ def matmul(x1, x2):
 
 
 def dot(a, b):
+    """Compute a vector dot product, matrix product, or scalar multiple."""
     a, b = asarray(a), asarray(b)
     if not a.ndim or not b.ndim:
         return a * b
@@ -298,6 +325,10 @@ def dot(a, b):
 
 
 def array_equal(a, b, equal_nan=False):
+    """Test for equal shapes and values.
+
+    Set equal_nan=True to match pairs of NaNs.
+    """
     a, b = asarray(a), asarray(b)
     return a.shape == b.shape and builtins.all(
         x == y or (equal_nan and cmath.isnan(x) and cmath.isnan(y))
@@ -306,10 +337,12 @@ def array_equal(a, b, equal_nan=False):
 
 
 def mod(x, y):
+    """Return elementwise remainders for broadcastable inputs."""
     return _apply(operator.mod, x, y)
 
 
 def square(x):
+    """Multiply each element by itself."""
     a = x if isinstance(x, ndarray) else asarray(x)
     return a * a
 
@@ -325,6 +358,11 @@ def _interpolate(t, x0, x1, y0, y1):
 
 
 def interp(x, xp, fp, left=None, right=None, period=None):
+    """Interpolate real or complex samples linearly.
+
+    Outside the sample range, use the endpoint values unless left or right is
+    supplied. A period wraps the coordinates and overrides both fill values.
+    """
     x, xp, fp = asarray(x), asarray(xp), asarray(fp)
     if xp.ndim != 1 or fp.ndim != 1:
         raise ValueError("sample coordinates must be vectors")
@@ -380,11 +418,17 @@ def interp(x, xp, fp, left=None, right=None, period=None):
 
 
 def invert(a, out=None):
+    """Flip booleans or complement integer bits, optionally writing to out."""
     value = ~asarray(a)
     return _write_out(value, out)
 
 
 def nan_to_num(x, copy=True, nan=0.0, posinf=None, neginf=None):
+    """Replace NaNs and infinities, treating complex components independently.
+
+    NaNs default to zero and infinities to finite limits. Use copy=False to
+    update an existing array in place.
+    """
     from piko.np import ma
 
     if ma.isMaskedArray(x):

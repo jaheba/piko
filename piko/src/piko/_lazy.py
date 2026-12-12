@@ -64,7 +64,12 @@ def scan_parquet(
     zstd_dict=None,
     external_files=None,
 ) -> LazyFrame:
-    """Defer reading Parquet paths, bytes or seekable streams until collection."""
+    """Defer reading Parquet data until the query is collected.
+
+    Supply a path, bytes, a seekable binary stream, or a list of these sources.
+    Keep streams open for collection. The n_rows limit applies across all
+    sources before filtering.
+    """
     sources = source.copy() if isinstance(source, list) else [source]
     if not sources:
         raise ValueError("scan_parquet requires at least one source")
@@ -143,18 +148,23 @@ class LazyFrame:
         )
 
     def filter(self, *predicates, **constraints) -> LazyFrame:
+        """Keep rows matching all predicates and equality constraints."""
         return self._append("filter", predicates, constraints)
 
     def select(self, *columns, **named_columns) -> LazyFrame:
+        """Select columns and expressions in the requested order."""
         return self._append("select", columns, named_columns)
 
     def with_columns(self, *columns, **named_columns) -> LazyFrame:
+        """Plan column changes, evaluating each against the same input."""
         return self._append("with_columns", columns, named_columns)
 
     def sort(self, by, *more_by, **options) -> LazyFrame:
+        """Order rows by one or more keys when the query runs."""
         return self._append("sort", (by, *more_by), options)
 
     def head(self, n=5) -> LazyFrame:
+        """Limit the query to its first n rows at this point in the plan."""
         return self._append("head", (n,), {})
 
     limit = head
@@ -215,6 +225,7 @@ class LazyFrame:
     def group_by(
         self, *columns, maintain_order=False, **named_keys
     ) -> LazyGroupBy:
+        """Define grouping keys for a subsequent lazy aggregation."""
         if len(columns) == 1 and isinstance(columns[0], (list, tuple)):
             columns = tuple(columns[0])
         return LazyGroupBy(
@@ -368,9 +379,11 @@ class LazyGroupBy:
     """Grouping keys awaiting a deferred aggregation."""
 
     def __init__(self, query):
+        """Store the grouped query for a deferred aggregation."""
         self._query = query
 
     def agg(self, *columns, **named_columns) -> LazyFrame:
+        """Plan one result row per group using the supplied expressions."""
         return self._query._append("agg", columns, named_columns)
 
 

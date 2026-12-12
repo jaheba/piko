@@ -132,6 +132,7 @@ class _WindowGroupBy:
     """A window plan can be reused for several grouped aggregations."""
 
     def __init__(self, frame, groups, data, schema, row_order):
+        """Keep the row groups and window keys for repeated aggregations."""
         self._frame = frame
         self._groups = groups
         self._data = data
@@ -220,6 +221,10 @@ class GroupBy:
         )
 
     def sum(self) -> DataFrame:
+        """Sum each non-key column per group, skipping nulls.
+
+        Non-key columns must be numeric, Boolean, or Null.
+        """
         return self._reduce_columns("sum")
 
     def _slice_groups(self, n, tail):
@@ -251,9 +256,11 @@ class GroupBy:
         return _frame(columns, schema, self._frame._height)._take(rows)
 
     def head(self, n=5):
+        """Take the first n rows of each group, with key columns first."""
         return self._slice_groups(n, False)
 
     def tail(self, n=5):
+        """Take the last n rows of each group, with key columns first."""
         return self._slice_groups(n, True)
 
     def mean(self) -> DataFrame:

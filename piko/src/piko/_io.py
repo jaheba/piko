@@ -49,7 +49,11 @@ def read_parquet(
     zstd_dict=None,
     external_files=None,
 ):
-    """Read selected columns with the optional piko-parquet package."""
+    """Read a Parquet frame with the optional piko-parquet package.
+
+    Choose top-level columns by name or position in the desired order. Pass
+    n_rows=0 to read only the schema.
+    """
     return _parquet().read_parquet(
         source,
         columns=columns,

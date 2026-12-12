@@ -13,6 +13,11 @@ from piko.np._reduce import _groups, _order_key
 
 
 def diff(a, n=1, axis=-1, prepend=None, append=None):
+    """Compute successive differences with optional boundary values.
+
+    For Boolean inputs, mark changes between neighbors. Date differences
+    produce durations.
+    """
     n = operator.index(n)
     if n < 0:
         raise ValueError("order must be nonnegative")
@@ -58,6 +63,7 @@ def diff(a, n=1, axis=-1, prepend=None, append=None):
 
 
 def cumsum(a, axis=None, dtype=None):
+    """Return cumulative sums along one axis or over the flattened input."""
     a = asarray(a)
     if axis is None:
         a, axis = a.ravel(), 0
@@ -107,13 +113,22 @@ def _complex_extremum(a, b, op):
 
 
 class _Extremum:
+    """Compare two inputs elementwise or compute running extrema.
+
+    minimum selects the smaller value and maximum selects the larger.
+    For example, maximum.accumulate([2, 1, 4]) gives [2, 2, 4].
+    """
+
     def __init__(self, op):
+        """Use the supplied comparison to select minima or maxima."""
         self._op = op
 
     def __call__(self, a, b):
+        """Compare broadcastable inputs elementwise, propagating NaNs."""
         return _apply(self._op, a, b)
 
     def accumulate(self, a, axis=0, out=None):
+        """Compute running extrema along an axis, optionally writing to out."""
         a = asarray(a)
         op = self._op
         if a.dtype.kind not in "fc":

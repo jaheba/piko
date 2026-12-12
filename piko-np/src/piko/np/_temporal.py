@@ -71,6 +71,7 @@ def _duration_median(values, dtype):
 
 
 def isnat(x):
+    """Mark missing dates and durations stored as None."""
     from piko.np._array import _view, asarray
 
     a = asarray(x)

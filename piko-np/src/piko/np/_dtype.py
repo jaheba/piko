@@ -51,6 +51,7 @@ class dtype(str):
     """String-compatible dtype with a corresponding scalar class."""
 
     def __new__(cls, name):
+        """Resolve a name, scalar class, or dtype to a canonical dtype."""
         if isinstance(name, cls):
             return name
         if isinstance(name, type) and (
@@ -88,10 +89,12 @@ class dtype(str):
 
     @property
     def name(self):
+        """Return the canonical name, including any width or time unit."""
         return str(self)
 
     @property
     def type(self):
+        """Return the Python class used for scalar values of this dtype."""
         if self[0] == "S":
             return bytes
         if self[0] == "U":
@@ -102,11 +105,13 @@ class dtype(str):
 
     @property
     def kind(self):
+        """Return the single-character code for this dtype family."""
         # Canonical numeric names already start with their kind code.
         return _KINDS.get(self[0], self[0])
 
     @property
     def itemsize(self):
+        """Return the bytes per element before Python object overhead."""
         if self.kind in "SU":
             return int(self[1:]) * (4 if self.kind == "U" else 1)
         if self.kind in "mM":
@@ -120,6 +125,7 @@ class dtype(str):
         return int(bits.removeprefix("float").removeprefix("complex")) // 8
 
     def __eq__(self, other):
+        """Compare with a dtype name or its corresponding scalar class."""
         if isinstance(other, type):
             if other.__module__ == "numpy":
                 return self.name == other.__name__
@@ -131,6 +137,7 @@ class dtype(str):
         return str.__eq__(self, other)
 
     def __ne__(self, other):
+        """Test for a different dtype name or scalar class."""
         equal = self.__eq__(other)
         return NotImplemented if equal is NotImplemented else not equal
 
@@ -146,116 +153,130 @@ class number:
 
     @property
     def dtype(self):
+        """Return the array dtype corresponding to this scalar's class."""
         return _SCALAR_DTYPES.get(type(self)) or dtype(type(self))
 
     def item(self):
+        """Convert this scalar to a Python int, float, or complex number."""
         if isinstance(self, complex):
             return complex(self)
         return float(self) if isinstance(self, float) else int(self)
 
     def tolist(self):
+        """Return the same Python scalar as item()."""
         return self.item()
 
     def astype(self, target):
+        """Cast the scalar, wrapping fixed-width integers on overflow."""
         target = dtype(target)
         if target == "object":
             return self.item()
         return target.type(_cast(target, wrap=True)(self))
 
     def __truediv__(self, other):
-        # Typed scalar division follows array rules for zero denominators.
+        """Divide using array rules for zero denominators."""
         from piko.np._ops import _apply
 
         return _apply(operator.truediv, self, other)
 
     def __rtruediv__(self, other):
+        """Divide by this scalar using array rules for zero denominators."""
         from piko.np._ops import _apply
 
         return _apply(operator.truediv, other, self)
 
 
 class integer(number, int):
+    """Base class for fixed-width integer scalars backed by Python integers."""
+
     def __new__(cls, value=0):
+        """Convert to the requested integer width and check its range."""
         return int.__new__(
             cls, _cast(_SCALAR_DTYPES.get(cls) or dtype(cls))(value)
         )
 
 
 class signedinteger(integer):
-    pass
+    """Base class for signed fixed-width integer scalars."""
 
 
 class unsignedinteger(integer):
-    pass
+    """Base class for unsigned fixed-width integer scalars."""
 
 
 class inexact(number):
-    pass
+    """Base class for floating-point and complex scalars."""
 
 
 class floating(inexact, float):
+    """Base class for real floating-point scalars."""
+
     def __new__(cls, value=0.0):
+        """Round a value to the requested floating-point precision."""
         return float.__new__(
             cls, _cast(_SCALAR_DTYPES.get(cls) or dtype(cls))(value)
         )
 
 
 class int8(signedinteger):
-    pass
+    """Signed 8-bit integer scalar."""
 
 
 class int16(signedinteger):
-    pass
+    """Signed 16-bit integer scalar."""
 
 
 class int32(signedinteger):
-    pass
+    """Signed 32-bit integer scalar."""
 
 
 class int64(signedinteger):
-    pass
+    """Signed 64-bit integer scalar."""
 
 
 class uint8(unsignedinteger):
-    pass
+    """Unsigned 8-bit integer scalar."""
 
 
 class uint16(unsignedinteger):
-    pass
+    """Unsigned 16-bit integer scalar."""
 
 
 class uint32(unsignedinteger):
-    pass
+    """Unsigned 32-bit integer scalar."""
 
 
 class uint64(unsignedinteger):
-    pass
+    """Unsigned 64-bit integer scalar."""
 
 
 class float16(floating):
-    pass
+    """16-bit floating-point scalar."""
 
 
 class float32(floating):
-    pass
+    """32-bit floating-point scalar."""
 
 
 class float64(floating):
-    pass
+    """64-bit floating-point scalar."""
 
 
 class complexfloating(inexact, complex):
+    """Base class for complex scalars with fixed-width components."""
+
     def __new__(cls, real=0, imag=None):
+        """Convert a complex value or its real and imaginary parts."""
         value = complex(real) if imag is None else complex(real, imag)
         return complex.__new__(cls, _cast(dtype(cls))(value))
 
 
 class complex64(complexfloating):
-    pass
+    """Complex scalar with two 32-bit floating-point components."""
 
 
 class complex128(complexfloating):
-    pass
+    """Complex scalar with two 64-bit floating-point components."""
 
 
 bool_ = bool
@@ -285,6 +306,11 @@ _SCALAR_DTYPES = {cls: dtype(name) for name, cls in _TYPES.items()}
 
 
 def issubdtype(arg1, arg2):
+    """Test whether the first dtype's scalar class is a subclass of the second.
+
+    For example, issubdtype(int16, signedinteger) is true.
+    """
+
     def scalar_type(arg):
         if isinstance(arg, type) and issubclass(arg, number):
             return arg

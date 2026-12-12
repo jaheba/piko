@@ -16,11 +16,13 @@ from piko.np._creation import stack
 
 
 def flatnonzero(a):
+    """Return the flat indices of nonzero elements in row-major order."""
     indices = [i for i, x in enumerate(asarray(a)._flat()) if x]
     return _view(indices, (len(indices),), "int64")
 
 
 def nonzero(a):
+    """Return one index array per axis for nonzero elements."""
     a = asarray(a)
     if not a.ndim:
         raise ValueError("nonzero requires at least one dimension")
@@ -32,6 +34,7 @@ def nonzero(a):
 
 
 def argwhere(a):
+    """Return one row of coordinates per nonzero element."""
     a = asarray(a)
 
     if not a.ndim:
@@ -92,6 +95,11 @@ def trim_zeros(filt, trim="fb", axis=None):
 
 
 def take(a, indices, axis=None):
+    """Gather positions along an axis or from the flattened input by default.
+
+    Negative positions count from the end. Repeated indices repeat the selected
+    values.
+    """
     a = asarray(a)
     if axis is None:
         a, axis = a.ravel(), 0
@@ -125,6 +133,11 @@ def _take_offsets(a, idx, axis):
 
 
 def searchsorted(a, v, side="left"):
+    """Find insertion positions in a sorted vector.
+
+    Use side="left" to insert before equal values or "right" to insert after
+    them.
+    """
     a, v = asarray(a), asarray(v)
     if a.ndim != 1:
         raise ValueError("expected a sorted vector")

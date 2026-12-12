@@ -214,6 +214,7 @@ class DataFrame:
         self.shape = (self.height, self.width)
 
     def __len__(self) -> int:
+        """Return the number of rows, including rows with nulls."""
         return self._height
 
     def _arith(self, op, other, *, reverse=False):
@@ -279,39 +280,51 @@ class DataFrame:
         return _frame(columns, schema, height)
 
     def __add__(self, other):
+        """Add cells by position or concatenate matching text values."""
         return self._arith("add", other)
 
     def __radd__(self, other):
+        """Add a left operand to each cell, preserving operand order."""
         return self._arith("add", other, reverse=True)
 
     def __sub__(self, other):
+        """Subtract by position, broadcasting a Series across columns."""
         return self._arith("sub", other)
 
     def __rsub__(self, other):
+        """Subtract each cell from the corresponding left operand."""
         return self._arith("sub", other, reverse=True)
 
     def __mul__(self, other):
+        """Multiply cells by position, broadcasting scalars to all cells."""
         return self._arith("mul", other)
 
     def __rmul__(self, other):
+        """Multiply a left operand by the corresponding frame values."""
         return self._arith("mul", other, reverse=True)
 
     def __truediv__(self, other):
+        """Divide aligned cells using floating-point division."""
         return self._arith("div", other)
 
     def __rtruediv__(self, other):
+        """Divide the left operand by each corresponding cell."""
         return self._arith("div", other, reverse=True)
 
     def __floordiv__(self, other):
+        """Divide aligned cells and round each quotient down."""
         return self._arith("floordiv", other)
 
     def __rfloordiv__(self, other):
+        """Divide by each cell and round the quotient down."""
         return self._arith("floordiv", other, reverse=True)
 
     def __mod__(self, other):
+        """Return cellwise remainders or null for integer division by zero."""
         return self._arith("mod", other)
 
     def __rmod__(self, other):
+        """Take remainders with each frame value as the divisor."""
         return self._arith("mod", other, reverse=True)
 
     def __repr__(self) -> str:
@@ -462,9 +475,17 @@ class DataFrame:
         return self._project(expressions, columns, schema, height=1)
 
     def sum(self) -> DataFrame:
+        """Return one row of column sums, skipping nulls.
+
+        Unsupported columns yield null.
+        """
         return self._numeric_summary("sum")
 
     def mean(self) -> DataFrame:
+        """Return one row of column means, skipping nulls.
+
+        Unsupported columns yield null.
+        """
         return self._numeric_summary("mean")
 
     def sum_horizontal(self, *, ignore_nulls: bool = True) -> Series:
@@ -505,9 +526,11 @@ class DataFrame:
         return concat((self, other))
 
     def count(self) -> DataFrame:
+        """Return one row with the number of non-null values in each column."""
         return self._reduce_columns("count")
 
     def null_count(self) -> DataFrame:
+        """Return one row with the number of nulls in each column."""
         return self._reduce_columns("null_count")
 
     def equals(self, other: DataFrame, *, null_equal: bool = True) -> bool:
@@ -532,6 +555,7 @@ class DataFrame:
         )
 
     def is_empty(self) -> bool:
+        """Return whether the frame has zero rows, regardless of its width."""
         return self._height == 0
 
     def median(self) -> DataFrame:
@@ -631,6 +655,10 @@ class DataFrame:
         return result
 
     def rename(self, mapping, *, strict=True):
+        """Rename columns together using a dictionary or a function.
+
+        Set strict=False to ignore unknown names in a dictionary.
+        """
         if not isinstance(mapping, dict):
             mapping = {name: mapping(name) for name in self._columns}
         if strict and mapping:
@@ -644,6 +672,10 @@ class DataFrame:
         return _frame(columns, schema, self._height)
 
     def drop(self, *columns, strict=True):
+        """Drop columns, preserving the row count even if none remain.
+
+        Set strict=False to ignore missing column names.
+        """
         args = _expressions(columns)
         if not strict:
             args = tuple(
@@ -659,6 +691,10 @@ class DataFrame:
         )
 
     def slice(self, offset, length=None):
+        """Take up to length rows starting at offset.
+
+        Negative offsets count from the end.
+        """
         if type(offset) is not int or (
             length is not None and (type(length) is not int or length < 0)
         ):
@@ -675,11 +711,13 @@ class DataFrame:
         return self._slice_rows(slice(max(0, start), max(0, stop)))
 
     def tail(self, n=5):
+        """Return the last n rows. A negative n skips the first abs(n) rows."""
         if type(n) is not int:
             raise TypeError("tail requires integer n")
         return self.slice(-n) if n else self.head(0)
 
     def with_row_index(self, name="index", offset=0):
+        """Prepend a UInt32 row number column starting at offset."""
         _name(name)
         if name in self._schema:
             raise ValueError(f"duplicate output column {name!r}")
@@ -714,6 +752,10 @@ class DataFrame:
         return rows
 
     def drop_nulls(self, subset=None):
+        """Drop rows with a null in any selected column.
+
+        By default, check every column.
+        """
         names = (
             list(self._columns) if subset is None else self._names((subset,))
         )
@@ -795,6 +837,12 @@ class DataFrame:
     def explode(
         self, columns, *more_columns, empty_as_null=False, keep_nulls=True
     ):
+        """Expand list elements into rows, repeating the other columns.
+
+        Selected lists must expand to equal lengths within each row. Empty
+        lists emit no rows unless empty_as_null=True. Null lists emit one null
+        by default.
+        """
         names = self._names((columns, *more_columns))
         return _frame(
             *_reshape.explode(self, names, empty_as_null, keep_nulls)
@@ -827,6 +875,7 @@ class DataFrame:
         variable_name="variable",
         value_name="value",
     ):
+        """Stack columns into name and value pairs, repeating index values."""
         keys = [] if index is None else self._names((index,))
         names = (
             [name for name in self._columns if name not in keys]
@@ -850,6 +899,11 @@ class DataFrame:
         sort_columns=False,
         separator="_",
     ):
+        """Turn distinct keys into columns in first-seen order by default.
+
+        Provide an aggregate function when several rows map to the same output
+        cell.
+        """
         categories = self._names((on,))
         if index is None and values is None:
             raise ValueError("pivot requires index or values")
@@ -1265,6 +1319,12 @@ class DataFrame:
         check_sortedness=True,
         coalesce: bool = True,
     ) -> DataFrame:
+        """Match rows by a sorted key within each group.
+
+        By default, take the last right key at or before the left key. Use
+        strategy="forward" for the next key or "nearest" for the closest.
+        Set tolerance to limit the distance. Sort both inputs within groups.
+        """
         if not isinstance(other, DataFrame):
             raise TypeError("join_asof expects a DataFrame on the right")
         if not isinstance(suffix, str):
@@ -1564,16 +1624,23 @@ class DataFrame:
         return _series(name, self._schema[name], self._columns[name])
 
     def get_columns(self) -> list[Series]:
+        """Return a list of Series in column order."""
         return [self.get_column(name) for name in self._columns]
 
     def iter_columns(self) -> Iterator[Series]:
+        """Yield one Series at a time in column order."""
         return iter(self.get_column(name) for name in self._columns)
 
     def get_column_index(self, name: str) -> int:
+        """Return the zero-based position of a named column."""
         self._keys((name,))
         return list(self._columns).index(name)
 
     def to_series(self, index: int = 0) -> Series:
+        """Return a column by position, defaulting to the first column.
+
+        Negative indices count from the right.
+        """
         return self.get_column(
             list(self._columns)[_position(index, self.width)]
         )
@@ -1611,6 +1678,7 @@ class DataFrame:
     def row(
         self, index: int, *, named: bool = False
     ) -> tuple[Value, ...] | dict[str, Value]:
+        """Return a row as a tuple, or a dictionary with named=True."""
         position = _position(index, self._height)
         if named:
             return {
@@ -1624,6 +1692,10 @@ class DataFrame:
     def item(
         self, row: int | None = None, column: int | str | None = None
     ) -> Value:
+        """Return a cell by row position and column name or position.
+
+        Omit both arguments to extract the only value from a 1 by 1 frame.
+        """
         if row is None and column is None:
             if self._height != 1 or len(self._columns) != 1:
                 raise ValueError(
@@ -1723,6 +1795,7 @@ class DataFrame:
         return self.gather(key)
 
     def write_csv(self, file=None, *, include_header=True, separator=","):
+        """Return CSV text or write it to a path or text stream."""
         from piko._io import write_csv
 
         return write_csv(self, file, include_header, separator)
@@ -1738,7 +1811,11 @@ class DataFrame:
         zstd_dict=None,
         page_entries=65536,
     ):
-        """Write Parquet or return bytes using the optional piko-parquet package."""
+        """Return Parquet bytes using the optional piko-parquet package.
+
+        Supply a path or binary stream to write the frame and return None. Use
+        row_group_size to limit the number of rows per group.
+        """
         from piko._io import _parquet
 
         return _parquet().write_parquet(
@@ -1753,6 +1830,7 @@ class DataFrame:
         )
 
     def write_json(self, file=None):
+        """Return JSON records as text or write them to a path or stream."""
         from piko._io import write_json
 
         return write_json(self, file)
@@ -1764,6 +1842,10 @@ class DataFrame:
         return write_ndjson(self, file)
 
     def cast(self, dtypes, *, strict=True):
+        """Cast all columns to one dtype or map names to target dtypes.
+
+        With strict=False, failed conversions produce nulls.
+        """
         mapping = (
             dtypes
             if isinstance(dtypes, dict)

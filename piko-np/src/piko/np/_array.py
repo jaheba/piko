@@ -118,6 +118,7 @@ def _flatten(values, data):
 
 
 def _is_masked(a):
+    """Test whether the input exposes both data and a mask."""
     # External NumPy masked arrays expose this same data and mask protocol.
     return (
         hasattr(a, "mask")
@@ -188,7 +189,10 @@ def _buffer_scalar(interface):
 
 
 def asarray(a, dtype=None):
-    """Reuse an array when its dtype is unchanged, copying other inputs."""
+    """Convert input to an array, reusing a matching Piko array when possible.
+
+    For a masked array this exposes the data without the mask.
+    """
     if dtype is not None:
         dtype = _dtype(dtype)
     # asarray deliberately exposes the underlying values of a masked array.
@@ -242,7 +246,11 @@ def asarray(a, dtype=None):
 
 
 def array(object, dtype=None, *, copy=True):
-    """Create an array from a scalar, rectangular sequence, or Piko object."""
+    """Create an array from a scalar, rectangular sequence, Series, or frame.
+
+    By default, copy existing arrays. With copy=False, reuse storage when
+    possible. Masked input exposes the underlying values.
+    """
     result = asarray(object, dtype)
     return (
         result.copy()
@@ -253,6 +261,11 @@ def array(object, dtype=None, *, copy=True):
 
 def _binary(op, *, reverse=False, inplace=False):
     def method(self, other):
+        """Apply the operator elementwise after broadcasting the operands.
+
+        In-place operators update the original storage and cannot expand
+        the array's shape.
+        """
         from piko.np._ops import _apply
 
         result = (
@@ -297,6 +310,7 @@ class _Flags:
     """Storage order of the current view, ignoring singleton dimensions."""
 
     def __init__(self, a):
+        """Check the row and column contiguity of this view."""
         self.c_contiguous = a._contiguous()
         self.f_contiguous = a._contiguous(fortran=True)
 
@@ -306,6 +320,8 @@ class ndarray:
 
     @classmethod
     def __get_validators__(cls):
+        """Yield a validator for Pydantic's v1 array validation protocol."""
+
         # GluonTS validates inputs using Pydantic's v1 protocol.
         def validate(value):
             if isinstance(value, cls):
@@ -317,6 +333,7 @@ class ndarray:
         yield validate
 
     def __init__(self, shape, dtype=float):
+        """Allocate an array, filling numeric elements with zero."""
         self._shape = _shape(shape)
         self._dtype = _dtype(dtype)
         self._strides = _strides(self.shape)
@@ -326,50 +343,61 @@ class ndarray:
 
     @property
     def shape(self):
+        """Return the axis lengths, or an empty tuple for a scalar."""
         return self._shape
 
     @property
     def dtype(self):
+        """Return the dtype shared by all elements of this array."""
         return self._dtype
 
     @property
     def ndim(self):
+        """Return the number of axes, including axes of length one."""
         return len(self.shape)
 
     @property
     def size(self):
+        """Return the total number of elements across all axes."""
         return math.prod(self.shape)
 
     @property
     def flags(self):
+        """Report whether the current view has contiguous rows or columns."""
         return _Flags(self)
 
     @property
     def T(self):
+        """Return a view with the axes in reverse order."""
         return self.transpose()
 
     def __len__(self):
+        """Return the first axis length. A scalar has no length."""
         if not self.ndim:
             raise TypeError("len() of unsized object")
         return self.shape[0]
 
     def __float__(self):
+        """Convert a zero-dimensional array to a Python float."""
         if self.ndim:
             raise TypeError("only zero-dimensional arrays convert to scalars")
         return float(self.item())
 
     def __iter__(self):
+        """Yield scalars or subarray views along the first axis."""
         if not self.ndim:
             raise TypeError("iteration over a 0-d array")
         for i in range(len(self)):
             yield self[i]
 
     def __bool__(self):
+        """Test the sole value, raising if the array size differs from one."""
         if self.size != 1:
             raise ValueError("the truth value of an array is ambiguous")
         return bool(self.item())
 
     def __repr__(self):
+        """Show the array's nested values and dtype."""
         return f"array({self.tolist()!r}, dtype={self.dtype!r})"
 
     def __array__(self, dtype=None, copy=None):
@@ -447,11 +475,16 @@ class ndarray:
         return (self._data[i] for i in _offsets(shape, strides, self._offset))
 
     def item(self):
+        """Return the sole element as a Python value.
+
+        The array must have size one.
+        """
         if self.size != 1:
             raise ValueError("item() requires exactly one element")
         return self._data[self._offset]
 
     def tolist(self):
+        """Return nested Python lists or a scalar for a 0-D array."""
         if self.ndim == 0:
             return self.item()
         if self.ndim == 1:
@@ -459,6 +492,10 @@ class ndarray:
         return [row.tolist() for row in self]
 
     def astype(self, dtype, *, copy=True):
+        """Return an array converted to dtype.
+
+        With copy=False, reuse this array if its dtype matches.
+        """
         if not copy and _dtype(dtype) == self.dtype:
             return self
         dtype = _dtype(dtype)
@@ -466,9 +503,18 @@ class ndarray:
         return _view([cast(x) for x in self._flat()], self.shape, dtype)
 
     def copy(self):
+        """Return an independent array in row-major order.
+
+        Object elements are shared.
+        """
         return _view(list(self._flat()), self.shape, self.dtype)
 
     def reshape(self, *shape):
+        """Return the requested shape, inferring one dimension marked -1.
+
+        Contiguous inputs share storage with the result. Changing the shape of
+        a strided view can require a copy.
+        """
         shape = _shape(shape[0] if len(shape) == 1 else shape, infer=True)
         if -1 in shape:
             known = -math.prod(shape)
@@ -486,12 +532,15 @@ class ndarray:
         return _view(self._data, shape, self.dtype, offset=self._offset)
 
     def flatten(self):
+        """Return an independent one-dimensional copy in row-major order."""
         return _view(list(self._flat()), (self.size,), self.dtype)
 
     def ravel(self):
+        """Flatten in row-major order, sharing storage when contiguous."""
         return self.reshape(-1) if self._contiguous() else self.flatten()
 
     def transpose(self, *axes):
+        """Return a view with axes permuted or, by default, reversed."""
         if len(axes) == 1 and isinstance(axes[0], (tuple, list)):
             axes = axes[0]
         elif not axes:
@@ -511,6 +560,10 @@ class ndarray:
         return _axis_index(axis, self.ndim)
 
     def squeeze(self, axis=None):
+        """Remove all length-one axes or just those specified by axis.
+
+        Selecting an axis whose length differs from one raises ValueError.
+        """
         axes = (
             [i for i, n in enumerate(self.shape) if n == 1]
             if axis is None
@@ -568,11 +621,13 @@ class ndarray:
         )
 
     def all(self, axis=None, *, keepdims=False, out=None):
+        """Test whether every visible value is true along the selected axes."""
         from piko.np._reduce import all
 
         return _write_out(all(self, axis, keepdims=keepdims), out)
 
     def any(self, axis=None, *, keepdims=False, out=None):
+        """Test whether any visible value is true along the selected axes."""
         from piko.np._reduce import any
 
         return _write_out(any(self, axis, keepdims=keepdims), out)
@@ -655,11 +710,16 @@ class ndarray:
         raise IndexError("expected a boolean mask or integer vector")
 
     def sort(self, axis=-1):
+        """Sort this array in place along the chosen axis and return None."""
         from piko.np._reduce import sort
 
         self[...] = sort(self, axis)
 
     def __getitem__(self, key):
+        """Return a scalar or a view for basic indexing.
+
+        Boolean masks and integer gathers produce copies.
+        """
         if _advanced_index(key):
             shape, indices = self._selection(key)
             return _view([self._data[i] for i in indices], shape, self.dtype)
@@ -673,6 +733,11 @@ class ndarray:
         )
 
     def __setitem__(self, key, value):
+        """Write broadcast values into the selection.
+
+        Overlapping assignments read the original values before writing.
+        Changes to a view also affect its source.
+        """
         if _advanced_index(key):
             shape, indices = self._selection(key)
         else:
@@ -728,34 +793,44 @@ class ndarray:
     __ge__ = _binary(operator.ge)
 
     def __invert__(self):
+        """Flip Boolean values or complement integer bits elementwise."""
         op = operator.not_ if self.dtype == "bool" else operator.invert
         return _result(map(op, self._flat()), self.shape, self.dtype)
 
     def __neg__(self):
+        """Negate each element, retaining the array dtype."""
         return _result(map(operator.neg, self._flat()), self.shape, self.dtype)
 
     def __abs__(self):
+        """Return absolute values, using real magnitudes for complex input."""
         target = {"complex64": "float32", "complex128": "float64"}.get(
             self.dtype, self.dtype
         )
         return _result(map(abs, self._flat()), self.shape, target)
 
     def __matmul__(self, other):
+        """Multiply this vector or matrix by the right operand."""
         from piko.np._ops import matmul
 
         return matmul(self, other)
 
     def __rmatmul__(self, other):
+        """Multiply the left operand by this vector or matrix."""
         from piko.np._ops import matmul
 
         return matmul(other, self)
 
     def sum(self, axis=None, *, keepdims=False, dtype=None, out=None):
+        """Sum values over the selected axes or the entire array by default.
+
+        Use keepdims=True to retain the reduced axes with length one.
+        """
         from piko.np._reduce import sum
 
         return _write_out(sum(self, axis, dtype=dtype, keepdims=keepdims), out)
 
     def mean(self, axis=None, *, keepdims=False, dtype=None, out=None):
+        """Average unmasked values over the selected axes."""
         from piko.np._reduce import mean
 
         return _write_out(
@@ -763,29 +838,43 @@ class ndarray:
         )
 
     def min(self, axis=None, *, keepdims=False, out=None):
+        """Return the minimum over the selected axes, propagating NaNs."""
         from piko.np._reduce import min
 
         return _write_out(min(self, axis, keepdims=keepdims), out)
 
     def max(self, axis=None, *, keepdims=False, out=None):
+        """Return the maximum over the selected axes, propagating NaNs."""
         from piko.np._reduce import max
 
         return _write_out(max(self, axis, keepdims=keepdims), out)
 
     def std(self, axis=None, ddof=0, *, keepdims=False):
+        """Compute the standard deviation over the selected axes.
+
+        The divisor is the observation count minus ddof. The default ddof=0
+        gives the population standard deviation.
+        """
         from piko.np._reduce import std
 
         return std(self, axis, ddof=ddof, keepdims=keepdims)
 
     def var(self, axis=None, ddof=0, *, keepdims=False):
+        """Compute the variance over the selected axes.
+
+        The divisor is the observation count minus ddof. The default ddof=0
+        gives the population variance.
+        """
         from piko.np._reduce import var
 
         return var(self, axis, ddof=ddof, keepdims=keepdims)
 
 
 def shape(a):
+    """Return the axis lengths of the input as a tuple."""
     return asarray(a).shape
 
 
 def copy(a):
+    """Copy the input into independent array storage, discarding any mask."""
     return asarray(a).copy()
