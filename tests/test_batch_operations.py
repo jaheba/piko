@@ -939,6 +939,30 @@ def test_csv_pads_short_records_and_recognizes_quoted_markers(pk):
     ).dtypes == [pk.Int64]
 
 
+def test_csv_typed_batches_preserve_projection_and_nulls(pk):
+    raw = b"tag,amount,unused\n" + b"ok,7,x\n" * 2047 + b"NA,NA,x\nok,9,x\n"
+    frame = pk.read_csv(
+        raw,
+        columns=["amount", "tag"],
+        schema_overrides={"amount": pk.Int64},
+        null_values={"amount": "NA"},
+    )
+    assert frame.schema == {"amount": pk.Int64, "tag": pk.String}
+    assert frame.height == 2049
+    assert frame.tail(3).rows() == [(7, "ok"), (None, "NA"), (9, "ok")]
+
+
+def test_csv_typed_batches_preserve_error_order(piko):
+    raw = b"a,b\n1,bad-second\n" + b"1,2\n" * 2047 + b"bad-first,2\n"
+    schema = {"a": piko.Int64, "b": piko.Int64}
+    assert "bad-first" in error_message(
+        ValueError, lambda: piko.read_csv(raw, schema=schema)
+    )
+    assert "width" in error_message(
+        ValueError, lambda: piko.read_csv(raw + b"1,2,3\n", schema=schema)
+    )
+
+
 def test_csv_limits_parsing_and_validates_projection(piko):
     source = b'id,note\n1,ok\n2,"unclosed'
     assert piko.read_csv(source, n_rows=1).rows() == [(1, "ok")]

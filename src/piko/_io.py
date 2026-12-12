@@ -382,7 +382,27 @@ def read_csv(
     width = len(names)
     if leading_blanks and width > 1:
         raise ValueError("CSV row width differs from the header")
+    declared = dict(schema or {})
+    declared.update(schema_overrides or {})
     data = {name: [None] * leading_blanks for _, name in projection}
+    # Convert known non-text columns in batches so raw strings do not pile up.
+    typed = {
+        name: []
+        for name in data
+        if name in declared
+        and declared[name] != String
+        and _valid_dtype(declared[name])
+    }
+    errors = {}
+
+    def apply_markers(name, values):
+        missing = markers.get(name)
+        return (
+            [None if v in missing else v for v in values]
+            if missing
+            else values
+        )
+
     height = leading_blanks
     while n_rows is None or height < n_rows:
         if first:
@@ -402,19 +422,35 @@ def read_csv(
         for index, name in projection:
             data[name].append(row[index])
         height += 1
+        if typed and height % 2048 == 0:
+            for name, result in typed.items():
+                values = data[name]
+                if name not in errors:
+                    try:
+                        result.extend(
+                            _csv_column(
+                                apply_markers(name, values), declared[name]
+                            )
+                        )
+                    except (ValueError, TypeError, OverflowError) as error:
+                        # Keep parse errors first, then report conversion errors in column order.
+                        errors[name] = error
+                values.clear()
 
-    declared = dict(schema or {})
-    declared.update(schema_overrides or {})
     types = {}
     for name, values in data.items():
-        missing = markers.get(name)
-        if missing:
-            values = [None if value in missing else value for value in values]
+        if name in errors:
+            raise errors[name]
+        values = apply_markers(name, values)
         dtype = declared[name] if name in declared else _csv_type(values)
         if not _valid_dtype(dtype):
             raise ValueError(f"unknown type {dtype!r} for column {name!r}")
         types[name] = dtype
-        data[name] = _csv_column(values, dtype)
+        converted = _csv_column(values, dtype)
+        if typed.get(name):
+            typed[name].extend(converted)
+            converted = typed[name]
+        data[name] = converted
 
     # Conversion has already validated each column. Going through row
     # dictionaries here would transpose and validate the same data again.
