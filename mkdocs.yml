@@ -7,4 +7,5 @@ nav:
   - Overview: index.md
   - Usage: usage.md
   - API reference: api.md
+  - Lazy execution roadmap: lazy-roadmap.md
   - Notebook: https://jaheba.github.io/piko/notebook/

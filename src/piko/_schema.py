@@ -211,6 +211,11 @@ def _group_rows(key_data, height):
     if not key_data:
         return [list(range(height))] if height else []
 
+    return _group_indices(key_data, height).values()
+
+
+def _group_indices(key_data, height):
+    """Keep normalized keys so a later CSV batch can resume each group."""
     groups = {}
     for i, key in _enumerate_rows(_row_keys(key_data, height), height):
         group = groups.get(key)
@@ -218,7 +223,7 @@ def _group_rows(key_data, height):
             groups[key] = [i]
         else:
             group.append(i)
-    return groups.values()
+    return groups
 
 
 def _validate_filter_dtype(dtype: str) -> None:

@@ -1,14 +1,14 @@
 """Eager dataframes and grouped operations."""
 
 from datetime import datetime, timedelta
-from itertools import compress, repeat, zip_longest
+from itertools import repeat, zip_longest
 from math import isnan
 
 # Monty exposes iterable and iterator types through typing.
 from typing import Iterable, Iterator, Literal, cast  # noqa: UP035
 
 import piko
-from piko import _reshape, _time
+from piko import _execution, _reshape, _time
 from piko._concat import _concat_horizontal, concat
 from piko._construct import (
     _constructor_columns,
@@ -18,10 +18,14 @@ from piko._construct import (
 from piko._equality import _equal_columns
 from piko._eval import (
     _eager_column,
-    _filter_indices,
+)
+from piko._execution import (
+    _ColumnExpr,
+    _expression,
+    _ExpressionArg,
+    _expressions,
 )
 from piko._expr import (
-    _REDUCTIONS,
     _UNSET,
     Expr,
     _column,
@@ -49,7 +53,7 @@ from piko._join import (
     _membership_join_rows,
     _predicate_join_indices,
 )
-from piko._order import _extreme_indices, _sort_indices
+from piko._order import _extreme_indices
 from piko._positions import (
     _gather_positions,
     _gather_values,
@@ -79,12 +83,10 @@ from piko._schema import (
     _name,
     _row_keys,
     _scalar_type,
-    _validate_filter_dtype,
 )
 from piko._series import (
     Series,
     _broadcast_arithmetic,
-    _filter_mask,
     _indices,
     _series,
 )
@@ -92,7 +94,6 @@ from piko._stats import _distinct_mask
 from piko._vector import (
     _broadcast,
     _row_local,
-    _special,
     evaluate,
 )
 from piko.selectors import _expand
@@ -107,68 +108,10 @@ _DISPLAY_TYPES = {
 }
 
 
-_ColumnExpr = str | Expr
-_ExpressionArg = _ColumnExpr | list[_ColumnExpr] | tuple[_ColumnExpr, ...]
-_ProjectionColumn = _ColumnExpr | Series
-_ProjectionArg = (
-    _ProjectionColumn | list[_ProjectionColumn] | tuple[_ProjectionColumn, ...]
-)
-
-
-_Predicate = (
-    str | Expr | Series | bool | list[bool | None] | tuple[bool | None, ...]
-)
-_PredicateArg = (
-    _Predicate
-    | list[str | Expr | Series | bool]
-    | tuple[str | Expr | Series | bool, ...]
-)
 _SchemaEntry = str | tuple[str, str | None]
 _FrameSchema = (
     dict[str, str | None] | list[_SchemaEntry] | tuple[_SchemaEntry, ...]
 )
-
-
-def _expression(value: object) -> Expr:
-    if isinstance(value, str):
-        return _column(value)
-    if isinstance(value, Expr):
-        return value
-    raise TypeError("expected a column name or Piko expression")
-
-
-def _expressions(
-    args: tuple[_ExpressionArg, ...],
-    named: dict[str, Expr | Scalar] | None = None,
-) -> tuple[Expr, ...]:
-    single = args[0] if len(args) == 1 else None
-    positional = single if isinstance(single, (list, tuple)) else args
-    expressions = tuple(_expression(item) for item in positional)
-    if named:
-        expressions += tuple(
-            _into_expr(value).alias(name) for name, value in named.items()
-        )
-    return expressions
-
-
-def _projection_inputs(args, named):
-    # A materialized column must match the output height. It is not a literal.
-    positional = (
-        args[0]
-        if len(args) == 1 and isinstance(args[0], (list, tuple))
-        else args
-    )
-    inputs = [
-        value if isinstance(value, Series) else _expression(value)
-        for value in positional
-    ]
-    inputs.extend(
-        value.alias(name)
-        if isinstance(value, Series)
-        else _into_expr(value).alias(name)
-        for name, value in named.items()
-    )
-    return tuple(inputs)
 
 
 def _display_cell(value: Cell) -> str:
@@ -456,18 +399,13 @@ class DataFrame:
             columns[name] = columns[name] * height
         return _frame(columns, schema, height)
 
-    def select(
-        self, *columns: _ProjectionArg, **named_columns: Expr | Series | Scalar
-    ) -> DataFrame:
-        """Return the requested columns or expressions in the order given.
+    def lazy(self) -> piko.LazyFrame:
+        """Start a deferred query over this frame."""
+        from piko._lazy import LazyFrame
 
-        Pass column names or expressions individually or as a list or tuple.
-        An empty selection produces a frame with no rows or columns.
-        """
-        expressions = _projection_inputs(columns, named_columns)
-        if not expressions:
-            return DataFrame({})
-        return self._project(expressions, {}, {})
+        return LazyFrame(self)
+
+    select = _execution.select
 
     def _reduce_columns(self, op: str) -> DataFrame:
         expressions = [Expr(op, _column(name)) for name in self._columns]
@@ -592,19 +530,7 @@ class DataFrame:
         """Return one row with the variance of each numeric or Boolean column."""
         return self._numeric_summary("var", _ddof_arg(ddof))
 
-    def with_columns(
-        self, *columns: _ProjectionArg, **named_columns: Expr | Series | Scalar
-    ) -> DataFrame:
-        """Add or replace columns, with keyword arguments naming their results.
-
-        Every expression in a single call reads from the original frame.
-        """
-        return self._project(
-            _projection_inputs(columns, named_columns),
-            self._columns.copy(),
-            self._schema.copy(),
-            height=self._height,
-        )
+    with_columns = _execution.with_columns
 
     def _take(self, rows: list[int] | range) -> DataFrame:
         """Gather rows in the given index order while retaining the schema."""
@@ -621,68 +547,7 @@ class DataFrame:
         # A zero-column frame can still have rows.
         return _frame(columns, self._schema, len(range(self._height)[rows]))
 
-    def filter(
-        self, *predicates: _PredicateArg, **constraints: Scalar
-    ) -> DataFrame:
-        """Keep rows where every predicate is true in the original frame."""
-        tests = []
-        for predicate in predicates:
-            if isinstance(predicate, (list, tuple)) and any(
-                isinstance(value, (str, Expr, Series)) for value in predicate
-            ):
-                tests.extend(predicate)
-            else:
-                tests.append(predicate)
-        tests.extend(
-            _column(name).eq(value) for name, value in constraints.items()
-        )
-        if not tests:
-            return self._slice_rows(slice(None))
-        if len(tests) == 1 and isinstance(tests[0], (Series, list, tuple)):
-            mask = _filter_mask(tests[0], self._height)
-            if len(mask) == 1:
-                return self._slice_rows(slice(None if mask[0] else 0))
-            columns = {
-                name: list(compress(values, mask))
-                for name, values in self._columns.items()
-            }
-            return _frame(columns, self._schema, mask.count(True))
-
-        rows = self._predicate_indices(tests[0])
-        for predicate in tests[1:]:
-            # Evaluate all predicates against the input, including aggregates.
-            keep = set(self._predicate_indices(predicate))
-            rows = [row for row in rows if row in keep]
-        return self._take(rows)
-
-    def _predicate_indices(self, predicate):
-        if isinstance(predicate, str):
-            predicate = _column(predicate)
-        if isinstance(predicate, (Series, list, tuple)):
-            mask = _filter_mask(predicate, self._height)
-            if len(mask) == 1:
-                return range(self._height) if mask[0] else []
-            return list(compress(range(self._height), mask))
-        if isinstance(predicate, bool):
-            return range(self._height) if predicate else []
-        if not isinstance(predicate, Expr):
-            raise TypeError("filter expects a Piko expression or Boolean mask")
-        expanded = _expand(predicate, self._schema)
-        if len(expanded) != 1:
-            raise ValueError(
-                "a filter predicate must select exactly one expression"
-            )
-        predicate = expanded[0]
-        if _special(predicate) or _contains_op(predicate, _REDUCTIONS):
-            dtype, values, scalar = evaluate(
-                predicate, self._columns, self._schema, self._height
-            )
-            _validate_filter_dtype(dtype)
-            mask = _broadcast(values, scalar or len(values) == 1, self._height)
-            return [i for i, keep in enumerate(mask) if keep is True]
-        return _filter_indices(
-            predicate, self._columns, self._schema, self._height
-        )
+    filter = _execution.filter
 
     def _key_values(self, key):
         expr = _expression(key)
@@ -698,35 +563,7 @@ class DataFrame:
             for expr in _expand(source, self._schema)
         ]
 
-    def sort(
-        self,
-        by: _ExpressionArg,
-        *more_by: _ColumnExpr,
-        descending: bool | list[bool] | tuple[bool, ...] = False,
-        nulls_last: bool | list[bool] | tuple[bool, ...] = False,
-        maintain_order: bool = False,
-    ) -> DataFrame:
-        """Sort by the given column names, with the first name as the primary key.
-
-        The sort is stable. Direction and null placement can vary by key.
-        """
-        if not isinstance(maintain_order, bool):
-            raise TypeError("maintain_order must be a bool")
-        if isinstance(by, (list, tuple)):
-            if more_by:
-                raise TypeError(
-                    "pass sort keys as a single list or tuple, or individually"
-                )
-            columns = tuple(by)
-        else:
-            columns = (by, *more_by)
-        rows = _sort_indices(
-            list(range(self._height)),
-            self._sort_keys(columns),
-            descending,
-            nulls_last,
-        )
-        return self._take(rows)
+    sort = _execution.sort
 
     def top_k(self, k: int, *, by: _ExpressionArg, reverse=False) -> DataFrame:
         """Return up to k rows with the largest sort keys."""
@@ -746,11 +583,7 @@ class DataFrame:
             )
         )
 
-    def head(self, n: int = 5) -> DataFrame:
-        """Return up to the first `n` rows, where `n` is a non-negative integer."""
-        if type(n) is not int or n < 0:
-            raise ValueError("head expects a non-negative integer")
-        return self._slice_rows(slice(0, min(n, self._height)))
+    head = _execution.head
 
     def _names(self, args):
         result = []

@@ -147,3 +147,15 @@ def test_piko_in_monty(monty, module, name):
             f"import piko as pk\nfrom {module} import {name}\n{name}(pk)",
             mount=mounts,
         )
+
+
+def test_lazy_csv(monty):
+    pool, mounts = monty
+    with pool.checkout(limits={"max_memory": 22_000_000}) as session:
+        session.feed_run(
+            "from tests import test_lazy\n"
+            "test_lazy.test_streaming_totals()\n"
+            "test_lazy.test_typed_preview()\n"
+            "test_lazy.test_shared_reductions_across_batches()",
+            mount=mounts,
+        )

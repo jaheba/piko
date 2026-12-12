@@ -296,27 +296,57 @@ def _reduce(
             count += 1
     if op == "mean":
         return total / count if count else None
-    if type(total) is int:
-        return _check_int(total)
-    return total
+    return _check_int(total) if type(total) is int else total
 
 
-def _int_column_reduction(op: str, name: str) -> _Reader:
-    """Reduce a plain integer column without calling a reader for every row."""
+def _column_reduction(op, name, dtype, *, partial=False):
+    """Compile a whole-group reader or resume it from a previous batch."""
+    if op == "len":
+        return lambda columns, rows, total=0: total + len(rows)
+
+    if op == "count":
+
+        def count_values(columns, rows, total=0):
+            values = columns[name]
+            for row in rows:
+                if values[row] is not None:
+                    total += 1
+            return total
+
+        return count_values
+
+    initial = 0.0 if dtype == "Float64" else 0
     if op == "sum":
 
-        def sum_column(columns: Columns, rows: int | _Rows) -> int:
-            values = cast("list[int | None]", columns[name])
-            total = 0
-            for row in cast("_Rows", rows):
+        def sum_values(columns, rows, total=initial):
+            values = columns[name]
+            for row in rows:
                 value = values[row]
                 if value is not None:
                     total += value
-            # Intermediate sums can exceed Int64 before later values cancel out.
-            return _check_int(total)
+            # A later batch can bring a running sum back into Int64 range.
+            return (
+                total if partial or dtype == "Float64" else _check_int(total)
+            )
 
-        return sum_column
+        return sum_values
 
+    def mean_values(columns, rows, state=(initial, 0)):
+        total, count = state
+        values = columns[name]
+        for row in rows:
+            value = values[row]
+            if value is not None:
+                total += value
+                count += 1
+        if partial:
+            return total, count
+        return total / count if count else None
+
+    return mean_values
+
+
+def _int_column_extremum(op: str, name: str) -> _Reader:
     extremum = min if op == "min" else max
 
     def read_extremum(columns: Columns, rows: int | _Rows) -> int | None:
@@ -592,19 +622,25 @@ def _compile(
         if not grouped:
             raise ValueError(f"{op}() requires select() or group_by().agg()")
         if op == "len":
-            return "Int64", lambda columns, rows: len(cast("_Rows", rows))
+            return "Int64", _column_reduction(op, None, None)
         if op in ("median", "quantile"):
             return _compile_quantile(expr, schema)
         operand = cast(Expr, args[0])
         dtype, read = _compile(operand, schema)
-        if (
-            dtype == "Int64"
-            and operand._op == "col"
-            and op in ("sum", "min", "max")
-        ):
-            return dtype, _int_column_reduction(
-                op, cast(str, operand._args[0])
-            )
+        if operand._op == "col":
+            name = cast(str, operand._args[0])
+            if dtype == "Int64" and op in ("min", "max"):
+                return dtype, _int_column_extremum(op, name)
+            if op == "count" or (
+                op in ("sum", "mean")
+                and (dtype in _NUMERIC or dtype == "Boolean")
+            ):
+                result_type = (
+                    "Float64"
+                    if op == "mean" or (op == "sum" and dtype == "Float64")
+                    else "Int64"
+                )
+                return result_type, _column_reduction(op, name, dtype)
         scalar = not _contains_op(operand, ("col",))
 
         def operand_rows(rows: int | _Rows) -> _Rows:

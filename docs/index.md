@@ -25,6 +25,7 @@ files with `pk.read_csv("data/iris.csv")` after `import piko as pk`.
 
 - [Usage guide](usage.md) for running Piko on CPython and in Monty.
 - [API reference](api.md) for supported types, expressions, and dataframe methods.
+- [Lazy execution roadmap](lazy-roadmap.md) for measurements and planned optimizations.
 
 The notebook uses an adapted version of Michael Brown’s
 [Dow Jones Index dataset](https://archive.ics.uci.edu/dataset/312/dow%2Bjones%2Bindex)

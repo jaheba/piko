@@ -25,6 +25,8 @@ from piko._group import GroupBy as GroupBy
 from piko._io import read_csv as read_csv
 from piko._io import read_json as read_json
 from piko._io import read_ndjson as read_ndjson
+from piko._lazy import LazyFrame as LazyFrame
+from piko._lazy import scan_csv as scan_csv
 from piko._schema import Boolean as Boolean
 from piko._schema import Date as Date
 from piko._schema import Datetime as Datetime
@@ -51,6 +53,7 @@ __all__ = [
     "Float64",
     "GroupBy",
     "Int64",
+    "LazyFrame",
     "List",
     "Null",
     "Selector",
@@ -76,6 +79,7 @@ __all__ = [
     "read_csv",
     "read_json",
     "read_ndjson",
+    "scan_csv",
     "selectors",
     "struct",
     "sum_horizontal",

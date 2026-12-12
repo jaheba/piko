@@ -5,7 +5,7 @@
 [![Tests on main](https://github.com/jaheba/piko/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/jaheba/piko/actions/workflows/tests.yml?query=branch%3Amain)
 [![Documentation](https://img.shields.io/badge/docs-API_reference-blue)](https://jaheba.github.io/piko/api/)
 
-Piko is a zero-dependency pure-Python dataframe library. It implements a subset of the [Polars](https://docs.pola.rs/) eager API and targets sandboxed environments like [Monty](https://github.com/pydantic/monty).
+Piko is a zero-dependency pure-Python dataframe library. It implements a subset of the [Polars](https://docs.pola.rs/) eager and lazy APIs and targets sandboxed environments like [Monty](https://github.com/pydantic/monty).
 
 ## Example
 
@@ -35,6 +35,10 @@ assert revenue.to_dicts() == [
     {"country": "DE", "revenue_cents": 900},
 ]
 ```
+
+Use `orders.lazy()` to defer a query or `pk.scan_csv(path)` to defer reading a file.
+Call `collect()` to get a dataframe. With declared column types, Piko can
+[stream grouped CSV totals](docs/api.md#lazy-queries) in batches.
 
 ## Dataframe operations
 

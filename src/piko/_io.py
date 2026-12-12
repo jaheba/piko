@@ -327,12 +327,40 @@ def read_csv(
     n_rows=None,
 ):
     """Read UTF-8 CSV from a path, bytes, or a readable stream."""
+    return _read_csv(
+        source,
+        has_header=has_header,
+        separator=separator,
+        schema=schema,
+        schema_overrides=schema_overrides,
+        columns=columns,
+        null_values=null_values,
+        n_rows=n_rows,
+    )
+
+
+def _read_csv(
+    source,
+    *,
+    has_header=True,
+    separator=",",
+    schema=None,
+    schema_overrides=None,
+    columns=None,
+    null_values=None,
+    n_rows=None,
+    sink=None,
+    limit=None,
+):
+    """Deliver typed batches to a lazy query or return a materialized frame."""
     from piko._frame import _frame
 
     if isinstance(source, (str, Path)) or hasattr(source, "__fspath__"):
         with Path(source).open("rb") as stream:
-            return read_csv(
+            return _read_csv(
                 stream,
+                sink=sink,
+                limit=limit,
                 has_header=has_header,
                 separator=separator,
                 schema=schema,
@@ -385,6 +413,17 @@ def read_csv(
     declared = dict(schema or {})
     declared.update(schema_overrides or {})
     data = {name: [None] * leading_blanks for _, name in projection}
+    if limit is not None:
+        if not data or any(
+            name not in declared or not _valid_dtype(declared[name])
+            for name in data
+        ):
+            # Inference needs the full source, including rows after head().
+            sink = None
+            limit = None
+        elif sink is None or limit == 0:
+            n_rows = limit
+            sink = None
     # Convert known non-text columns in batches so raw strings do not pile up.
     typed = {
         name: []
@@ -403,6 +442,20 @@ def read_csv(
             else values
         )
 
+    def emit_batch():
+        types = {name: declared[name] for name in data}
+        batch = {
+            name: _csv_column(apply_markers(name, values), types[name])
+            for name, values in data.items()
+        }
+        sink.consume(_frame(batch, types, len(data[projection[0][1]])))
+        for name in data:
+            data[name] = []
+
+    # At most one match per input row. Shrink the batch near the limit
+    # so malformed records beyond the requested prefix stay unread.
+    batch_size = 2048 if limit is None else min(2048, limit)
+    pending = 0
     height = leading_blanks
     while n_rows is None or height < n_rows:
         if first:
@@ -422,7 +475,16 @@ def read_csv(
         for index, name in projection:
             data[name].append(row[index])
         height += 1
-        if typed and height % 2048 == 0:
+        if sink is not None:
+            pending += 1
+            if pending == batch_size:
+                emit_batch()
+                pending = 0
+                if limit is not None:
+                    if not sink.remaining:
+                        return None
+                    batch_size = min(2048, sink.remaining)
+        elif typed and height % 2048 == 0:
             for name, result in typed.items():
                 values = data[name]
                 if name not in errors:
@@ -436,6 +498,11 @@ def read_csv(
                         # Keep parse errors first, then report conversion errors in column order.
                         errors[name] = error
                 values.clear()
+
+    if sink is not None:
+        if not height or pending:
+            emit_batch()
+        return None
 
     types = {}
     for name, values in data.items():

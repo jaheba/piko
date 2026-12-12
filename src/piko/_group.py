@@ -3,6 +3,12 @@
 from collections import Counter, deque
 
 from piko._eval import _compile_group, _Reader
+from piko._execution import (
+    _ColumnExpr,
+    _expression,
+    _ExpressionArg,
+    _expressions,
+)
 from piko._expr import (
     _REDUCTIONS,
     Expr,
@@ -14,14 +20,7 @@ from piko._expr import (
     _QuantileMethod,
     _validate_group_quantiles,
 )
-from piko._frame import (
-    DataFrame,
-    _ColumnExpr,
-    _expression,
-    _ExpressionArg,
-    _expressions,
-    _frame,
-)
+from piko._frame import DataFrame, _frame
 from piko._schema import (
     _DIRECT_KEY_TYPES,
     Int64,

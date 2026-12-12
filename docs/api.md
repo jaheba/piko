@@ -570,6 +570,58 @@ can scan one left row at a time and retain only matches. Predicates that depend
 on the full input, such as reductions and shifts, evaluate over the cross
 product. Ordinary equality joins use a key index.
 
+### Lazy queries
+
+`frame.lazy()` and `pk.scan_csv(source, *, has_header=True, separator=",",
+schema=None, schema_overrides=None, null_values=None, n_rows=None)` return a
+`LazyFrame`. The source can be a path or UTF-8 bytes. Each `collect()` runs
+the query again and returns a dataframe. A path is reopened each time.
+Use `explain()` to inspect the plan without reading the file.
+
+```python
+orders = b"country,status,cents\nDE,paid,900\nGB,void,200\nDE,paid,300\n"
+query = (
+    pk.scan_csv(orders, schema_overrides={
+        "country": pk.String, "status": pk.String, "cents": pk.Int64,
+    })
+    .filter(pk.col("status") == "paid")
+    .group_by("country")
+    .agg(revenue=pk.col("cents").sum())
+    .sort("revenue", descending=True)
+    .head(10)
+)
+assert query.collect().rows() == [("DE", 1200)]
+```
+
+Piko supports a subset of the Polars lazy API. Chain `filter`, `select`,
+`with_columns`, `group_by(...).agg(...)`, `sort`, and `head` with their
+eager arguments. Groups keep first-seen order. A CSV scan can skip storing
+and converting unused columns when a simple selection or aggregation
+identifies the inputs. CSV syntax and row width are checked on parsed records.
+
+For a typed CSV scan, `head(n)` can stop parsing after the first `n` rows
+(`ROW LIMIT`) or the first `n` matches after simple row-wise filters
+(`MATCH LIMIT`). Simple selections can precede the limit. The source
+`n_rows` cap still counts input rows, including rejected rows. Records
+beyond the stopping point are never parsed, so errors there go unreported.
+Use a full read to validate the entire file.
+
+Declare all required columns using `schema` or `schema_overrides`.
+`IF FULLY TYPED` means the reader checks coverage against the header at
+collection time. Headerless previews require a full schema for early stopping.
+If a required type must be inferred, or a sort, aggregate or window precedes
+the preview, Piko keeps the full input available to that operation.
+
+`STREAM THROUGH AGG` in the plan means the reader processes up to 2,048
+rows at a time and retains totals per group. Declare all required input
+types using `schema` or `schema_overrides`. For headerless data, supply
+`schema`. The streaming path accepts simple row-wise filters and selections
+followed by grouping on column names with direct column `sum()`, `mean()`,
+`count()`, or `pk.len()`. Operations after grouping run on the result.
+Queries requiring type inference, a sort before grouping, or other unsupported
+streaming operations materialize the input and use eager evaluation.
+An in-memory frame already holds its data, so `lazy()` only defers operations.
+
 ### Text input and output
 
 `pk.read_csv(source, *, has_header=True, separator=",", schema=None,
