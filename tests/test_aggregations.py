@@ -33,6 +33,25 @@ def test_horizontal_extrema_coalesce_and_boolean_flags(pk):
     ).schema == {"number": pk.Int64, "max": pk.Int64}
 
 
+def test_horizontal_extrema_promote_winning_integer_values(pk):
+    f = pk.DataFrame(
+        {
+            "n": [2**53 + 1, None, 2, None],
+            "x": [float(2**53), -0.5, None, None],
+        }
+    )
+    result = f.select(
+        low=pk.min_horizontal("n", "x"), high=pk.max_horizontal("n", "x")
+    )
+    assert result.schema == {"low": pk.Float64, "high": pk.Float64}
+    assert result.rows() == [
+        (float(2**53), float(2**53)),
+        (-0.5, -0.5),
+        (2.0, 2.0),
+        (None, None),
+    ]
+
+
 def test_conditional_chains_and_text_composition(pk):
     frame = pk.DataFrame(
         {

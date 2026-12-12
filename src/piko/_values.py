@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime, timedelta
+from itertools import zip_longest
 from math import isnan
 
 from piko._expr import _HORIZONTAL, _output_name
@@ -13,6 +14,7 @@ from piko._schema import (
     _cell_key,
     _check_int,
     _common,
+    _datetime_key,
     _is_list,
     _is_struct,
     _list_contains,
@@ -170,7 +172,7 @@ def _horizontal_boolean(op, types, arrays):
 
     decisive = op == "any_horizontal"
     result = []
-    for row in zip(*arrays):
+    for row in zip_longest(*arrays):
         # A true value resolves OR and a false value resolves AND, even with nulls.
         if any(value is not None and bool(value) == decisive for value in row):
             result.append(decisive)
@@ -185,17 +187,18 @@ def _horizontal_extreme(op, types, arrays):
     output = _common(types)
     choose = min if op == "min_horizontal" else max
 
+    key = _datetime_key if output == "Datetime" else None
+    promote = any(dtype not in (output, "Null") for dtype in types)
     result = []
-    for row in zip(*arrays):
-        observed = [
-            _promote_cell(value, output) for value in row if value is not None
-        ]
+    for row in zip_longest(*arrays):
+        observed = [value for value in row if value is not None]
         if output == "Float64":
             # Keep NaN only when no ordered value is available.
             observed = [
                 value for value in observed if not isnan(value)
             ] or observed
-        result.append(choose(observed, key=_order_key, default=None))
+        best = choose(observed, key=key, default=None)
+        result.append(_promote_cell(best, output) if promote else best)
     return output, result
 
 
@@ -216,7 +219,7 @@ def _horizontal_values(op, types, arrays, options):
             else separator.join(
                 _text_value(value) for value in row if value is not None
             )
-            for row in zip(*arrays)
+            for row in zip_longest(*arrays)
         ]
 
     ignore_nulls = options
@@ -245,7 +248,7 @@ def _horizontal_values(op, types, arrays, options):
             output = "Int64"
 
     result = []
-    for row in zip(*arrays):
+    for row in zip_longest(*arrays):
         if output == "Null" or (not ignore_nulls and None in row):
             value = None
         else:
