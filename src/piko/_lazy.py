@@ -60,6 +60,19 @@ class LazyFrame:
         return self._append("sort", (by, *more_by), options)
 
     def head(self, n=5) -> LazyFrame:
+        # Only adjacent steps can fuse. Leave invalid limits to eager validation.
+        if (
+            type(n) is int
+            and n >= 0
+            and self._steps
+            and self._steps[-1][0] == "sort"
+        ):
+            _, keys, options = self._steps[-1]
+            return LazyFrame(
+                self._source,
+                self._options,
+                (*self._steps[:-1], ("_sort_prefix", (n, *keys), options)),
+            )
         return self._append("head", (n,), {})
 
     def group_by(
@@ -89,7 +102,11 @@ class LazyFrame:
                 lines.append(f"{kind} {limit}{condition}")
             elif end:
                 lines.append("STREAM THROUGH AGG")
-        return "\n".join(lines + [op.upper() for op, _, _ in self._steps])
+        for op, args, _ in self._steps:
+            lines.append(
+                f"TOP_K {args[0]}" if op == "_sort_prefix" else op.upper()
+            )
+        return "\n".join(lines)
 
     def collect(self) -> DataFrame:
         """Execute the plan with fresh state on every call."""

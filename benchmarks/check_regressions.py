@@ -48,16 +48,23 @@ def check_window_scaling():
 def check_top_k_memory():
     n = 100_000
     frame = pk.DataFrame({"v": [(i * 37) % n for i in range(n)]})
-    tracemalloc.start()
-    try:
-        top = frame.top_k(10, by="v")
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert top["v"].to_list() == list(range(n - 1, n - 11, -1))
-    print(f"Top ten of {n:,} rows used {peak:,} bytes at peak")
-    # A full row-index list alone would need at least one pointer per row.
-    assert peak < 4 * n, "top_k allocated indices for the whole table"
+    for name, run in (
+        ("top_k", lambda: frame.top_k(10, by="v")),
+        (
+            "lazy sort/head",
+            lambda: frame.lazy().sort("v", descending=True).head(10).collect(),
+        ),
+    ):
+        tracemalloc.start()
+        try:
+            top = run()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert top["v"].to_list() == list(range(n - 1, n - 11, -1))
+        print(f"{name} on {n:,} rows used {peak:,} bytes at peak")
+        # A full row-index list alone would need at least one pointer per row.
+        assert peak < 4 * n, f"{name} allocated indices for the whole table"
 
 
 def check_predicate_join_scaling():

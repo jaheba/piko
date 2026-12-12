@@ -25,3 +25,20 @@ def test_lazy_preview(pk):
     assert query.filter(pk.col("flag") == 1).select("n").head(
         2
     ).collect().rows() == [(2,), (3,)]
+
+
+def test_lazy_sort_prefix(pk):
+    frame = pk.DataFrame(
+        {
+            "id": [0, 1, 2, 3, 4],
+            "x": [2, None, 2, 1, None],
+            "y": [3, 1, 3, None, 2],
+        }
+    )
+    options = {
+        "descending": [True, False],
+        "nulls_last": [False, True],
+        "maintain_order": True,
+    }
+    result = frame.lazy().sort(["x", "y"], **options).head(3).collect()
+    assert result.rows() == [(1, None, 1), (4, None, 2), (0, 2, 3)]

@@ -156,6 +156,7 @@ def test_lazy_csv(monty):
             "from tests import test_lazy\n"
             "test_lazy.test_streaming_totals()\n"
             "test_lazy.test_typed_preview()\n"
-            "test_lazy.test_shared_reductions_across_batches()",
+            "test_lazy.test_shared_reductions_across_batches()\n"
+            "test_lazy.test_lazy_sort_prefix()",
             mount=mounts,
         )

@@ -564,6 +564,7 @@ class DataFrame:
         ]
 
     sort = _execution.sort
+    _sort_prefix = _execution._sort_prefix
 
     def top_k(self, k: int, *, by: _ExpressionArg, reverse=False) -> DataFrame:
         """Return up to k rows with the largest sort keys."""

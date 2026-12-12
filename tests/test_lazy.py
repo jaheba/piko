@@ -261,3 +261,80 @@ def test_shared_reductions_across_batches():
             ("b", 3, 4.0, 4.0, 1, 1, 1.0, 1),
         ]
     )
+
+
+def test_lazy_sort_prefix():
+    rows = range(4100)
+    frame = pk.DataFrame(
+        {
+            "id": rows,
+            "score": [None if i % 7 == 0 else i % 13 for i in rows],
+            "tie": [None if i % 11 == 0 else i % 3 for i in rows],
+        }
+    )
+    for directions, placements in (
+        (False, False),
+        (True, True),
+        ([True, False], [False, True]),
+        ([False, True], [True, False]),
+    ):
+        options = {
+            "descending": directions,
+            "nulls_last": placements,
+            "maintain_order": True,
+        }
+        sorted_frame = frame.sort("score", pk.col("tie") * 2, **options)
+        plan = frame.lazy().sort("score", pk.col("tie") * 2, **options)
+        for k in (0, 1, 37, 4100, 5000):
+            query = plan.head(k)
+            assert f"TOP_K {k}" in query.explain()
+            assert query.collect().equals(sorted_frame.head(k))
+        assert plan.collect().equals(sorted_frame)
+    # Sorting must consider the entire source, including the last record.
+    source = pk.scan_csv(b"n\n1\n3\n2\n9\n", schema={"n": pk.Int64})
+    assert source.sort("n", descending=True).head(1).collect().rows() == [(9,)]
+    separated = source.sort("n").filter(pk.col("n").gt(1)).head(1)
+    assert "TOP_K" not in separated.explain()
+    assert separated.collect().rows() == [(2,)]
+
+
+def test_lazy_sort_prefix_validation():
+    import pytest
+
+    frame = pk.DataFrame({"n": [1, 2]})
+    for k in (-1, True):
+        with pytest.raises(ValueError, match="head"):
+            frame.lazy().sort("n").head(k).collect()
+    for options, error in [
+        ({"descending": [True, False]}, ValueError),
+        ({"nulls_last": 1}, TypeError),
+        ({"maintain_order": None}, TypeError),
+    ]:
+        with pytest.raises(error):
+            frame.lazy().sort("n", **options).head(0).collect()
+    with pytest.raises(ValueError, match="unknown column"):
+        frame.lazy().sort("missing").head(0).collect()
+    empty = frame.head(0)
+    assert empty.lazy().sort("n").head(5).collect().equals(empty)
+
+
+def test_lazy_sort_prefix_nan_and_ties(monkeypatch):
+    values = [float("nan"), None, 0.0, 1.0, -1.0] * 650
+    frame = pk.DataFrame({"x": values, "id": range(len(values))})
+    expected = frame.sort("x", descending=True, nulls_last=True).head(12)
+    taken = []
+    take = pk.DataFrame._take
+
+    def track(self, rows):
+        taken.append(len(rows))
+        return take(self, rows)
+
+    monkeypatch.setattr(pk.DataFrame, "_take", track)
+    result = (
+        frame.lazy()
+        .sort("x", descending=True, nulls_last=True)
+        .head(12)
+        .collect()
+    )
+    assert result["id"].to_list() == expected["id"].to_list()
+    assert taken == [12]

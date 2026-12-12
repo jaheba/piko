@@ -115,15 +115,38 @@ high-cardinality cases separately because state grows with group count.
 
 ## 3. Optimize across operations
 
+### Stable top-k (implemented)
+
+Adjacent lazy `sort(...).head(k)` uses the same batched ranking as eager
+`top_k` with the original sort options. The following in-memory timings
+are medians in milliseconds for 100,000 rows, excluding input creation.
+The lazy column includes plan construction and collection.
+
+| Runtime | k | Full sort and head | Eager top_k | Lazy sort and head |
+| --- | ---: | ---: | ---: | ---: |
+| CPython | 10 | 12.75 | 6.70 | 6.59 |
+| CPython | 1,000 | 12.47 | 9.00 | 8.88 |
+| CPython | 50,000 | 13.06 | 11.63 | 11.70 |
+| Monty 1.7.0 | 10 | 18.84 | 10.68 | 10.72 |
+| Monty 1.7.0 | 1,000 | 18.85 | 12.28 | 12.26 |
+| Monty 1.7.0 | 50,000 | 19.61 | 15.44 | 15.68 |
+
+Run `uv run --locked --with pydantic-monty==1.7.0 python benchmarks/top_k.py`.
+The benchmark rotates execution order over nine rounds and checks results
+against the full sort. Scores are random integers with ties and no nulls.
+For k = 10, peak CPython allocations measured by tracemalloc were 6,395,424
+bytes for the full sort, 57,928 for eager top-k and 58,192 for lazy execution.
+Computed keys and CSV inputs can require additional memory.
+
+### Further rewrites
+
 - Trace required columns backward through aliases and `with_columns`.
   Move filters earlier only when their inputs and observable results are
   unchanged. Apply safe rewrites to in-memory plans too.
-- Evaluate bounded top-k for `sort(...).head(k)`. Preserve stable ties,
-  null placement and sort direction. Show each rewrite in `explain()`.
 
 **Acceptance** — Compare against eager results and schemas on both runtimes
 and add Polars comparisons for shared behavior. Benchmark wide computed
-frames and top-k queries with small and large inputs before enabling rewrites.
+frames with small and large inputs before enabling rewrites.
 
 ## 4. Expand coverage based on workloads
 

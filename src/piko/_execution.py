@@ -5,7 +5,7 @@ from itertools import compress
 import piko
 from piko._eval import _filter_indices
 from piko._expr import _REDUCTIONS, Expr, _column, _contains_op, _into_expr
-from piko._order import _sort_indices
+from piko._order import _first_indices, _sort_indices, _sort_passes
 from piko._schema import Scalar, _validate_filter_dtype
 from piko._series import Series, _filter_mask
 from piko._vector import _broadcast, _special, evaluate
@@ -183,6 +183,27 @@ def sort(
 
     The sort is stable. Direction and null placement can vary by key.
     """
+    keys = _sort_inputs(self, by, more_by, maintain_order)
+    return self._take(
+        _sort_indices(list(range(self._height)), keys, descending, nulls_last)
+    )
+
+
+def _sort_prefix(
+    frame,
+    k,
+    by,
+    *more_by,
+    descending=False,
+    nulls_last=False,
+    maintain_order=False,
+):
+    keys = _sort_inputs(frame, by, more_by, maintain_order)
+    passes = _sort_passes(keys, descending, nulls_last)
+    return frame._take(_first_indices(frame._height, passes, k))
+
+
+def _sort_inputs(frame, by, more_by, maintain_order):
     if not isinstance(maintain_order, bool):
         raise TypeError("maintain_order must be a bool")
     if isinstance(by, (list, tuple)):
@@ -193,13 +214,7 @@ def sort(
         columns = tuple(by)
     else:
         columns = (by, *more_by)
-    rows = _sort_indices(
-        list(range(self._height)),
-        self._sort_keys(columns),
-        descending,
-        nulls_last,
-    )
-    return self._take(rows)
+    return frame._sort_keys(columns)
 
 
 def head(self: piko.DataFrame, n: int = 5) -> piko.DataFrame:

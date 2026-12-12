@@ -118,9 +118,15 @@ def _extreme_indices(size, keys, k, top, reverse=False):
 
     # Null keys are least preferred on both ends. Stable sorting resolves ties.
     descending = tuple(top != flag for flag in flags)
+    return _first_indices(size, _sort_passes(keys, descending, True), k)
+
+
+def _first_indices(size, passes, k):
+    """Select a stable sorted prefix with the caller's null placement."""
+    if not k or not size:
+        return []
     # Once k earlier rows outrank a row, later batches cannot bring it back.
     # Place survivors first so ties retain their original order across batches.
-    passes = _sort_passes(keys, descending, True)
     # Keep survivors a small fraction of each batch to limit repeated sorting.
     batch = max(1024, 16 * k)
     winners = []

@@ -620,7 +620,14 @@ followed by grouping on column names with direct column `sum()`, `mean()`,
 `count()`, or `pk.len()`. Operations after grouping run on the result.
 Queries requiring type inference, a sort before grouping, or other unsupported
 streaming operations materialize the input and use eager evaluation.
-An in-memory frame already holds its data, so `lazy()` only defers operations.
+When `head(k)` immediately follows `sort(...)`, the lazy plan shows
+`TOP_K k`. Piko ranks row indices in batches and gathers only the requested
+rows. It preserves stable ties, computed keys, per-key directions and
+`sort`'s null placement. For example, `frame.lazy().sort("score",
+descending=True).head(10).collect()` keeps nulls first by default.
+Use `nulls_last=True` to match eager `top_k(10, by="score")`.
+A CSV sort still reads the entire input because later rows can outrank
+earlier ones. Large limits can fit the whole input in one sorting batch.
 
 ### Text input and output
 
