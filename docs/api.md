@@ -643,13 +643,20 @@ q = a.join(b, on="id").select("value_right")
 assert q.collect().rows() == [(20,)]
 ```
 
-This rewrite needs both schemas before execution. Use `schema=` for CSV
-branches. Partial declarations, computed join keys, cross joins and nested
-right branches use the original join inputs. Semi and anti joins can discard
-the right payload even without a final selection. The planner checks for
-name collisions before pruning. Unused CSV fields can skip conversion, so
-errors in those values may go unreported. Join key uniqueness is still
-checked against the data when requested.
+With `schema=`, Piko knows each CSV column name when planning. For
+headered CSV scans with partial or inferred types, `explain()` can show
+`PROJECT AT COLLECTION USING CSV HEADERS`. Each `collect()` or
+`collect_schema()` reads the current headers before reopening the inputs
+to read the required fields. Only filters may precede the join on a branch
+that needs this header check. Headerless inputs need a complete schema
+for this optimization.
+
+Computed join keys, cross joins and nested right branches use the original
+join inputs. Semi and anti joins can discard the right payload even without
+a final selection. Piko checks for name collisions before pruning. Unused
+CSV fields can skip inference and conversion, so errors in those values may
+go unreported. Piko checks the actual key types after inference and validates
+key uniqueness against the data when requested.
 
 A selection with explicit window expressions can also narrow a scan to its
 value, partition and ordering columns. Windows still see all input rows.

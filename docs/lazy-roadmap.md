@@ -308,10 +308,29 @@ updating group state takes up more of the total time.
 | Monty 64 MB | 17 | 89.51 | 73.46 | 56.77 |
 | Monty 64 MB | 15,000 | 97.77 | 81.38 | 76.86 |
 
+### Join projection with partial schemas (implemented)
+
+The same wide join now resolves column names from CSV headers at collection
+time. This adds a header read per undeclared branch and avoids inferring
+the 22 unused columns on each side. The query checks for suffix collisions
+on the complete headers and validates key types after inference.
+
+These additional cases in `benchmarks/lazy_workloads.py` report one run
+of five measured rounds after warmup, in milliseconds. The key-only case
+declares `id` on both inputs. In the inferred case neither input declares
+any types.
+
+| Runtime | Declared types | Eager | Tuned eager | Lazy |
+| --- | --- | ---: | ---: | ---: |
+| CPython | Key only | 121.10 | 23.09 | 23.48 |
+| CPython | None | 123.74 | 25.44 | 25.86 |
+| Monty 22 MB | Key only | Exceeded | 85.33 | 85.29 |
+| Monty 22 MB | None | Exceeded | 97.32 | 98.46 |
+| Monty 64 MB | Key only | 540.07 | 84.61 | 85.64 |
+| Monty 64 MB | None | 553.35 | 97.77 | 98.91 |
+
 ## Next steps
 
-- Resolve join columns from CSV headers at collection time when only
-  partial types are declared. Keep `explain()` free of file access.
 - Investigate reusing parsed numeric values during inference. Preserve
   mixed-type fallback and integers that would lose precision as floats.
 - Measure bounded shifts in input order separately from windows that

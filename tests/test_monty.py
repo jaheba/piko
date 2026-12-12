@@ -167,6 +167,7 @@ def test_piko_in_monty(monty, module, name):
         "test_streaming_endpoints_and_extrema",
         "test_lazy_join_schema",
         "test_join_projection",
+        "test_join_projection_from_headers",
         "test_membership_join_reads_only_right_keys",
         "test_window_projected_inputs",
         "test_join_projection_fallbacks",

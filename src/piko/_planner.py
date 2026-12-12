@@ -7,14 +7,23 @@ from piko._schema import _valid_dtype
 from piko._vector import _referenced_columns
 
 
-def _plan(steps, source, options):
-    """Return executable steps, input columns, streaming end and read limit."""
+def _plan(steps, source, options, *, read_headers=False):
+    """Plan without I/O first. Only collection can resolve CSV header dependencies."""
     schema = _source_schema(source, options)
-    if options is None or options["schema"] is not None:
-        for i, (op, _, _) in enumerate(steps):
-            if op == "join":
-                steps = _project_join(steps, i, schema)
-                break
+    deferred = False
+    for i, (op, _, _) in enumerate(steps):
+        if op == "join":
+            projected = _project_join(steps, i, source, options, read_headers)
+            if projected is None:
+                deferred = True
+            else:
+                steps = projected
+            break
+    return _input_plan(steps, schema, options), deferred
+
+
+def _input_plan(steps, schema, options):
+    """Return executable steps, input columns, streaming end and read limit."""
     steps = _optimize(steps, schema)
     if options is not None:
         return steps, *_scan(steps, options, schema)
@@ -50,12 +59,19 @@ def _window_inputs(expressions):
     return _referenced_columns(expressions)
 
 
-def _branch_schema(schema, steps):
-    """Resolve a branch without opening a file or executing a nested join."""
-    from piko._frame import _frame
+def _needs_header(options):
+    return options is not None and options["schema"] is None
 
-    if any(op == "join" for op, _, _ in steps):
-        return None
+
+def _branch_schema(source, options, steps):
+    """Resolve names without inferring data types for discarded columns."""
+    from piko._frame import _frame
+    from piko._io import _read_csv
+
+    if _needs_header(options):
+        # Only filters can precede this scan. They leave its names unchanged.
+        return _read_csv(source, schema_only=True, **{**options, "n_rows": 0})
+    schema = _source_schema(source, options)
     empty = _frame({name: [] for name in schema}, schema, 0)
     return execute(empty, steps, schema_only=True)
 
@@ -78,11 +94,9 @@ def _join_inputs(steps):
     return None
 
 
-def _project_join(steps, i, schema):
+def _project_join(steps, i, source, scan_options, read_headers):
     """Push explicit output dependencies into both sides of a named-key join."""
     _, (right,), options = steps[i]
-    if right._options is not None and right._options["schema"] is None:
-        return steps
     needed = _join_inputs(steps[i + 1 :])
     membership = options["how"] in ("semi", "anti")
     if needed is None and not membership:
@@ -98,25 +112,54 @@ def _project_join(steps, i, schema):
             return steps
         keys.append({expr._args[0] for expr in exprs})
     left_keys, right_keys = keys
-    left = _branch_schema(schema, steps[:i])
-    other = _branch_schema(
-        _source_schema(right._source, right._options), right._steps
+    branches = (
+        (source, scan_options, steps[:i]),
+        (right._source, right._options, right._steps),
     )
-    if left is None or other is None:
-        return steps
+    dynamic = False
+    for _, scan, prefix in branches:
+        if _needs_header(scan):
+            if not scan["has_header"] or any(
+                op != "filter" for op, _, _ in prefix
+            ):
+                return steps
+            dynamic = True
+        elif any(op == "join" for op, _, _ in prefix):
+            return steps
+    if dynamic and not read_headers:
+        return None
 
-    # Check types, key options and collisions against the unpruned schemas.
-    # In particular, pruning must not make an invalid output name valid.
-    joined = left.join(other, **options)
+    left, other = (_branch_schema(*branch) for branch in branches)
+    how = options["how"]
+    merge = options["coalesce"]
+    if merge is None:
+        merge = how != "full"
+    if dynamic:
+        # Headers establish names and collisions, not key types. The real
+        # join checks key types and uniqueness after reading selected fields.
+        if not left_keys.issubset(left.columns) or not right_keys.issubset(
+            other.columns
+        ):
+            return steps
+        joined = (
+            left
+            if membership
+            else left._joined(
+                other,
+                [],
+                [],
+                left_keys if merge and how == "right" else (),
+                right_keys if merge and how != "right" else (),
+                options["suffix"],
+            )
+        )
+    else:
+        joined = left.join(other, **options)
     if needed is None:
         # Membership joins never expose the right payload.
         needed = left._schema
     if any(name not in joined._schema for name in needed):
         return steps
-    how = options["how"]
-    merge = options["coalesce"]
-    if merge is None:
-        merge = how != "full"
     visible = set(left.columns)
     if how == "right" and merge:
         visible -= left_keys

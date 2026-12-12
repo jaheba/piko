@@ -1008,3 +1008,77 @@ def test_membership_join_reads_only_right_keys():
     )
     assert left.join(right, on="id", how="semi").collect().rows() == [(2, "b")]
     assert left.join(right, on="id", how="anti").collect().rows() == [(1, "a")]
+
+
+def test_join_projection_from_headers():
+    left = pk.scan_csv(
+        [
+            b"id,x,keep,skip\n1,2,true,bad\n",
+            b"id,x,keep,skip\n2,4,false,bad\n",
+        ],
+        schema_overrides={"id": pk.Int64, "skip": pk.Int64},
+    ).filter("keep")
+    right = pk.scan_csv(
+        b"key,x,skip\n1,7,bad\n2,9,bad\n", schema_overrides={"skip": pk.Int64}
+    )
+    q = left.join(right, left_on="id", right_on="key", validate="1:1").select(
+        "x_right"
+    )
+    assert "PROJECT AT COLLECTION USING CSV HEADERS" in q.explain()
+    assert "PROJECT AT COLLECTION" not in q.explain(optimized=False)
+    assert q.collect_schema() == {"x_right": pk.Int64}
+    assert q.collect().rows() == [(7,)]
+    lookup = pk.LazyFrame({"id": [1, 2]})
+    assert lookup.join(
+        right, left_on="id", right_on="key", how="semi"
+    ).collect().rows() == [(1,), (2,)]
+    assert left.join(lookup, on="id", how="left").select(
+        "x"
+    ).collect().rows() == [(2,)]
+
+
+def test_join_headers_rechecked_at_collection(tmp_path):
+    import pytest
+
+    a, b = tmp_path / "a.csv", tmp_path / "b.csv"
+    left = pk.scan_csv(a, schema_overrides={"id": pk.Int64})
+    right = pk.scan_csv(b)
+    q = left.join(right, on="id", suffix="_r", validate="m:1").select("x_r")
+    assert "CSV HEADERS" in q.explain()
+    a.write_text("id,x\n1,2\n")
+    b.write_text("id,x\n1,9\n")
+    assert q.collect().rows() == [(9,)]
+    a.write_text("id,x_r\n1,text\n")
+    assert q.collect_schema() == {"x_r": pk.String}
+    assert q.collect().rows() == [("text",)]
+    b.write_text("id,x\n1,9\n1,8\n")
+    with pytest.raises(ValueError, match="duplicate right"):
+        q.collect()
+    b.write_text("id,x\nwrong,9\n")
+    with pytest.raises(TypeError, match="types"):
+        q.collect_schema()
+    a.write_text("id,x,x_r\n1,2,3\n")
+    b.write_text("id,x\n1,9\n")
+    with pytest.raises(ValueError, match="duplicate join output"):
+        left.join(right, on="id", suffix="_r").select("id").collect()
+
+
+def test_join_header_projection_skips_inference(monkeypatch):
+    from piko import _io
+
+    original = _io._csv_type
+
+    def infer(values):
+        assert "unused" not in values
+        return original(values)
+
+    monkeypatch.setattr(_io, "_csv_type", infer)
+    a = pk.scan_csv(b"id,v,skip\n1,3,unused\n")
+    b = pk.scan_csv(b"id,n,skip\n1,2,unused\n")
+    q = a.join(b, on="id").select(total=pk.col("v") + pk.col("n"))
+    assert q.collect_schema() == {"total": pk.Int64}
+    assert q.collect().rows() == [(5,)]
+    headerless = pk.scan_csv(b"1,2\n", has_header=False)
+    q = headerless.join(headerless, on="column_1").select("column_2_right")
+    assert "CSV HEADERS" not in q.explain()
+    assert q.collect().rows() == [(2,)]

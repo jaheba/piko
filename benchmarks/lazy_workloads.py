@@ -28,20 +28,25 @@ def workload(root, case, variant):
 
     reader = pk.scan_csv if variant == "lazy" else pk.read_csv
     start = perf_counter()
-    if case in ("join", "window"):
-        columns = ["id", "g", "v"] + [f"x{i}" for i in range(21)]
-        schema = {name: pk.Int64 for name in columns}
+    if case == "window" or case.startswith("join"):
+        if case == "join-partial":
+            options = {"schema_overrides": {"id": pk.Int64}}
+        elif case == "join-inferred":
+            options = {}
+        else:
+            columns = ["id", "g", "v"] + [f"x{i}" for i in range(21)]
+            options = {"schema": {name: pk.Int64 for name in columns}}
         tuned = variant == "tuned"
-        names = ["id", "v"] if case == "join" else ["g", "v"]
+        names = ["id", "v"] if case.startswith("join") else ["g", "v"]
         left = reader(
             root + "/left.csv",
-            schema=schema,
+            **options,
             **({"columns": names} if tuned else {}),
         )
-        if case == "join":
+        if case.startswith("join"):
             right = reader(
                 root + "/right.csv",
-                schema=schema,
+                **options,
                 **({"columns": ["id", "g"]} if tuned else {}),
             )
             q = left.join(
@@ -142,6 +147,8 @@ def main():
                 for case, variants in (
                     ("typing", ["infer", "convert"]),
                     ("join", ["eager", "tuned", "lazy"]),
+                    ("join-partial", ["eager", "tuned", "lazy"]),
+                    ("join-inferred", ["eager", "tuned", "lazy"]),
                     ("window", ["eager", "tuned", "lazy"]),
                     ("groups17", ["inferred", "partial", "typed"]),
                     ("groups15000", ["inferred", "partial", "typed"]),

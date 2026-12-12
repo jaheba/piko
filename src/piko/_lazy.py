@@ -182,9 +182,12 @@ class LazyFrame:
 
     def explain(self, *, optimized=True) -> str:
         """Show the optimized or original operations without opening the source."""
-        steps, columns, end, limit = (
-            self._prepare() if optimized else (self._steps, None, 0, None)
+        plan, deferred = (
+            self._prepare()
+            if optimized
+            else ((self._steps, None, 0, None), False)
         )
+        steps, columns, end, limit = plan
         if self._options is None:
             lines = [
                 "DATAFRAME" + (" " + ", ".join(columns) if columns else "")
@@ -207,6 +210,9 @@ class LazyFrame:
                 lines.append(f"STREAM THROUGH {target}{condition}")
         for op, args, kwargs in steps:
             if op == "join":
+                if deferred:
+                    lines.append("PROJECT AT COLLECTION USING CSV HEADERS")
+                    deferred = False
                 lines.append(f"{kwargs['how'].upper()} JOIN")
                 right = args[0].explain(optimized=optimized)
                 lines.extend("  " + line for line in right.splitlines())
@@ -227,7 +233,13 @@ class LazyFrame:
         return self._collect(True).schema
 
     def _collect(self, schema_only):
-        steps, columns, end, limit = self._prepare()
+        plan, deferred = self._prepare()
+        if deferred:
+            # Paths can change between collections. Never cache their headers.
+            plan, _ = _plan(
+                self._steps, self._source, self._options, read_headers=True
+            )
+        steps, columns, end, limit = plan
         frame = self._source
         if self._options is None:
             if columns:

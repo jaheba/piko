@@ -422,3 +422,27 @@ def test_projected_windows_after_join(pk):
         .head(2)
     )
     assert q.collect().rows() == [(5, 7), (None, 1)]
+
+
+def test_partially_typed_join_projection(pk):
+    left = pk.scan_csv(
+        b"id,x,k\n1,2,a\n,5,b\n", schema_overrides={"id": pk.Int64}
+    )
+    right = pk.scan_csv(b"id,x,k\n1,3,c\n,7,d\n3,9,e\n")
+    for mode in ("left", "right", "full", "inner"):
+        q = left.join(
+            right,
+            on="id",
+            how=mode,
+            coalesce=True,
+            nulls_equal=True,
+            maintain_order="left_right",
+        ).select("x_right", "id")
+        expected = [(3, 1), (7, None)]
+        if mode in ("right", "full"):
+            expected.append((9, 3))
+        assert list(q.collect_schema().items()) == [
+            ("x_right", pk.Int64),
+            ("id", pk.Int64),
+        ]
+        assert q.collect().rows() == expected
