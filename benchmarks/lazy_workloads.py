@@ -38,7 +38,17 @@ def workload(root, case, variant):
 
     reader = pk.scan_csv if variant == "lazy" else pk.read_csv
     start = perf_counter()
-    if case == "shift":
+    if case == "grouped-shift":
+        q = (
+            reader(
+                root + "/grouped-shift.csv",
+                schema={"g": pk.Int64, "v": pk.Int64},
+            )
+            .select("g", prev=pk.col("v").shift(3).over("g"))
+            .group_by("g", maintain_order=True)
+            .agg(total=pk.col("prev").sum())
+        )
+    elif case == "shift":
         q = (
             reader(root + "/shift.csv", schema={"g": pk.Int64, "v": pk.Int64})
             .select(
@@ -148,10 +158,11 @@ def main():
                         + ",12345" * 21
                         + "\n"
                     )
-        with (path / "shift.csv").open("w") as stream:
-            stream.write("g,v\n")
-            for i in range(150000):
-                stream.write(f"{i % 17},{i}\n")
+        for case, rows in (("shift", 150000), ("grouped-shift", 300000)):
+            with (path / f"{case}.csv").open("w") as stream:
+                stream.write("g,v\n")
+                for i in range(rows):
+                    stream.write(f"{i % 17},{i}\n")
         for groups in (17, 15000):
             with (path / f"groups{groups}.csv").open("w") as stream:
                 stream.write("g,v\n")
@@ -169,6 +180,7 @@ def main():
             for cap in (0, 22, 64):
                 for case, variants in (
                     ("decimals", ["combined"]),
+                    ("grouped-shift", ["eager", "lazy"]),
                     ("shift", ["eager", "lazy"]),
                     ("typing", ["infer", "convert", "combined"]),
                     ("join", ["eager", "tuned", "lazy"]),

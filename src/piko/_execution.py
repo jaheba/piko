@@ -71,6 +71,22 @@ def _projection_inputs(args, named):
     return tuple(inputs)
 
 
+def _project(
+    frame, args, named, *, extend=False, schema_only=False, shift_history=None
+):
+    expressions = _projection_inputs(args, named)
+    if not extend and not expressions:
+        return piko.DataFrame({})
+    return frame._project(
+        expressions,
+        frame._columns.copy() if extend else {},
+        frame._schema.copy() if extend else {},
+        height=0 if schema_only else frame._height if extend else None,
+        schema_only=schema_only,
+        shift_history=shift_history,
+    )
+
+
 def select(
     self: piko.DataFrame,
     *columns: _ProjectionArg,
@@ -81,10 +97,7 @@ def select(
     Pass column names or expressions individually or as a list or tuple.
     An empty selection produces a frame with no rows or columns.
     """
-    expressions = _projection_inputs(columns, named_columns)
-    if not expressions:
-        return piko.DataFrame({})
-    return self._project(expressions, {}, {})
+    return _project(self, columns, named_columns)
 
 
 def with_columns(
@@ -96,12 +109,7 @@ def with_columns(
 
     Every expression in a single call reads from the original frame.
     """
-    return self._project(
-        _projection_inputs(columns, named_columns),
-        self._columns.copy(),
-        self._schema.copy(),
-        height=self._height,
-    )
+    return _project(self, columns, named_columns, extend=True)
 
 
 def filter(
@@ -262,18 +270,13 @@ def execute(frame, steps, *, schema_only=False):
         if operation == "join":
             frame = frame.join(args[0]._collect(schema_only), **kwargs)
         elif schema_only and operation in ("select", "with_columns"):
-            expressions = _projection_inputs(args, kwargs)
-            if operation == "select" and not expressions:
-                frame = piko.DataFrame({})
-            else:
-                extend = operation == "with_columns"
-                frame = frame._project(
-                    expressions,
-                    frame._columns.copy() if extend else {},
-                    frame._schema.copy() if extend else {},
-                    height=0,
-                    schema_only=True,
-                )
+            frame = _project(
+                frame,
+                args,
+                kwargs,
+                extend=operation == "with_columns",
+                schema_only=True,
+            )
         else:
             frame = getattr(frame, operation)(*args, **kwargs)
     return frame

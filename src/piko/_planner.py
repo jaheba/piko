@@ -4,7 +4,7 @@ from piko._eval import _compile
 from piko._execution import _expressions, _projection_inputs, execute
 from piko._expr import Expr, _column, _contains_op, _output_name
 from piko._schema import _valid_dtype
-from piko._vector import _referenced_columns
+from piko._vector import _direct_shift, _referenced_columns
 
 
 def _plan(steps, source, options, *, read_headers=False):
@@ -442,9 +442,9 @@ def _reductions(args, kwargs):
 
 
 def _shift_bounds(expressions, names):
-    """Recognize direct column shifts with literal fills in one projection."""
+    """Recognize shifts that can stream together in input order."""
     back = ahead = 0
-    found = False
+    grouped = None
     for expr in expressions:
         if _inputs(expr, names):
             continue
@@ -452,16 +452,28 @@ def _shift_bounds(expressions, names):
             return None
         while expr._op == "alias":
             expr = expr._args[0]
-        if expr._op != "shift":
+        window = expr._op == "over"
+        if window:
+            expr, by, order, _, _, mapping = expr._args
+            if order._args or mapping != "group_to_rows" or not by._args:
+                return None
+            if any(key._op != "col" for key in by._args):
+                return None
+            for key in by._args:
+                names[key._args[0]] = None
+        if not _direct_shift(expr) or (
+            grouped is not None and grouped != window
+        ):
             return None
-        source, offset, fill = expr._args
-        if source._op != "col" or type(offset) is not int or fill._op != "lit":
+        source, offset, _ = expr._args
+        # A future row in one partition can be arbitrarily far away.
+        if window and offset < 0:
             return None
         names[source._args[0]] = None
-        found = True
+        grouped = window
         back = max(back, offset)
         ahead = max(ahead, -offset)
-    return (back, ahead) if found else None
+    return (back, ahead, grouped) if grouped is not None else None
 
 
 def _scan(steps, options, types):
@@ -540,7 +552,7 @@ def _scan(steps, options, types):
                 # A match can depend on future rows. Keep the head after the shift.
                 break
             if limit and shift is not None:
-                _, (_, ahead) = shift
+                _, (_, ahead, _) = shift
                 limit += ahead
             source_limit = options["n_rows"]
             if type(source_limit) is int and source_limit >= 0:

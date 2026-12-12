@@ -5,6 +5,7 @@ from piko._eval import _batch_reduction
 from piko._execution import (
     _ExpressionArg,
     _predicate_indices,
+    _project,
     execute,
 )
 from piko._frame import DataFrame, _frame
@@ -283,7 +284,10 @@ def _stream_sink(steps, limit, shift):
     if shift is not None:
         i, bounds = shift
         downstream = _stream_sink(steps[i + 1 :], None, None)
-        return _Shifts(steps[:i], steps[i : i + 1], bounds, downstream)
+        back, ahead, grouped = bounds
+        if grouped:
+            return _GroupedShifts(steps[:i], steps[i], downstream)
+        return _Shifts(steps[:i], steps[i : i + 1], (back, ahead), downstream)
     if not steps:
         return _Matches((), None)
     if steps[-1][0] == "agg":
@@ -323,6 +327,33 @@ class _Shifts:
         if not self.buffer.height or self.skip < self.buffer.height:
             projected = execute(self.buffer, self.projection)
             self.sink.consume(projected.slice(self.skip))
+        return self.sink.finish()
+
+
+class _GroupedShifts:
+    """Keep window history local to one collection, keyed by output column."""
+
+    def __init__(self, prefix, projection, sink):
+        self.prefix = prefix
+        self.projection = projection
+        self.sink = sink
+        self.history = {}
+        self.batch_size = getattr(sink, "batch_size", 2048)
+
+    def consume(self, batch):
+        frame = execute(batch, self.prefix)
+        op, args, named = self.projection
+        self.sink.consume(
+            _project(
+                frame,
+                args,
+                named,
+                extend=op == "with_columns",
+                shift_history=self.history,
+            )
+        )
+
+    def finish(self):
         return self.sink.finish()
 
 

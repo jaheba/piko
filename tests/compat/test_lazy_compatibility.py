@@ -479,3 +479,23 @@ def test_lazy_csv_shift_across_batches(pk):
         ("a", 2, None),
         ("a", 3, None),
     ]
+
+
+def test_grouped_shift_composite_and_null_keys(pk):
+    data = (
+        b"g,k,v\na,1,7\n,1,8\na,2,9\n"
+        + b"b,1,4\n" * 2048
+        + b"a,1,10\n,1,11\na,2,12\n"
+    )
+    q = (
+        pk.scan_csv(
+            data, schema={"g": pk.String, "k": pk.Int64, "v": pk.Int64}
+        )
+        .select(
+            "v",
+            by_pair=pk.col("v").shift().over("g", "k"),
+            by_group=pk.col("v").shift(2, fill_value=-1).over("g"),
+        )
+        .filter(pk.col("v") >= 10)
+    )
+    assert q.collect().rows() == [(10, 7, 7), (11, 8, -1), (12, 9, 9)]

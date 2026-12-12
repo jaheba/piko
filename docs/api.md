@@ -741,8 +741,19 @@ integer offsets and literal fills, as in `pk.col("v").shift(-2, fill_value=0)`.
 The reader keeps enough earlier and later rows to evaluate each batch.
 For an unfiltered `head(10)`, this example needs at most 12 input rows.
 The source `n_rows` cap still applies. A filter combined with a shift
-prevents preview pushdown. Nested shifts and partitioned windows using
-`over` use materialized evaluation.
+prevents preview pushdown.
+
+For a previous value within each group, use
+`pk.col("v").shift(2).over("account")`. A typed scan retains the last two
+values per account, including nulls, across batches and input files. Rows
+stay in input order. Each shifted output keeps its own history, so memory
+grows with the number of groups and the offset. Use nonnegative offsets,
+named partition columns and the default `group_to_rows` mapping. Multiple
+partition columns are supported.
+
+Grouped shifts with negative offsets, explicit `order_by`, computed keys
+or other mapping strategies use materialized evaluation. The same applies
+to nested shifts and projections mixing grouped and ungrouped shifts.
 
 A shift can feed a streaming aggregation or top-k directly. Collecting
 the entire shifted column still takes space for every output value.

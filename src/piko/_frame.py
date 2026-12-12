@@ -358,6 +358,7 @@ class DataFrame:
         *,
         height: int | None = None,
         schema_only: bool = False,
+        shift_history=None,
     ) -> DataFrame:
         """Evaluate expressions against the original frame and update the output columns."""
         if not expressions:
@@ -388,6 +389,9 @@ class DataFrame:
                         self._schema,
                         self._height,
                         schema_only=schema_only,
+                        shift_history=None
+                        if shift_history is None
+                        else shift_history.setdefault(name, {}),
                     )
                 if schema_only:
                     schema[name], columns[name] = dtype, []

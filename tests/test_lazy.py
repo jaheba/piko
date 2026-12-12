@@ -1135,3 +1135,86 @@ def test_streaming_shift_preview():
     nested = limited.select(pk.col("v").shift().shift())
     assert "STREAM" not in nested.explain()
     assert nested.collect().rows() == [(None,), (None,)]
+
+
+def test_streaming_grouped_shift():
+    schema = {"g": pk.String, "v": pk.Int64, "skip": pk.Int64}
+    data = [
+        b"g,v,skip\na,1,bad\n,4,bad\n" + b"b,3,bad\n" * 4096,
+        b"g,v,skip\na,2,bad\n,5,bad\na,,bad\na,8,bad\n",
+    ]
+    q = pk.scan_csv(data, schema=schema).select(
+        "g",
+        "v",
+        prev=pk.col("v").shift().over("g"),
+        two=pk.col("v").shift(2, fill_value=-0.5).over("g"),
+        same=pk.col("v").shift(0).over("g"),
+    )
+    assert "STREAM THROUGH SELECT" in q.explain()
+    assert "skip" not in q.explain()
+    assert q.collect_schema()["two"] == pk.Float64
+    expected = [
+        ("a", 2, 1, -0.5, 2),
+        (None, 5, 4, -0.5, 5),
+        ("a", None, 2, 1.0, None),
+        ("a", 8, None, 2.0, 8),
+    ]
+    assert q.collect().tail(4).rows() == expected
+    assert q.collect().head(2).rows() == [
+        ("a", 1, None, -0.5, 1),
+        (None, 4, None, -0.5, 4),
+    ]
+    totals = q.group_by("g", maintain_order=True).agg(pk.col("prev").sum())
+    assert "STREAM THROUGH AGG" in totals.explain()
+    assert totals.collect().rows() == [("a", 3), (None, 4), ("b", 4095 * 3)]
+    ranked = q.sort("v", descending=True, nulls_last=True).head(2)
+    assert "STREAM THROUGH TOP_K" in ranked.explain()
+    assert ranked.collect().rows() == [expected[3], expected[1]]
+
+
+def test_grouped_shift_order_and_fallbacks():
+    schema = {"g": pk.String, "n": pk.Int64}
+    data = b"g,n\na,1\nb,2\na,3\na,4\n"
+    scan = pk.scan_csv(data, schema=schema)
+    lag = pk.col("n").shift().over("g")
+    q = scan.filter(pk.col("n").gt(1)).with_columns(prev=lag)
+    assert "STREAM THROUGH WITH_COLUMNS" in q.explain()
+    assert q.collect().rows() == [("b", 2, None), ("a", 3, None), ("a", 4, 3)]
+    empty = scan.filter(pk.col("n").gt(10)).select(prev=lag)
+    assert empty.collect().schema == {"prev": pk.Int64}
+    assert empty.collect().rows() == []
+    preview = (
+        pk.scan_csv(data + b"b,bad\n", schema=schema).select(prev=lag).head(3)
+    )
+    assert "ROW LIMIT 3" in preview.explain()
+    assert preview.collect().rows() == [(None,), (None,), (1,)]
+    for expr in (
+        pk.col("n").shift(-1).over("g"),
+        pk.col("n").shift().over("g", order_by="n", descending=True),
+        pk.col("n").shift().over("g", mapping_strategy="join"),
+        pk.col("n").shift().over("g", mapping_strategy="explode"),
+        pk.col("n").shift().over(pk.col("n").gt(2)),
+    ):
+        q = scan.select(v=expr).head(2)
+        assert "STREAM" not in q.explain() and "LIMIT" not in q.explain()
+        assert (
+            q.collect().rows()
+            == pk.read_csv(data, schema=schema).select(v=expr).head(2).rows()
+        )
+
+
+def test_grouped_shift_nan_and_independent_partitions():
+    data = (
+        b"g,k,v\nNaN,a,1\n-0.0,b,2\n"
+        + b"5.5,c,3\n" * 2048
+        + b"NaN,b,4\n0.0,a,5\n"
+    )
+    q = pk.scan_csv(
+        data, schema={"g": pk.Float64, "k": pk.String, "v": pk.Int64}
+    ).select(
+        "v",
+        numeric=pk.col("v").shift().over("g"),
+        string=pk.col("v").shift().over("k"),
+    )
+    assert "STREAM THROUGH SELECT" in q.explain()
+    assert q.collect().tail(2).rows() == [(4, 1, 2), (5, 2, 1)]

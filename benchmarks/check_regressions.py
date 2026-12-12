@@ -86,7 +86,13 @@ def check_csv_memory():
             .group_by("k", maintain_order=True)
             .agg(pk.col("before").first(), pk.col("after").last())
         )
+        partitioned = (
+            scan.select("k", prev=pk.col("n").shift(2).over("k"))
+            .group_by("k", maintain_order=True)
+            .agg(pk.col("prev").last())
+        )
         for name, query, expected in (
+            ("grouped shift", partitioned, [("A", 2), ("B", 5), ("Z", None)]),
             (
                 "shifts",
                 shifted,

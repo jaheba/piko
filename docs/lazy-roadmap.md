@@ -385,9 +385,35 @@ is the main benefit. In a separate filtered shift and grouping check,
 CPython peak allocations stayed around 430 KB as the input grew from
 8,193 to 131,073 rows. This excludes the caller's CSV bytes.
 
+### Previous values within groups
+
+Eager and lazy execution now share an input-order evaluator for
+`shift(n).over(...)` with a nonnegative offset and a literal fill. For
+`n=1` it stores one value per key. Larger offsets use a queue per group.
+The lazy reader keeps this state across batches and discards it after each
+collection. A negative offset can require an arbitrarily distant future
+row from the same group, so those queries still materialize.
+
+The `grouped-shift` case in `benchmarks/lazy_workloads.py` reads 300,000
+typed rows, computes `pk.col("v").shift(3).over("g")` and sums the result
+for each of 17 groups. Times are median milliseconds over five runs after
+one warmup. The previous lazy implementation at `c3bc68c` materialized
+the full input. Both current paths use the same shift evaluator.
+
+| Runtime | Previous lazy | Current eager | Streaming lazy |
+| --- | ---: | ---: | ---: |
+| CPython | 154.00 | 140.63 | 135.87 |
+| Monty 22 MB | Exceeded | Exceeded | 645.11 |
+| Monty 64 MB | 673.99 | 643.57 | 647.26 |
+
+A separate filtered regression check with fixed group count and offset
+peaked at about 380 KB on CPython for both 8,193 and 131,073 input rows.
+The measurement excludes the caller's CSV bytes. Collecting every output
+row still requires memory for the result.
+
 ## Next steps
 
 - Extend preview pushdown to filtered shifts, accounting for lookahead
   after filtering.
-- Measure input-order shifts per group with bounded history for each key.
-  Explicit ordering can still require sorting whole partitions.
+- Measure how many distinct keys fit in the Monty memory budget for
+  several shift offsets.

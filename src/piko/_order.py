@@ -22,6 +22,7 @@ from piko._schema import (
     _order_key,
     _promote_cell,
     _relaxed_type,
+    _row_keys,
 )
 from piko._time import _UTC, _temporal_number
 
@@ -527,6 +528,51 @@ def _tie_rank(method, start, end, dense):
     return (start + 1 + end) / 2
 
 
+def _shift_fill(fill, dtype, fill_type, common):
+    if common is None:
+        # Preserve explicit conversions when there is no shared type.
+        from piko._values import _cast
+
+        return _cast(fill, dtype)
+    return fill if fill_type == common else _promote_cell(fill, common)
+
+
+def _grouped_lag(keys, history, lag, dtype, values, fill_type, fill):
+    """Emit values in input order without building partition index lists."""
+    common = _relaxed_type(dtype, fill_type, widen_scalars=True)
+    output = common or dtype
+    if not lag:
+        return output, list(values) if output == dtype else [
+            _promote_cell(v, output) for v in values
+        ]
+    fill = _shift_fill(fill, dtype, fill_type, common)
+    result = []
+    # Monty materializes zip, so iterate the normalized keys with row indices.
+    for i, key in _enumerate_rows(_row_keys(keys, len(values)), len(values)):
+        if lag == 1:
+            if key in history:
+                value = history[key]
+            else:
+                history[key] = values[i]
+                result.append(fill)
+                continue
+            history[key] = values[i]
+        else:
+            queue = history.get(key)
+            if queue is None:
+                queue = deque()
+                history[key] = queue
+            queue.append(values[i])
+            if len(queue) <= lag:
+                result.append(fill)
+                continue
+            value = queue.popleft()
+        result.append(
+            value if output == dtype else _promote_cell(value, output)
+        )
+    return output, result
+
+
 def _ordered(expr, operands, arrays):
     dtype = operands[0][0]
     op, args = expr._op, expr._args
@@ -557,8 +603,6 @@ def _ordered(expr, operands, arrays):
         )
         return dtype, [values[i] for i in rows]
     if op == "shift":
-        from piko._values import _cast
-
         n = args[1]
         fill_type = operands[1][0]
         common = _relaxed_type(dtype, fill_type, widen_scalars=True)
@@ -571,15 +615,8 @@ def _ordered(expr, operands, arrays):
                 result.append(
                     value if output == dtype else _promote_cell(value, output)
                 )
-            elif common is None:
-                # Preserve explicit conversions when there is no shared type.
-                result.append(_cast(fill, dtype))
             else:
-                result.append(
-                    fill
-                    if fill_type == output
-                    else _promote_cell(fill, output)
-                )
+                result.append(_shift_fill(fill, dtype, fill_type, common))
         return output, result
     if op == "rank":
         method, descending = args[1:]

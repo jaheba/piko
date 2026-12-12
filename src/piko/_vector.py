@@ -26,6 +26,7 @@ from piko._interpolate import _interpolate_values
 from piko._order import (
     _changes,
     _extreme_indices,
+    _grouped_lag,
     _ordered,
     _sort_passes,
     _sort_rows,
@@ -349,8 +350,23 @@ def _membership(source, domain, nulls_equal):
     )
 
 
+def _direct_shift(expr):
+    """A fixed offset on a named column with a scalar literal fill."""
+    if expr._op != "shift":
+        return False
+    source, offset, fill = expr._args
+    return source._op == "col" and type(offset) is int and fill._op == "lit"
+
+
 def evaluate(
-    expr, columns, schema, height, *, schema_only=False, grouped=False
+    expr,
+    columns,
+    schema,
+    height,
+    *,
+    schema_only=False,
+    grouped=False,
+    shift_history=None,
 ):
     """Return dtype, values, and whether the result broadcasts.
 
@@ -365,6 +381,7 @@ def evaluate(
             height,
             schema_only=schema_only,
             grouped=grouped,
+            shift_history=shift_history,
         )
     if op == "replace_sequence":
         return (*_replacement_sequence(args[0]), False)
@@ -449,6 +466,24 @@ def evaluate(
                 grouped=grouped,
             )
 
+        if (
+            height
+            and not schema_only
+            and not order
+            and mapping == "group_to_rows"
+            and _direct_shift(source)
+            and source._args[1] >= 0
+        ):
+            column, lag, literal = source._args
+            dtype, values, _ = evaluate(column, columns, schema, height)
+            fill_type, fills, _ = evaluate(literal, columns, schema, height)
+            history = {} if shift_history is None else shift_history
+            return (
+                *_grouped_lag(
+                    keys, history, lag, dtype, values, fill_type, fills[0]
+                ),
+                False,
+            )
         groups = _group_rows(keys, height)
         result = [] if mapping == "explode" else [None] * height
         read = None
