@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  # Manual runs only build and check the artifacts.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.14'
+          version: '0.11.12'
+      - name: Build and verify the release set
+        run: |
+          uv lock --check
+          uv build --all-packages --out-dir dist
+          uvx twine==7.0.0 check --strict dist/*
+          uv run --no-project --python 3.14 .github/scripts/check_release.py dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/notes.md
+          if-no-files-found: error
+
+  publish-core-and-np:
+    needs: [tests, build]
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.12'
+          enable-cache: false
+      - name: Publish core and numeric arrays
+        run: |
+          uv publish --trusted-publishing always dist/piko_piko-*
+          uv publish --trusted-publishing always dist/piko_np-*
+
+  # PyPI requires distinct publisher configurations for pending projects.
+  publish-parquet:
+    needs: publish-core-and-np
+    runs-on: ubuntu-latest
+    environment: pypi-parquet
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.12'
+          enable-cache: false
+      - run: uv publish --trusted-publishing always dist/piko_parquet-*
+
+  release-assets:
+    needs: publish-parquet
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Attach the published packages to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            dist/*.whl dist/*.tar.gz
