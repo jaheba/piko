@@ -6,17 +6,24 @@ import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { minimalSetup } from 'codemirror'
 import { drawPlot } from './charts.js'
+import { renderControls } from './controls.js'
 import { mountDataEditor } from './data-editor.js'
 import { mountFiles } from './files.js'
+import jsSource from './js.py?raw'
 import { createKernel, framePreview, seriesPreview } from './kernel.js'
 import plotSource from './notebook_plot.py?raw'
 import { importPath, isNotebook, notebookRoot, openBrowserStorage, parseNotebook, storedFiles, storeFile } from './workspace.js'
 import './style.css'
 
 const sourceFiles = import.meta.glob('../../src/piko/*.py', { eager: true, import: 'default', query: '?raw' })
+const parquetFiles = import.meta.glob('../../piko-parquet/src/piko/parquet/*.py', { eager: true, import: 'default', query: '?raw' })
 const dataFiles = import.meta.glob('../data/*.csv', { eager: true, import: 'default', query: '?raw' })
 const notebookFiles = import.meta.glob('./notebooks/*.ipynb', { eager: true, import: 'default', query: '?raw' })
 const sources = new Map(Object.entries(sourceFiles).map(([path, code]) => [path.replace('../../src', notebookRoot), code]))
+for (const [path, code] of Object.entries(parquetFiles)) {
+  sources.set(path.replace('../../piko-parquet/src', notebookRoot), code)
+}
+sources.set(`${notebookRoot}/js.py`, jsSource)
 sources.set(`${notebookRoot}/notebook_plot.py`, plotSource)
 for (const [path, text] of Object.entries(dataFiles)) sources.set(`${notebookRoot}${path.slice(2)}`, text)
 const notebooks = new Map()
@@ -46,6 +53,7 @@ const highlighting = HighlightStyle.define([
   { tag: [tags.function(tags.definition(tags.variableName)), tags.function(tags.propertyName)], color: 'var(--syntax-function)' },
 ])
 const drafts = loadDrafts()
+const allowedOrigins = new Set()
 let current
 let cells = []
 let kernel
@@ -128,6 +136,7 @@ function updateControls() {
     if (!cell.editor) continue
     cell.run.disabled = busy || !kernel
     cell.remove.disabled = busy
+    updatePanel(cell)
     cell.editor.dispatch({ effects: editable.reconfigure(EditorView.editable.of(!busy)) })
   }
 }
@@ -143,6 +152,11 @@ function openNotebook(path) {
   }
   saveDrafts()
   showNotebook(notebook)
+  const url = new URL(location.href)
+  if (url.searchParams.has('notebook')) {
+    url.searchParams.delete('notebook')
+    history.replaceState(null, '', url)
+  }
   saveDrafts()
   resetKernel()
 }
@@ -155,6 +169,7 @@ function openDataFile(path) {
 }
 
 function showNotebook(notebook) {
+  allowedOrigins.clear()
   for (const cell of cells) {
     cell.chart?.destroy()
     cell.editor?.destroy()
@@ -222,6 +237,7 @@ function addCell({ title = 'Code', code = '' } = {}) {
           if (docChanged) {
             saveDrafts()
             cell.output.classList.toggle('edited', cell.editor.state.doc.toString() !== cell.executedCode)
+            updatePanel(cell)
           }
         }),
       ],
@@ -361,13 +377,32 @@ function renderPlot(cell, plot) {
     columns.push({ name: plot.color })
     for (const [index, row] of rows.entries()) row.push(plot.groups[index])
   }
+  if (plot.detail) {
+    columns.push({ name: plot.detail })
+    for (const [index, row] of rows.entries()) row.push(plot.details[index])
+  }
   details.append(element('summary', '', 'View chart data'), renderTable(columns, rows, 'Chart data'))
   wrapper.append(element('figcaption', '', plot.title), chartArea, details)
   cell.output.append(wrapper)
   cell.chart = drawPlot(canvas, plot)
 }
 
-function renderResult(cell, { value, printed, error, elapsed }) {
+function updatePanel(cell) {
+  // Changing a field must never execute new edits before an explicit run.
+  const disabled = busy || !kernel || cell.output.classList.contains('edited')
+  for (const input of cell.output.querySelectorAll('.field-row :is(input, select, button)')) {
+    input.disabled = disabled
+  }
+}
+
+async function changePanel(cell, values, input) {
+  const selector = '.field-row :is(input, select, button)'
+  const index = [...cell.output.querySelectorAll(selector)].indexOf(input)
+  await runCells([cell], false, values)
+  cell.output.querySelectorAll(selector)[index]?.focus({ preventScroll: true })
+}
+
+function renderResult(cell, { value, printed, panel, error, elapsed }) {
   const output = cell.output
   cell.chart?.destroy()
   cell.chart = undefined
@@ -377,6 +412,9 @@ function renderResult(cell, { value, printed, error, elapsed }) {
   status.append(element('strong', '', error ? 'Error' : 'Output'), element('span', '', `${Math.round(elapsed)} ms`))
   status.append(element('span', 'edited-label', 'Code edited since run'))
   output.replaceChildren(status)
+  if (panel.fields.length || panel.metrics.length) {
+    output.append(renderControls(panel, (values, input) => changePanel(cell, values, input)))
+  }
   if (printed) output.append(element('pre', 'stdout', printed))
   if (error) {
     output.append(element('pre', 'error-text', typeof error.display === 'function' ? error.display('traceback') : String(error)))
@@ -387,7 +425,7 @@ function renderResult(cell, { value, printed, error, elapsed }) {
     const preview = series ?? framePreview(value)
     output.append(preview ? renderTablePreview(preview, series ? 'Series' : 'DataFrame') :
       element('pre', 'value', textValue(value, 0, true)))
-  } else if (!printed) {
+  } else if (!printed && !panel.fields.length && !panel.metrics.length) {
     output.append(element('p', 'no-output', 'Cell completed'))
   }
 }
@@ -404,17 +442,41 @@ function clearOutputs() {
   }
 }
 
+function allowFetch(origin) {
+  // An imported cell can include workspace data in a request URL.
+  if (!current.imported || allowedOrigins.has(origin)) return true
+  const message = `Allow this imported notebook to request data from ${origin} and follow redirects?`
+  if (!window.confirm(`${message}\n\nRequests can include data from your workspace.`)) return false
+
+  allowedOrigins.add(origin)
+  return true
+}
+
+function createWorker() {
+  ui.memory.hidden = true
+  const worker = new Worker(new URL('./monty-worker.js', import.meta.url), { type: 'module' })
+  worker.addEventListener('message', (event) => {
+    if (event.data.wasmBytes === undefined) return
+    // Keep notebook telemetry separate from Monty's request/reply channel.
+    event.stopImmediatePropagation()
+    ui.memory.textContent = `WASM ${(event.data.wasmBytes / 1e6).toFixed(1)} MB`
+    ui.memory.hidden = false
+  })
+  return worker
+}
+
 async function withKernel(task, label = 'Running') {
   if (busy) return
   busy = true
   updateControls()
   setStatus('loading', label)
   try {
-    if (!kernel) kernel = await createKernel(sources)
+    if (!kernel) kernel = await createKernel(sources, allowFetch, createWorker)
     await task()
     setStatus('ready', 'Monty ready')
   } catch (error) {
     setStatus('error', 'Kernel unavailable')
+    ui.memory.hidden = true
     ui.runtime.title = String(error)
     if (kernel) {
       await kernel.close().catch(() => {})
@@ -433,7 +495,7 @@ function resetKernel() {
   }, 'Restarting Monty')
 }
 
-function runCells(selection, fresh = false) {
+function runCells(selection, fresh = false, inputs) {
   return withKernel(async () => {
     if (fresh) {
       await kernel.restart()
@@ -443,7 +505,7 @@ function runCells(selection, fresh = false) {
       if (!cell.editor) continue
       cell.marker.textContent = '[*]'
       cell.executedCode = cell.editor.state.doc.toString()
-      const result = await kernel.run(cell.executedCode)
+      const result = await kernel.run(cell.executedCode, inputs)
       cell.marker.textContent = `[${++execution}]`
       renderResult(cell, result)
       if (result.error) break
@@ -453,7 +515,7 @@ function runCells(selection, fresh = false) {
 
 function registerImportedFile(path, text, notebook) {
   sources.set(path, text)
-  if (notebook) notebooks.set(path, { ...notebook, id: path })
+  if (notebook) notebooks.set(path, { ...notebook, id: path, imported: true })
 }
 
 async function importFiles(event) {
@@ -530,10 +592,13 @@ async function startWorkspace() {
   }
 
   fileBrowser.render()
-  const notebook = [...notebooks.values()].find(({ id }) => id === drafts.active) ??
+  const requested = new URLSearchParams(location.search).get('notebook')
+  const example = [...notebooks.values()].find(({ id, imported }) => !imported && id === requested)
+  const notebook = example ?? [...notebooks.values()].find(({ id }) => id === drafts.active) ??
     notebooks.get(`${notebookRoot}/notebooks/stock-market.ipynb`)
   showNotebook(notebook)
-  if (drafts.active) withKernel(async () => {}, 'Starting Monty')
+  // Opening a shared example link must not run code or start downloads.
+  if (example || drafts.active) withKernel(async () => {}, 'Starting Monty')
   else runCells(cells)
 }
 

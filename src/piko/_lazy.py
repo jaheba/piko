@@ -64,12 +64,20 @@ def scan_parquet(
     zstd_dict=None,
     external_files=None,
 ) -> LazyFrame:
-    """Defer reading Parquet paths or byte strings until collection."""
+    """Defer reading Parquet paths, bytes or seekable streams until collection."""
     sources = source.copy() if isinstance(source, list) else [source]
     if not sources:
         raise ValueError("scan_parquet requires at least one source")
-    if any(part is None or hasattr(part, "read") for part in sources):
-        raise TypeError("scan_parquet requires reusable paths or bytes")
+    for part in sources:
+        # A scan can be collected repeatedly. The reader seeks to the end
+        # on each collection, so it never depends on the initial position.
+        if part is None or (
+            hasattr(part, "read")
+            and not (hasattr(part, "seekable") and part.seekable())
+        ):
+            raise TypeError(
+                "scan_parquet requires paths, bytes or seekable streams"
+            )
     if n_rows is not None and (type(n_rows) is not int or n_rows < 0):
         raise ValueError("n_rows must be a nonnegative integer")
     return _query(

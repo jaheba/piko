@@ -29,6 +29,8 @@ assert query.collect().rows() == [("B",), (None,)]
 
 - **Read** from a path, binary stream or bytes. Seekable inputs support
   reading the footer and selected column chunks. Other streams are buffered.
+  Lazy scans accept paths, bytes and seekable streams, including
+  [remote Parquet files in the browser notebook](https://jaheba.github.io/piko/browser/#scan-remote-parquet).
 - **Write** to a path or binary stream, or omit the destination to get bytes.
   Choose `"uncompressed"` (default), `"snappy"`, `"gzip"`, `"lz4"` or `"zstd"`.
   Row groups and pages default to 65,536 rows and 65,536 entries respectively.

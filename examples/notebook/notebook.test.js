@@ -9,6 +9,7 @@ const sources = new Map()
 const notebooks = []
 for (const [directory, folder, ext] of [
   [sourceDirectory, 'piko', '.py'],
+  [new URL('../../piko-parquet/src/piko/parquet/', import.meta.url), 'piko/parquet', '.py'],
   [new URL('../data/', import.meta.url), 'data', '.csv'],
   [new URL('./notebooks/', import.meta.url), 'notebooks', '.ipynb'],
 ]) {
@@ -20,12 +21,29 @@ for (const [directory, folder, ext] of [
     if (ext === '.ipynb') notebooks.push(parseNotebook(path, text))
   }
 }
-sources.set(`${notebookRoot}/notebook_plot.py`, await readFile(new URL('./notebook_plot.py', import.meta.url), 'utf8'))
+for (const name of ['js.py', 'notebook_plot.py']) {
+  sources.set(`${notebookRoot}/${name}`, await readFile(new URL(name, import.meta.url), 'utf8'))
+}
 
 await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t) => {
   const kernel = await createKernel(sources)
   t.after(() => kernel.close())
+  const parquet = await readFile(new URL('../../tests/compat/pyarrow_v2.parquet', import.meta.url))
+  const ranges = []
+  const download = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.credentials, 'omit')
+    if (url.href === 'https://raw.githubusercontent.com/jaheba/piko/main/examples/data/orders.csv') {
+      return new Response(sources.get(`${notebookRoot}/data/orders.csv`))
+    }
+    assert.equal(url.href, 'https://raw.githubusercontent.com/jaheba/piko/main/tests/compat/pyarrow_v2.parquet')
+    if (options.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': parquet.length } })
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(options.headers.Range)
+    ranges.push([Number(start), Number(end)])
+    return new Response(parquet.subarray(Number(start), Number(end) + 1), { status: 206 })
+  })
   const expected = {
+    fetch: [['North', 12], ['South', 10]],
+    parquet: [[1], [2]],
     sales: [['Europe', 315, 2], ['Americas', 305, 2], ['Asia Pacific', 145, 1]],
     invoices: [['B', 1000, 1250, 250], ['C', 900, 800, -100], ['D', 400, null, null]],
     models: [['large', 1, 2], ['small', 0.75, 2]],
@@ -46,6 +64,8 @@ await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t)
   }
 
   for (const notebook of notebooks) {
+    // The flights demo runs against generated Parquet data in its own test.
+    if (notebook.id === 'flights') continue
     await kernel.restart()
     let result
     let lastFrame
@@ -88,6 +108,9 @@ await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t)
     }
   }
 
+  // Magic, trailer, footer and ID data. Bytes 74–160 hold the two skipped columns.
+  assert.deepEqual(ranges, [[0, 3], [429, 436], [161, 428], [4, 73]])
+  assert.equal(download.mock.callCount(), 6)
   assert.ifError((await kernel.run('marker = 42')).error)
   const failed = await kernel.run('print("before error")\n1 / 0')
   assert.equal(failed.printed, 'before error\n')
@@ -96,6 +119,130 @@ await test('Piko notebooks execute in a persistent Monty WASM kernel', async (t)
   await kernel.restart()
   assert.match(String((await kernel.run('marker')).error), /NameError/)
   assert.equal((await kernel.run('6 * 7')).value, 42)
+})
+
+await test('flight controls recompute hourly rates without extra downloads', async (t) => {
+  const kernel = await createKernel(sources)
+  t.after(() => kernel.close())
+  const fixture = await kernel.run(`import piko as pk
+pk.DataFrame({
+    "delay": [-4, 10, 15, 30, 60],
+    "distance": [200, 450, 700, 1100, 1500],
+    "time": [5.1, 5.6, 12.0, 12.5, 20.0],
+}).write_parquet()`)
+  assert.ifError(fixture.error)
+  const data = fixture.value
+  await kernel.restart()
+  const download = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.href, 'https://raw.githubusercontent.com/uwdata/mosaic/main/data/flights-200k.parquet')
+    if (options.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': data.length } })
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(options.headers.Range)
+    return new Response(data.subarray(Number(start), Number(end) + 1), { status: 206 })
+  })
+
+  const { cells } = notebooks.find(({ id }) => id === 'flights')
+  for (const { code } of cells.slice(0, -1)) assert.ifError((await kernel.run(code)).error)
+  const calls = download.mock.callCount()
+  const explore = async (...inputs) => {
+    const result = await kernel.run(cells.at(-1).code, new Map(inputs))
+    assert.ifError(result.error)
+    assert.equal(download.mock.callCount(), calls)
+    return result
+  }
+  const defaults = await explore()
+  assert.deepEqual(defaults.panel.fields.map(({ value }) => value), ['All distances', 'All day', 15])
+  assert.deepEqual(defaults.panel.metrics.map(({ value }) => value), [5, 3, '60.0%', '22.2 min'])
+  assert.deepEqual(defaults.value.attributes.values, [0, 100, 100])
+  assert.deepEqual(defaults.value.attributes.details, [2, 2, 1])
+  const changed = await explore(['Departure', 'Noon to 6 pm'], ['Late by (min)', 30])
+  assert.deepEqual(changed.value.attributes.values, [50])
+  assert.deepEqual(changed.panel.metrics.map(({ value }) => value), [2, 1, '50.0%', '22.5 min'])
+  const empty = await explore(['Distance', 'Under 500 mi'], ['Departure', 'From 6 pm'])
+  assert.match(empty.value, /No flights/)
+  assert.equal(empty.panel.fields.length, 3)
+})
+
+await test('remote Parquet refuses full downloads and invalid ranges', async (t) => {
+  const kernel = await createKernel(sources)
+  t.after(() => kernel.close())
+  const replies = [
+    new Response('entire file'),
+    new Response('PAR1', { status: 206, headers: { 'Content-Range': 'bytes 4-7/100' } }),
+    new Response('PAR', { status: 206 }),
+    new Response('PAR1', { status: 206, headers: { 'Content-Range': 'bytes 0-3/100' } }),
+  ]
+  const download = t.mock.method(globalThis, 'fetch', async (url, options) =>
+    options.method === 'HEAD' ? new Response(null, { headers: { 'Content-Length': 100 } }) : replies.shift())
+  const plan = await kernel.run(`import js
+import piko as pk
+source = js.open_url("https://example.org/file.parquet")
+query = pk.scan_parquet(source).select("id")`)
+  assert.ifError(plan.error)
+  assert.equal(download.mock.callCount(), 0)
+  assert.match(String((await kernel.run('query.collect()')).error), /Expected HTTP 206/)
+  assert.match(String((await kernel.run('query.collect()')).error), /bytes 4-7/)
+  assert.match(String((await kernel.run('query.collect()')).error), /Truncated/)
+  assert.equal((await kernel.run('source.read(4).decode()')).value, 'PAR1')
+})
+
+await test('js.fetch exposes one-shot response bodies across cells and restarts', async (t) => {
+  const kernel = await createKernel(sources)
+  t.after(() => kernel.close())
+  const download = t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.pathname === '/missing') return new Response('No records', { status: 404, statusText: 'Not Found' })
+    return Response.json([{ city: 'Zürich', total: 3 }])
+  })
+
+  assert.ifError((await kernel.run('import js\nimport piko as pk')).error)
+  assert.equal(download.mock.callCount(), 0)
+  const result = await kernel.run('r = await js.fetch("https://example.org/orders")\n[r.ok, r.status]')
+  assert.ifError(result.error)
+  assert.deepEqual(result.value, [true, 200])
+  const records = await kernel.run('pk.from_dicts(await r.json())')
+  assert.ifError(records.error)
+  assert.deepEqual(framePreview(records.value).rows, [['Zürich', 3]])
+  assert.match(String((await kernel.run('await r.text()')).error), /TypeError/)
+
+  await kernel.restart()
+  const missing = await kernel.run(`from js import fetch
+r = await fetch("https://example.org/missing")
+[r.ok, r.status, r.statusText, await r.text()]`)
+  assert.ifError(missing.error)
+  assert.deepEqual(missing.value, [false, 404, 'Not Found', 'No records'])
+})
+
+await test('denied downloads and network errors leave the kernel usable', async (t) => {
+  const kernel = await createKernel(sources, (origin) => origin === 'https://example.org')
+  t.after(() => kernel.close())
+  const download = t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Failed to fetch') })
+
+  assert.ifError((await kernel.run('from js import fetch')).error)
+  assert.match(String((await kernel.run('await fetch("file:///data.csv")')).error), /HTTP or HTTPS/)
+  assert.match(String((await kernel.run('await fetch("https://example.org/", {"method": "POST"})')).error), /TypeError/)
+  assert.match(String((await kernel.run('await fetch("https://other.example/")')).error), /cancelled/)
+  assert.equal(download.mock.callCount(), 0)
+  assert.match(String((await kernel.run('await fetch("https://example.org/")')).error), /Failed to fetch/)
+  assert.equal((await kernel.run('6 * 7')).value, 42)
+})
+
+await test('js.fetch stops oversized streams before sending the body to Monty', async (t) => {
+  const kernel = await createKernel(sources)
+  t.after(() => kernel.close())
+  const chunk = new Uint8Array(1_000_000)
+  let sent = 0
+  let cancelled = false
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    pull(controller) {
+      if (sent++ < 36) controller.enqueue(chunk)
+      else controller.close()
+    },
+    cancel() { cancelled = true },
+  })))
+
+  const result = await kernel.run('import js\nr = await js.fetch("https://example.org/large")\nawait r.bytes()')
+  assert.match(String(result.error), /Download exceeds 32 MB/)
+  assert.equal(cancelled, true)
+  assert.equal((await kernel.run('r.status')).value, 200)
 })
 
 await test('imported notebook files can read added CSVs in the running kernel', async (t) => {

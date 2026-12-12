@@ -28,6 +28,7 @@ def plot(
     kind: str = "bar",
     title: str | None = None,
     color: str | None = None,
+    detail: str | None = None,
 ) -> _NotebookPlot:
     """Build a bar, line, or scatter plot from DataFrame columns."""
     if kind not in ("bar", "line", "scatter"):
@@ -85,6 +86,14 @@ def plot(
             str(value) if value is not None else "null" for value in x_values
         ]
 
-    return _NotebookPlot(
+    result = _NotebookPlot(
         kind, title or f"{y} by {x}", x, y, labels, values, color, groups
     )
+    if detail is not None:
+        # Keep tooltip and table rows aligned with the visible scatter points.
+        extra = frame[detail].to_list()
+        result.detail = detail
+        result.details = (
+            [extra[i] for i in valid] if kind == "scatter" else extra
+        )
+    return result

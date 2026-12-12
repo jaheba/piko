@@ -3397,6 +3397,37 @@ def test_parquet_nested_values_and_timestamps(piko):
     )
 
 
+def test_parquet_lazy_seekable_stream(piko):
+    class Stream:
+        def __init__(self, data):
+            self.data = data
+            self.pos = 0
+
+        def seekable(self):
+            return True
+
+        def seek(self, offset, whence=0):
+            self.pos = offset + (len(self.data) if whence == 2 else 0)
+            return self.pos
+
+        def read(self, size):
+            self.pos += size
+            return self.data[self.pos - size : self.pos]
+
+    frame = piko.DataFrame({"n": [1, 2, 3], "other": [4, 5, 6]})
+    stream = Stream(frame.write_parquet(row_group_size=2))
+    query = piko.scan_parquet(stream).filter(piko.col("n").gt(2)).select("n")
+    assert stream.pos == 0
+    assert query.collect().rows() == [(3,)]
+    assert query.collect().rows() == [(3,)]
+
+    class Sequential:
+        def read(self):
+            return stream.data
+
+    error_message(TypeError, lambda: piko.scan_parquet(Sequential()))
+
+
 def test_parquet_lazy_partitions_and_reductions(piko):
     frame = piko.DataFrame({"team": ["a", "b"] * 15, "n": list(range(30))})
     parts = [

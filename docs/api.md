@@ -1012,6 +1012,10 @@ such as shifts, require materialization.
 
 ### Text input and output
 
+In the [browser notebook](browser.md#download-data-on-demand), use
+`response = await js.fetch(url)` after `import js`. Check `response.ok`
+and pass `await response.bytes()` to the CSV, JSON, or NDJSON reader.
+
 `pk.read_csv(source, *, has_header=True, separator=",", schema=None,
 schema_overrides=None, columns=None, null_values=None, n_rows=None)`
 accepts a path, UTF-8 bytes, or a readable stream. CSV infers Boolean, Int64, Float64,
@@ -1099,9 +1103,12 @@ read only the schema. Seekable inputs allow the reader to fetch the footer
 and selected chunks. Non-seekable streams, including Monty 1.7 mounts,
 are buffered in memory. Selecting a nested column reads all its children.
 
-`pk.scan_parquet(source, *, n_rows=None, int96_as_ns=False, zstd_dict=None, external_files=None)` defers a path, bytes or an ordered
-list of either until collection. Each collection reopens the inputs. The
-first footer determines the schema and further files must agree on the
+`pk.scan_parquet(source, *, n_rows=None, int96_as_ns=False, zstd_dict=None, external_files=None)` accepts paths, bytes, seekable binary streams
+or an ordered list of these sources. Each collection reopens paths and
+seeks within streams. Keep streams open while using the query. In the
+[browser notebook](browser.md#scan-remote-parquet), pass `js.open_url(url)`
+to read remote chunks using HTTP byte ranges.
+The first footer determines the schema and further files must agree on the
 selected columns and types. The source row limit applies across files
 before filtering. Use `filter(...).head(n)` to limit matching rows instead.
 

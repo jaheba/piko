@@ -239,6 +239,15 @@ def test_parquet_lazy_global_filter_and_partition_limit(piko, tmp_path):
     )
 
 
+def test_parquet_scan_seekable_stream(pk):
+    stream = BytesIO()
+    pk.DataFrame({"id": [1, 2], "city": ["A", "B"]}).write_parquet(stream)
+    stream.seek(0)
+    query = pk.scan_parquet(stream).select("city").head(1)
+    assert query.collect().rows() == [("A",)]
+    assert query.collect().rows() == [("A",)]
+
+
 def test_parquet_seekable_metadata_only(piko):
     class TrackingStream(BytesIO):
         def read(self, size=-1):

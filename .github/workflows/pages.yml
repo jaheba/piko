@@ -10,6 +10,7 @@ on:
       - examples/notebook/**
       - examples/data/*.csv
       - src/piko/**
+      - piko-parquet/src/piko/parquet/**
   workflow_dispatch:
 
 permissions:

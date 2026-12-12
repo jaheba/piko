@@ -15,7 +15,10 @@
         <span class="brand-divider" aria-hidden="true"></span>
         <span class="brand-product">Notebook</span>
       </div>
-      <div class="runtime" id="runtime" role="status" data-state="loading">Starting Monty</div>
+      <div class="kernel-info">
+        <span id="memory" hidden title="Allocated WebAssembly memory includes the runtime and reusable space. Python allocations have a separate 32 MB limit."></span>
+        <div class="runtime" id="runtime" role="status" data-state="loading">Starting Monty</div>
+      </div>
     </header>
     <div class="workspace">
       <aside class="sidebar">

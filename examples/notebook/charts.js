@@ -61,6 +61,11 @@ export function drawPlot(canvas, plot) {
         legend: { display: scatter && groups !== null, labels: { color: axisColor, usePointStyle: true } },
         tooltip: {
           callbacks: {
+            afterLabel: (context) => {
+              if (!plot.detail) return ''
+              const index = scatter ? context.raw.index : context.dataIndex
+              return `${plot.detail}: ${plot.details[index]}`
+            },
             label: (context) => {
               if (!scatter) return `${y}: ${values[context.dataIndex]}`
               const { index } = context.raw

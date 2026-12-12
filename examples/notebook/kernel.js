@@ -1,4 +1,6 @@
-import { CollectString, Monty, MontyFileHandle, NOT_HANDLED } from '@pydantic/monty/wasm'
+import { CollectString, Monty, MontyComplete, MontyFileHandle, NOT_HANDLED } from '@pydantic/monty/wasm'
+import { browserModule } from './js.js'
+import { createControls } from './controls.js'
 import { notebookRoot } from './workspace.js'
 
 function readWorkspace(files, name, [path, mode]) {
@@ -27,15 +29,33 @@ function readWorkspace(files, name, [path, mode]) {
   return NOT_HANDLED
 }
 
-export async function createKernel(sources) {
-  const pool = await Monty.create({ maxProcesses: 1 })
+export async function createKernel(sources, allowFetch = () => true, createWorker) {
+  // Replacing the worker on restart releases its high-water WASM allocation.
+  const pool = await Monty.create({ maxProcesses: 1, maxCheckoutsPerWorker: 1, createWorker })
+  const browser = browserModule(allowFetch)
+  const controls = createControls()
   let session
+
+  function resume(step) {
+    // Parquet expects synchronous seek/read. Suspend Python while the
+    // browser fetches each range instead of returning a Python coroutine.
+    let read
+    if (step.functionName === '_browser.file_size') read = browser.attrs.file_size
+    else if (step.functionName === '_browser.read_range') read = browser.attrs.read_range
+    else return step.resumeAuto()
+
+    return read(...step.args).then(
+      (result) => step.resume(result),
+      (error) => step.resumeError(error),
+    )
+  }
 
   async function restart() {
     await session?.close()
     session = await pool.checkout({
       scriptName: 'notebook.py',
-      limits: { maxFeedDurationSecs: 2, maxMemory: 32_000_000 },
+      externalModules: { _browser: browser, notebook_controls: controls.module },
+      limits: { maxFeedDurationSecs: 10, maxMemory: 32_000_000 },
     })
   }
 
@@ -48,21 +68,24 @@ export async function createKernel(sources) {
 
   return {
     restart,
-    async run(code) {
+    async run(code, inputs = new Map()) {
+      const panel = controls.start(inputs)
       const printed = new CollectString(32_768)
       const started = performance.now()
       let value = null
       let error = null
       try {
-        value = await session.feedRun(code, {
+        let step = await session.feedStart(code, {
           cwd: notebookRoot,
           printCallback: printed,
           os: (name, args) => readWorkspace(sources, name, args),
         })
+        while (!(step instanceof MontyComplete)) step = await resume(step)
+        value = step.output
       } catch (caught) {
         error = caught
       }
-      return { value, error, printed: printed.output, elapsed: performance.now() - started }
+      return { value, error, panel, printed: printed.output, elapsed: performance.now() - started }
     },
     async close() {
       try {
