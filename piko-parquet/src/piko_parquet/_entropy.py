@@ -1,6 +1,6 @@
 """Finite state entropy and canonical Huffman decoding for Zstandard (RFC 8878)."""
 
-from piko_parquet._compact import Reader, buffer
+from piko_parquet._compact import _INT_BYTES, Reader, buffer
 
 
 class ReverseBits:
@@ -16,6 +16,15 @@ class ReverseBits:
         self.available = self.left % 8
 
     def peek(self, n):
+        # Fetch a word at a time when the runtime supports it. Short
+        # tails and older Monty versions use bytewise reads.
+        if self.available < n and _INT_BYTES and self.index >= 8:
+            end = self.index
+            self.index -= 8
+            self.bits = (self.bits << 64) | int.from_bytes(
+                self.data[self.index : end], "little"
+            )
+            self.available += 64
         while self.available < n and self.index:
             self.index -= 1
             self.bits = (self.bits << 8) | self.data[self.index]
@@ -27,7 +36,10 @@ class ReverseBits:
     def read(self, n):
         if n > self.left:
             raise ValueError("truncated Zstandard bitstream")
-        value = self.peek(n)
+        if n <= self.available:
+            value = self.bits >> (self.available - n)
+        else:
+            value = self.peek(n)
         self.left -= n
         self.available -= n
         self.bits &= (1 << self.available) - 1

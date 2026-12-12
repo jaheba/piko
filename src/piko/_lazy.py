@@ -320,20 +320,25 @@ class LazyFrame:
 
     def _collect_parquet(self, steps, columns, schema_only):
         parquet = _parquet()
-        empty = parquet.read_parquet(
-            self._source[0],
-            columns=columns,
-            n_rows=0,
-            **self._options["read_options"],
-        )
+        options = self._options["read_options"]
         if schema_only:
+            empty = parquet.read_parquet(
+                self._source[0], columns=columns, n_rows=0, **options
+            )
             return execute(empty, steps, schema_only=True)
 
-        # Replan with the actual footer types on every collection. This lets
-        # Parquet row groups use the same reduction and preview sinks as CSV.
-        options = {**self._options, "schema": empty.schema}
+        # Plan inside the first file's lifetime, so collection sees the
+        # exact footer used for planning even on non-seekable mounts.
+        def plan(schema):
+            return self._parquet_plan(steps, schema)
+
+        frame, tail = parquet._scan_into(self._source, columns, options, plan)
+        return execute(frame, tail, schema_only=False)
+
+    def _parquet_plan(self, steps, schema):
+        options = {**self._options, "schema": schema}
         steps, projected, end, limit, shift = _input_plan(
-            steps, empty.schema, options
+            steps, schema, options
         )
         n_rows = options["n_rows"]
         if limit is not None and (not end or limit == 0):
@@ -348,15 +353,7 @@ class LazyFrame:
         ):
             predicates = _predicates(*steps[0][1:])
         sink = _stream_sink(steps[:end], limit if end else None, shift)
-        frame = parquet._scan_into(
-            self._source,
-            projected or columns,
-            n_rows,
-            sink,
-            predicates,
-            options["read_options"],
-        )
-        return execute(frame, steps[end:], schema_only=False)
+        return projected, n_rows, sink, predicates, steps[end:]
 
 
 class LazyGroupBy:

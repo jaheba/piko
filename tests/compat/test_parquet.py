@@ -469,3 +469,57 @@ def test_parquet_snappy_overlapping_and_truncated_copies():
         assert _snappy.decompress(block, 5) == b"aaaaa"
         with pytest.raises(ValueError):
             _snappy.decompress(block[:-1], 5)
+
+
+def test_parquet_compressed_page_encodings(piko):
+    from piko_parquet._encoding import DELTA_BINARY_PACKED, PLAIN
+    from piko_parquet._reader import ParquetFile
+
+    # The tail page is short. The second column has deltas that cannot
+    # fit a signed 64-bit integer even though its values all fit.
+    data = {
+        "id": [2**63 - 16 + i for i in range(260)],
+        "wide": [-(2**63), 2**63 - 1] * 130,
+        "v": [i % 37 - i % 7 for i in range(260)],
+    }
+    schema = {"id": piko.UInt64, "wide": piko.Int64, "v": piko.Int32}
+    frame = piko.DataFrame(data, schema=schema)
+    payload = frame.write_parquet(compression="zstd", page_entries=129)
+    chunks = ParquetFile(payload).groups[0][1]
+    assert {DELTA_BINARY_PACKED, PLAIN} <= set(chunks[0][3][2])
+    assert DELTA_BINARY_PACKED not in chunks[1][3][2]
+    assert DELTA_BINARY_PACKED in chunks[2][3][2]
+    assert pl.read_parquet(payload).to_dict(as_series=False) == data
+
+
+def test_parquet_filter_without_stats_reads_columns_once(piko, monkeypatch):
+    from piko_parquet import _reader
+
+    stream = BytesIO()
+    pl.DataFrame(
+        {"label": ["a", "b", "c", "d"], "n": [1, 2, None, 4]}
+    ).write_parquet(stream, statistics=False, row_group_size=2)
+    data = stream.getvalue()
+    reads = []
+    read = _reader._range
+
+    def track(source, start, size):
+        reads.append(start)
+        return read(source, start, size)
+
+    chunks = [group[1] for group in _reader.ParquetFile(data).groups]
+    monkeypatch.setattr(_reader, "_range", track)
+    query = piko.scan_parquet([data, data])
+    for predicate, expected in [
+        (piko.col("n").gt(2), [("d", 4)]),
+        (piko.col("n").is_null(), [("c", None)]),
+    ]:
+        reads.clear()
+        assert query.filter(predicate).collect().rows() == expected * 2
+        # The magic bytes and each needed column are read once per file.
+        assert reads.count(0) == 2
+        for i, group in enumerate(chunks):
+            for j, chunk in enumerate(group):
+                meta = chunk[3]
+                start = meta.get(11, meta[9])
+                assert reads.count(start) == (0 if i == j == 0 else 2)

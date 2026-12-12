@@ -34,8 +34,9 @@ assert query.collect().rows() == [("B",), (None,)]
   decimals, Boolean, UTF-8 strings, arbitrary bytes, Date, Datetime, Duration,
   nanosecond timestamps and times, Null, nested lists, structs and maps.
 - **Format** support covers V1 and V2 reads, including dictionary, delta and
-  byte-stream-split encodings. The writer emits V1 pages. Legacy list and
-  INT96 writes are opt-in. See the [API reference](https://jaheba.github.io/piko/api/#parquet-input-and-output)
+  byte-stream-split encodings. The writer emits V1 pages with automatic
+  dictionaries for repeated text and bytes. Compressed integer and time
+  columns can use delta encoding. Legacy list and INT96 writes are opt-in. See the [API reference](https://jaheba.github.io/piko/api/#parquet-input-and-output)
   for type representations, dictionary inputs and format limits.
 
 For Monty, mount `piko-parquet/src/piko_parquet` at `/data/piko_parquet`
@@ -62,4 +63,5 @@ Readers share the same in-memory bytes. Fixture construction, result checks
 and transfers into Monty are outside the timer. The typed benchmark uses
 Snappy except for the trained Zstandard dictionary workload. It omits runs
 where another engine changes the values or cannot emit the requested
-layout. Delta and byte-stream-split workloads measure reads only.
+layout. The explicit delta and byte-stream-split cases measure reads from
+PyArrow files. The invoice writes exercise automatic encoding selection.

@@ -949,9 +949,11 @@ before filtering. Use `filter(...).head(n)` to limit matching rows instead.
 Lazy scans can project columns, skip row groups using min/max and null-count
 statistics, and stop early for previews. Simple comparisons against integer,
 Boolean, date and string literals can rule out groups. Piko still checks
-the full predicate on candidate rows. Without usable statistics the reader
-decodes the group. Eligible reductions, shifts and top-k plans process one
-row group at a time. Other plans can materialize all selected rows.
+the full predicate on candidate rows. Without usable statistics, a single
+simple comparison or `is_null()` can read its column first and skip the
+other columns in groups with no matches. Eligible reductions, shifts and
+top-k plans process one row group at a time. Other plans can materialize
+all selected rows.
 
 Both readers accept `external_files`, a dictionary from paths listed in the
 footer to file bytes. Paths inside metadata are never opened automatically.
@@ -989,9 +991,11 @@ for exact nanosecond counts. A conversion that would lose precision raises.
 Compression options are `"uncompressed"`, `"snappy"`, `"gzip"`, `"lz4"`
 (raw blocks) and `"zstd"`. The reader handles V1 and V2 pages, including
 plain, dictionary, delta and byte-stream-split values, and verifies page
-checksums when present. The writer emits V1 pages with plain values and
-can dictionary-encode repeated strings or bytes. Brotli, LZO, deprecated
-framed LZ4 and encrypted files are unsupported.
+checksums when present. The writer emits V1 pages and can dictionary-encode
+repeated strings or bytes. With compression enabled, it uses delta encoding
+for integer and time columns when a page has at least 128 non-null values
+and the differences pack compactly. Other pages use plain encoding.
+Brotli, LZO, deprecated framed LZ4 and encrypted files are unsupported.
 
 ## Expressions
 

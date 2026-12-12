@@ -29,7 +29,7 @@ def _bound(data, leaf):
     return decode_plain(Reader(data), 1, leaf.physical, leaf.dtype)[0]
 
 
-def _excluded(expr, roots, group):
+def _excluded(expr, roots, group, read_column=None):
     if not isinstance(expr, pk.Expr):
         return False
     op = expr._op
@@ -47,15 +47,27 @@ def _excluded(expr, roots, group):
         return False
     stats = group[1][leaf.index][3].get(12, {})
     if op == "is_null":
+        if 3 not in stats and read_column is not None:
+            return None not in read_column(leaf)
         return stats.get(3) == 0
     literal = expr._args[1]
-    if literal._op != "lit" or 5 not in stats or 6 not in stats:
+    if literal._op != "lit":
         return False
     value = literal._args[0]
     if leaf.dtype not in (pk.Int64, pk.Boolean, pk.Date, pk.String):
         return False
-    low = _bound(stats[6], leaf)
-    high = _bound(stats[5], leaf)
+    if 5 in stats and 6 in stats:
+        low = _bound(stats[6], leaf)
+        high = _bound(stats[5], leaf)
+    elif read_column is not None:
+        values = read_column(leaf)
+        if None in values:
+            values = [v for v in values if v is not None]
+        if not values:
+            return False
+        low, high = min(values), max(values)
+    else:
+        return False
     if type(value) is not type(low):
         return False
     if op == "eq":
@@ -71,7 +83,9 @@ def _excluded(expr, roots, group):
     return high < value
 
 
-def excluded(predicates, roots, group):
+def excluded(predicates, roots, group, read_column):
     # Decoding is skipped only on proof of no matches. The full predicate
     # is still evaluated by Piko on every candidate row group.
+    if len(predicates) == 1 and len(roots) > 1:
+        return _excluded(predicates[0], roots, group, read_column)
     return any(_excluded(expr, roots, group) for expr in predicates)

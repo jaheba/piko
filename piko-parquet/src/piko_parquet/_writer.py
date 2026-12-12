@@ -15,10 +15,12 @@ from piko_parquet._compact import (
     record,
 )
 from piko_parquet._encoding import (
+    DELTA_BINARY_PACKED,
     MAX_PAGE_ROWS,
     PLAIN,
     RLE,
     RLE_DICTIONARY,
+    encode_delta,
     encode_plain,
     encode_runs,
 )
@@ -61,7 +63,7 @@ def _chunk(leaf, start, codec, zstd_dict, page_entries):
     entries = leaf.levels
     present = entries.values
     count = len(entries.definitions)
-    encodings = [PLAIN, RLE]
+    encodings = [RLE]
     dictionary = b""
     size = 0
     # Dictionaries belong to a whole chunk. Use plain pages for large
@@ -76,8 +78,11 @@ def _chunk(leaf, start, codec, zstd_dict, page_entries):
             def length(v):
                 return 4 + len(v.encode("utf-8") if dtype == pk.String else v)
 
-            if sum(length(v) for v in lookup) + len(encoded) + 24 < sum(
-                length(v) for v in present
+            # Each duplicate saves at least its four-byte length prefix.
+            overhead = len(encoded) + 24
+            if 4 * (len(present) - len(lookup)) > overhead or (
+                sum(length(v) for v in lookup) + overhead
+                < sum(length(v) for v in present)
             ):
                 dictionary, size = _page(
                     encode_plain(list(lookup), dtype),
@@ -87,7 +92,7 @@ def _chunk(leaf, start, codec, zstd_dict, page_entries):
                     zstd_dict,
                     True,
                 )
-                encodings.append(RLE_DICTIONARY)
+                encodings.append(PLAIN)
 
     pages = [dictionary]
     offset = 0
@@ -109,16 +114,25 @@ def _chunk(leaf, start, codec, zstd_dict, page_entries):
         levels = _levels(repetitions, leaf.repetition) + _levels(
             definitions, leaf.definition
         )
-        data = (
-            encoded
-            if dictionary
-            else encode_plain(values, dtype, leaf.physical)
-        )
+        encoding = PLAIN
+        if dictionary:
+            data = encoded
+            encoding = RLE_DICTIONARY
+        else:
+            data = (
+                encode_delta(values, leaf.physical, dtype) if codec else None
+            )
+            if data is None:
+                data = encode_plain(values, dtype, leaf.physical)
+            else:
+                encoding = DELTA_BINARY_PACKED
+        if encoding not in encodings:
+            encodings.append(encoding)
         page, length_bytes = _page(
             levels + data,
             codec,
             len(definitions),
-            RLE_DICTIONARY if dictionary else PLAIN,
+            encoding,
             zstd_dict,
         )
         size += length_bytes

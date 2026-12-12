@@ -70,19 +70,6 @@ def _tables(source, tables):
             raise ValueError("missing Zstandard repeat table")
 
 
-def _offset(value, literals, offsets):
-    if value > 3:
-        distance = value - 3
-    else:
-        # Without literals, code 1 starts at the second repeat offset.
-        index = value - 1 if literals else value
-        distance = offsets[0] - 1 if index == 3 else offsets.pop(index)
-    offsets.insert(0, distance)
-    if len(offsets) > 3:
-        offsets.pop()
-    return distance
-
-
 def _sequences(source, literals, tables, offsets, out, end):
     count = source.byte()
     if count == 255:
@@ -98,6 +85,7 @@ def _sequences(source, literals, tables, offsets, out, end):
     stream = ReverseBits(source.data[source.pos :])
     ll_table, of_table, ml_table = [table for _, table in tables]
     ls, os, ms = [stream.read(log) for log, _ in tables]
+    first, second, third = offsets
     pos = 0
     for i in range(count):
         ll, lw, lb = ll_table[ls]
@@ -108,12 +96,28 @@ def _sequences(source, literals, tables, offsets, out, end):
         # contiguously, followed by the three entropy state transitions.
         lbits = _LL_BITS[ll]
         mbits = _ML_BITS[ml]
-        extra = stream.read(of + mbits + lbits)
+        state_bits = lw + mw + ow if i + 1 < count else 0
+        packed = stream.read(of + mbits + lbits + state_bits)
+        extra = packed >> state_bits
         length = _LL[ll] + (extra & ((1 << lbits) - 1))
         extra >>= lbits
         match = _ML[ml] + (extra & ((1 << mbits) - 1))
         code = (1 << of) + (extra >> mbits)
-        distance = _offset(code, length, offsets)
+
+        # New distances displace the oldest repeat offset. Without
+        # literals the repeat codes skip the first offset and add first-1.
+        if code > 3:
+            first, second, third = code - 3, first, second
+        else:
+            repeat = code if length else code + 1
+            if repeat == 2:
+                first, second = second, first
+            elif repeat == 3:
+                first, second, third = third, first, second
+            elif repeat == 4:
+                first, second, third = first - 1, first, second
+        distance = first
+
         if pos + length > len(literals) or len(out) + length + match > end:
             raise ValueError("invalid Zstandard sequence length")
         if length:
@@ -132,11 +136,13 @@ def _sequences(source, literals, tables, offsets, out, end):
             )
 
         if i + 1 < count:
-            states = stream.read(lw + mw + ow)
+            states = packed & ((1 << state_bits) - 1)
             os = ob + (states & ((1 << ow) - 1))
             states >>= ow
             ms = mb + (states & ((1 << mw) - 1))
             ls = lb + (states >> mw)
+
+    offsets[0], offsets[1], offsets[2] = first, second, third
     if stream.left:
         raise ValueError("trailing Zstandard sequence bits")
     out.extend(literals[pos:])

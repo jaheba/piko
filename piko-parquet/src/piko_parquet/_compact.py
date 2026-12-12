@@ -43,6 +43,10 @@ def varint(value):
     return bytes(out)
 
 
+def zigzag(value):
+    return varint(2 * value if value >= 0 else -2 * value - 1)
+
+
 def _encode(kind, value):
     if kind in (TRUE, FALSE):
         # Compact Boolean fields carry their value in the field header.
@@ -60,8 +64,7 @@ def _encode(kind, value):
         if count >= 15:
             header += varint(count)
         return header + b"".join([_encode(item, v) for v in values])
-    # Compact integers use zigzag encoding before the unsigned varint.
-    return varint(2 * value if value >= 0 else -2 * value - 1)
+    return zigzag(value)
 
 
 def record(*fields):
@@ -111,8 +114,12 @@ class Reader:
         return value
 
     def varint(self):
-        value = 0
-        for shift in range(0, 70, 7):
+        # Small field values and lengths fit in one byte.
+        first = self.byte()
+        if first < 128:
+            return first
+        value = first & 127
+        for shift in range(7, 70, 7):
             byte = self.byte()
             value |= (byte & 127) << shift
             if byte < 128:

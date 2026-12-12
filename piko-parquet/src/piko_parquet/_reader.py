@@ -105,9 +105,15 @@ def _data_page(header, body, codec, leaf, dictionary, remaining, zstd_dict):
         dictionary,
         leaf.size,
     )
-    leaf.levels.definitions.extend(definitions)
-    leaf.levels.repetitions.extend(repetitions)
-    leaf.levels.values.extend(values)
+    levels = leaf.levels
+    if levels.definitions:
+        levels.definitions.extend(definitions)
+        levels.repetitions.extend(repetitions)
+        levels.values.extend(values)
+    else:
+        levels.definitions = definitions
+        levels.repetitions = repetitions
+        levels.values = values
     return rows
 
 
@@ -279,7 +285,35 @@ class ParquetFile:
             for_read(self.fields, self.locations[names[i]]) for i in selected
         ]
 
+    def _group(self, group, count, roots, predicates):
+        # The filter column may be decoded first. Keep the output in
+        # projection order regardless of the order of the reads.
+        batch = dict.fromkeys(roots)
+
+        def read_column(root):
+            for leaf in root.leaves:
+                _column(self, group[1][leaf.index], leaf, group[3], count)
+            batch[root.name] = assemble(root, count)
+            for leaf in root.leaves:
+                leaf.levels = None
+            return batch[root.name]
+
+        # A filter without statistics can inspect its own column first.
+        # Keep that column for the sink if the group survives.
+        if predicates and excluded(predicates, roots, group, read_column):
+            return None
+        for name, root in roots.items():
+            if batch[name] is None:
+                read_column(root)
+        return batch
+
     def read(self, columns, n_rows, sink=None, predicates=(), expected=None):
+        try:
+            return self._read(columns, n_rows, sink, predicates, expected)
+        except (KeyError, AttributeError, OverflowError) as error:
+            raise ValueError("invalid Parquet metadata") from error
+
+    def _read(self, columns, n_rows, sink, predicates, expected):
         if n_rows is not None and (type(n_rows) is not int or n_rows < 0):
             raise ValueError("n_rows must be a nonnegative integer")
         roots = self.roots(columns)
@@ -289,7 +323,7 @@ class ParquetFile:
             schema.items()
         ):
             raise ValueError("Parquet inputs have different schemas")
-        values = {name: [] for name in schema}
+        values = None
         remaining = self.height if n_rows is None else min(n_rows, self.height)
         consumed = False
         for group in self.groups:
@@ -301,48 +335,43 @@ class ParquetFile:
             if len(group[1]) != self.width:
                 raise ValueError("inconsistent Parquet row group column count")
             remaining -= count
-            if predicates and excluded(predicates, by_name, group):
+            batch = self._group(group, count, by_name, predicates)
+            if batch is None:
                 continue
-            for root in roots:
-                for leaf in root.leaves:
-                    _column(
-                        self,
-                        group[1][leaf.index],
-                        leaf,
-                        group[3],
-                        count,
-                    )
-                values[root.name].extend(assemble(root, count))
-                for leaf in root.leaves:
-                    leaf.levels = None
             if sink is not None:
-                sink.consume(_frame(values, schema, count))
+                sink.consume(_frame(batch, schema, count))
                 consumed = True
-                values = {name: [] for name in schema}
                 left = getattr(sink, "remaining", None)
                 if left is not None and left <= 0:
                     break
-        if sink is None:
-            return _frame(values, schema, len(values[roots[0].name]))
+            elif values is None:
+                values = batch
+            else:
+                for name in schema:
+                    values[name].extend(batch[name])
+
         if not consumed:
-            sink.consume(_frame(values, schema, 0))
+            if values is None:
+                values = {name: [] for name in schema}
+            result = _frame(values, schema, len(values[roots[0].name]))
+            if sink is None:
+                return result
+            sink.consume(result)
         return schema, self.height
 
 
-def _read(
-    source, columns, n_rows, sink=None, predicates=(), expected=None, **options
-):
-    try:
-        if isinstance(source, bytes) or hasattr(source, "read"):
-            return ParquetFile(source, **options).read(
-                columns, n_rows, sink, predicates, expected
-            )
-        with Path(source).open("rb") as stream:
-            return ParquetFile(stream, **options).read(
-                columns, n_rows, sink, predicates, expected
-            )
-    except (KeyError, AttributeError, OverflowError) as error:
-        raise ValueError("invalid Parquet metadata") from error
+def _with_file(source, options, visit):
+    def opened(data):
+        try:
+            file = ParquetFile(data, **options)
+        except (KeyError, AttributeError, OverflowError) as error:
+            raise ValueError("invalid Parquet metadata") from error
+        return visit(file)
+
+    if isinstance(source, bytes) or hasattr(source, "read"):
+        return opened(source)
+    with Path(source).open("rb") as stream:
+        return opened(stream)
 
 
 def read_parquet(
@@ -355,27 +384,35 @@ def read_parquet(
     external_files=None,
 ):
     """Read selected columns from a path, binary stream or bytes into a Piko frame."""
-    return _read(
-        source,
-        columns,
-        n_rows,
-        int96_as_ns=int96_as_ns,
-        zstd_dict=zstd_dict,
-        external_files=external_files,
-    )
+    options = {
+        "int96_as_ns": int96_as_ns,
+        "zstd_dict": zstd_dict,
+        "external_files": external_files,
+    }
+    return _with_file(source, options, lambda file: file.read(columns, n_rows))
 
 
-def _scan_into(sources, columns, n_rows, sink, predicates, options):
-    schema = None
-    for part in sources:
-        schema, height = _read(
-            part, columns, n_rows, sink, predicates, schema, **options
-        )
-        if n_rows is not None:
-            n_rows -= height
-            if n_rows <= 0:
+def _scan_into(sources, columns, options, plan):
+    def start(file):
+        empty = file.read(columns, 0)
+        projected, limit, sink, predicates, tail = plan(empty.schema)
+        selected = projected or columns
+        result = file.read(selected, limit, sink, predicates)
+        return (selected, limit, sink, predicates, tail), result
+
+    scan, (schema, height) = _with_file(sources[0], options, start)
+    selected, limit, sink, predicates, tail = scan
+
+    def consume(file):
+        return file.read(selected, limit, sink, predicates, schema)
+
+    for part in sources[1:]:
+        if limit is not None:
+            limit -= height
+            if limit <= 0:
                 break
         left = getattr(sink, "remaining", None)
         if left is not None and left <= 0:
             break
-    return sink.finish()
+        _, height = _with_file(part, options, consume)
+    return sink.finish(), tail

@@ -3532,3 +3532,31 @@ def test_parquet_flat_runs_and_partial_map_pages(piko):
     # Exporting maps must still return fresh Python containers.
     result["m"].to_list()[2][0]["key"] = "changed"
     assert result.rows() == frame.rows()
+
+
+def test_parquet_delta_boundaries_and_partial_pages(piko):
+    rows = range(551)
+    data = {
+        "up": [2**63 - 8 + i for i in rows],
+        "down": [2**32 - 1 - i for i in rows],
+        "sparse": [None if i % 9 == 0 else i % 31 for i in rows],
+        "constant": [-(2**63)] * len(rows),
+        "wide": [(-(2**63) if i % 2 else 2**63 - 1) for i in rows],
+    }
+    schema = {
+        "up": piko.UInt64,
+        "down": piko.UInt32,
+        "sparse": piko.Int32,
+        "constant": piko.Int64,
+        "wide": piko.Int64,
+    }
+    frame = piko.DataFrame(data, schema=schema)
+    payload = frame.write_parquet(compression="snappy", page_entries=256)
+    result = piko.read_parquet(payload)
+    assert result.schema == schema
+    assert result.rows() == frame.rows()
+
+    scan = piko.scan_parquet([payload, payload], n_rows=560)
+    assert scan.select("down").collect().rows() == [
+        (2**32 - 1 - i % 551,) for i in range(560)
+    ]

@@ -5,7 +5,14 @@ from math import copysign, frexp, isinf, isnan, ldexp
 
 import piko as pk
 from piko._decimal import _decimal_integer, _decimal_spec, _decimal_value
-from piko_parquet._compact import Reader, buffer, little, varint
+from piko_parquet._compact import (
+    _INT_BYTES,
+    Reader,
+    buffer,
+    little,
+    varint,
+    zigzag,
+)
 from piko_parquet._types import (
     BOOLEAN,
     BYTE_ARRAY,
@@ -129,9 +136,20 @@ def _unpack(source, count, width):
             values.extend(table[byte])
         return values if len(values) == count else values[:count]
 
+    mask = (1 << width) - 1
+    if _INT_BYTES and count <= 64:
+        # Bounded miniblocks can be unpacked in a single integer. For
+        # longer runs, shifting the whole buffer would be quadratic.
+        packed = int.from_bytes(
+            source.take((count * width + 7) // 8), "little"
+        )
+        return [
+            (packed >> shift) & mask
+            for shift in range(0, count * width, width)
+        ]
+
     bits = 0
     available = 0
-    mask = (1 << width) - 1
     # Widths here exceed two bits, so padding may contain at most two
     # further values. Read only the bytes belonging to this run.
     for byte in source.take((count * width + 7) // 8):
@@ -154,9 +172,10 @@ def encode_runs(values, width):
 
     # Bit-packed runs consist of whole groups of eight, padded only at the end.
     groups = (len(values) + 7) // 8
-    return varint((groups << 1) | 1) + pack(
-        values + [0] * (groups * 8 - len(values)), width
-    )
+    padding = groups * 8 - len(values)
+    if padding:
+        values = values + [0] * padding
+    return varint((groups << 1) | 1) + pack(values, width)
 
 
 def decode_runs(source, count, width):
@@ -172,12 +191,18 @@ def decode_runs(source, count, width):
         if header & 1:
             if run * 8 > left + 7:
                 raise ValueError("oversized Parquet bit-packed run")
-            values.extend(_unpack(source, run * 8, width)[:left])
+            part = _unpack(source, run * 8, width)
+            if len(part) > left:
+                part = part[:left]
         else:
             value = source.uint((width + 7) // 8)
             if value >= 1 << width or run > left:
                 raise ValueError("invalid Parquet repeated run")
-            values.extend([value] * run)
+            part = [value] * run
+        if values:
+            values.extend(part)
+        else:
+            values = part
     if source.pos != source.end:
         raise ValueError("unexpected data at end of Parquet runs")
     return values
@@ -331,6 +356,62 @@ def decode_plain(source, count, physical, dtype, size=None):
     return values
 
 
+def encode_delta(values, physical, dtype):
+    """Try DELTA_BINARY_PACKED on integer pages with small changes."""
+    if (
+        len(values) < 128
+        or physical not in (INT32, INT64)
+        or dtype in (pk.Date, pk.Null)
+        or dtype.startswith("Decimal(")
+    ):
+        return None
+
+    # Split into 128 deltas and four 32-value miniblocks. Avoid spending
+    # time on a full page of wide deltas that are better left to PLAIN.
+    bits = 32 if physical == INT32 else 64
+    sign = 1 << (bits - 1)
+    # Even unsigned logical values start with a signed physical word.
+    first = values[0]
+    if first >= sign:
+        first -= 2 * sign
+    parts = [varint(128), varint(4), varint(len(values)), zigzag(first)]
+    for start in range(1, len(values), 128):
+        stop = min(start + 128, len(values))
+        deltas = [values[i] - values[i - 1] for i in range(start, stop)]
+        minimum = min(deltas)
+        high = max(deltas)
+        if (
+            minimum < -sign
+            or high >= sign
+            or (high - minimum).bit_length() > min(bits // 2, 24)
+        ):
+            return None
+        parts.append(zigzag(minimum))
+        if high == minimum:
+            parts.append(b"\0" * 4)
+            continue
+
+        widths = [0] * 4
+        blocks = []
+        for i in range(0, len(deltas), 32):
+            block = deltas[i : i + 32]
+            width = (max(block) - minimum).bit_length()
+            widths[i // 32] = width
+            if width and _INT_BYTES:
+                # A miniblock fits in a few hundred bits. Serializing it
+                # at full width pads any unused final slots with zero.
+                packed = 0
+                for v in reversed(block):
+                    packed = (packed << width) | (v - minimum)
+                blocks.append(packed.to_bytes(4 * width, "little"))
+            elif width:
+                adjusted = [v - minimum for v in block]
+                blocks.append(pack(adjusted + [0] * (32 - len(block)), width))
+        parts.append(bytes(widths))
+        parts.extend(blocks)
+    return b"".join(parts)
+
+
 def _delta(source, count, bits):
     block = source.varint()
     groups = source.varint()
@@ -360,10 +441,37 @@ def _delta(source, count, bits):
                 raise ValueError("invalid Parquet delta width")
             # Only the last used miniblock is padded. Its width still
             # determines the offset of the next stream (e.g. suffix bytes).
+            n = min(size, count - len(values))
+            if not width:
+                last = current + minimum * n
+                # A constant step is common for IDs and time series.
+                # Use the general loop when a signed value wraps around.
+                if -sign <= last < sign:
+                    if minimum:
+                        values.extend(
+                            range(current + minimum, last + minimum, minimum)
+                        )
+                    else:
+                        values.extend([current] * n)
+                    current = last
+                    continue
             part = Reader(source.take(size * width // 8))
-            for delta in _unpack(part, min(size, count - len(values)), width):
-                current = (((current + minimum + delta) & mask) ^ sign) - sign
-                values.append(current)
+            deltas = _unpack(part, n, width)
+            # Bound every prefix of this miniblock before omitting the
+            # two's-complement wrap required by DELTA_BINARY_PACKED.
+            if (
+                current + minimum * n >= -sign
+                and current + (minimum + (1 << width) - 1) * n < sign
+            ):
+                for delta in deltas:
+                    current += minimum + delta
+                    values.append(current)
+            else:
+                for delta in deltas:
+                    current = (
+                        ((current + minimum + delta) & mask) ^ sign
+                    ) - sign
+                    values.append(current)
     return values
 
 
@@ -409,7 +517,14 @@ def decode_values(
         )
         if not width or len(data) != count * width:
             raise ValueError("invalid Parquet byte stream split")
-        source = Reader(b"".join([data[i::count] for i in range(count)]))
+        if struct is not None and count > width:
+            # CPython can interleave the lanes with one bulk copy per lane.
+            out = bytearray(len(data))
+            for lane in range(width):
+                out[lane::width] = data[lane * count : (lane + 1) * count]
+            source = Reader(bytes(out))
+        else:
+            source = Reader(b"".join([data[i::count] for i in range(count)]))
         encoding = PLAIN
     if encoding == PLAIN:
         values = decode_plain(source, count, physical, dtype, size)
