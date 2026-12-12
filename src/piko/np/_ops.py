@@ -1,8 +1,10 @@
 """Elementwise operations and matrix products."""
 
 import builtins
+import cmath
 import math
 import operator
+import warnings
 from bisect import bisect_right
 
 from piko.np._array import (
@@ -28,6 +30,8 @@ _COMPARISONS = (
 def _divide(x, y):
     if y:
         return x / y
+    if isinstance(x, complex) or isinstance(y, complex):
+        return complex(_divide(x.real, 0), _divide(x.imag, 0))
     if not x or math.isnan(x):
         return math.nan
     return math.copysign(math.inf, x * math.copysign(1, y))
@@ -47,8 +51,10 @@ def _common_dtype(left, right, a, b):
     for value, other in ((left, b), (right, a)):
         if type(value) is int and other.dtype != "bool":
             return other.dtype
-        if type(value) is float and other.dtype.startswith("float"):
+        if type(value) is float and other.dtype.kind in "fc":
             return other.dtype
+        if type(value) is complex and other.dtype.kind in "fc":
+            return _promote(other.dtype, "complex64")
     return _promote(a.dtype, b.dtype)
 
 
@@ -58,8 +64,22 @@ def _apply(op, left, right):
     if ma.isMaskedArray(left) or ma.isMaskedArray(right):
         return ma._binary(op, left, right)
 
-    a, b = asarray(left), asarray(right)
+    # Compare string cells with Python values without truncating the other
+    # operand to the array's fixed width.
+    if (
+        op in _COMPARISONS
+        and isinstance(left, ndarray)
+        and left.dtype.kind in "USO"
+    ):
+        a, b = left, asarray(right, dtype=object)
+    else:
+        a, b = asarray(left), asarray(right)
     shape = _broadcast_shape(a, b)
+    if a.dtype.kind in "mM" or b.dtype.kind in "mM":
+        from piko.np import _temporal
+
+        return _temporal._binary(op, a, b, shape, op in _COMPARISONS)
+
     target = _common_dtype(left, right, a, b)
     if op in _COMPARISONS:
         target = "bool"
@@ -84,7 +104,7 @@ def _apply(op, left, right):
         op = _float_power
     elif op is operator.truediv:
         op = _divide
-        if not target.startswith("float"):
+        if not target.startswith(("float", "complex")):
             target = "float64"
     elif op in (operator.floordiv, operator.mod):
         if target.startswith("float"):
@@ -97,7 +117,7 @@ def _apply(op, left, right):
         op = lambda x, y: operation(x, y) if y else zero(x, y)
     elif op is operator.sub and target == "bool":
         raise TypeError("boolean subtraction is not supported")
-    elif op is operator.pow:
+    elif op is operator.pow and target.startswith(("int", "uint")):
         if any(x < 0 for x in b._flat()):
             raise ValueError(
                 "integers cannot be raised to negative integer powers"
@@ -123,13 +143,15 @@ def _unary(func, a, *, predicate=False):
     if ma.isMaskedArray(a):
         data = ma.getdata(a)
         mask = ma.getmaskarray(a).copy()
-        if func is math.sqrt:
+        if data.dtype.kind != "c" and func is math.sqrt:
             mask |= data < 0
-        if func in (math.log, math.log10):
+        if data.dtype.kind != "c" and func in (math.log, math.log10):
             mask |= data <= 0
         return ma.MaskedArray(_unary(func, data, predicate=predicate), mask)
 
     a = asarray(a)
+    if a.dtype.kind == "c":
+        func = getattr(cmath, func.__name__)
     if predicate:
         # isfinite and isnan already return booleans for every numeric dtype.
         if not a.ndim:
@@ -208,20 +230,45 @@ def greater(x1, x2):
     return _apply(operator.gt, x1, x2)
 
 
-def where(condition, x=None, y=None):
-    if x is None and y is None:
+_MISSING = object()
+
+
+def where(condition, x=_MISSING, y=_MISSING, /):
+    if x is _MISSING and y is _MISSING:
         from piko.np._indexing import nonzero
 
         return nonzero(condition)
-    mask, a, b = asarray(condition), asarray(x), asarray(y)
+    if x is _MISSING or y is _MISSING:
+        raise ValueError("either both or neither of x and y must be given")
+    mask = asarray(condition)
+    a = asarray(x, dtype=object if x is None else None)
+    b = asarray(y, dtype=object if y is None else None)
+    target = _common_dtype(x, y, a, b)
+    # Validate both scalar choices even if the mask selects only one of them.
+    if target.startswith(("int", "uint")):
+        for value in (x, y):
+            if type(value) is int:
+                _cast(target)(value)
+    if target.startswith("float") and target != "float64":
+        for value in (x, y):
+            if (
+                type(value) is float
+                and math.isfinite(value)
+                and math.isinf(_cast(target)(value))
+            ):
+                warnings.warn(
+                    "overflow encountered in cast",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
     shape = _broadcast_shape(mask, a, b)
     values = zip(
         mask._broadcast(shape), a._broadcast(shape), b._broadcast(shape)
     )
     selected = (v if keep else w for keep, v, w in values)
-    if shape and a.dtype == b.dtype:
+    if a.dtype == b.dtype:
         return _view(list(selected), shape, a.dtype)
-    return _result(selected, shape, _common_dtype(x, y, a, b))
+    return _view(list(map(_cast(target), selected)), shape, target)
 
 
 def matmul(x1, x2):
@@ -253,7 +300,7 @@ def dot(a, b):
 def array_equal(a, b, equal_nan=False):
     a, b = asarray(a), asarray(b)
     return a.shape == b.shape and builtins.all(
-        x == y or (equal_nan and math.isnan(x) and math.isnan(y))
+        x == y or (equal_nan and cmath.isnan(x) and cmath.isnan(y))
         for x, y in zip(a._flat(), b._flat())
     )
 
@@ -267,28 +314,69 @@ def square(x):
     return a * a
 
 
-def interp(x, xp, fp):
-    x = asarray(x)
-    xp, fp = asarray(xp), asarray(fp)
+def _interpolate(t, x0, x1, y0, y1):
+    # Evaluate from the opposite endpoint if the first expression combines
+    # infinities of opposite signs. Equal endpoints define a constant.
+    if y0 == y1:
+        return y0
+    slope = (y1 - y0) / (x1 - x0)
+    value = y0 + slope * (t - x0)
+    return y1 + slope * (t - x1) if math.isnan(value) else value
+
+
+def interp(x, xp, fp, left=None, right=None, period=None):
+    x, xp, fp = asarray(x), asarray(xp), asarray(fp)
     if xp.ndim != 1 or fp.ndim != 1:
         raise ValueError("sample coordinates must be vectors")
-    xp, fp = xp.tolist(), fp.tolist()
-    if not xp or len(xp) != len(fp):
+    if x.dtype.kind == "c" or xp.dtype.kind == "c":
+        raise TypeError("sample coordinates must be real")
+    target = "complex128" if fp.dtype.kind == "c" else "float64"
+    if period is not None:
+        period = builtins.abs(period)
+        if period == 0:
+            raise ValueError("period must be nonzero")
+    if xp.size != fp.size or (x.size and not xp.size):
         raise ValueError("invalid sample coordinates")
+    if not x.size:
+        return _view([], x.shape, target)
+
+    xp, fp = list(map(float, xp._flat())), list(map(_cast(target), fp._flat()))
+    if period is not None:
+        # Sort wrapped coordinates together with their values. Extend each
+        # edge by a sample from the adjacent cycle to interpolate the seam.
+        pairs = sorted(
+            zip((t % period for t in xp), fp), key=operator.itemgetter(0)
+        )
+        xp, fp = zip(*pairs)
+        xp = (xp[-1] - period, *xp, xp[0] + period)
+        fp = (fp[-1], *fp, fp[0])
+        left = right = None
 
     def linear(t):
+        if period is not None:
+            t %= period
+        if t < xp[0]:
+            return fp[0] if left is None else left
+        if t > xp[-1]:
+            return fp[-1] if right is None else right
+        if len(xp) == 1:
+            return fp[0]
         if math.isnan(t):
             return math.nan
-        j = bisect_right(xp, t)
-        if j == 0:
-            return fp[0]
-        if j == len(xp):
-            return fp[-1]
-        return fp[j - 1] + (t - xp[j - 1]) * (fp[j] - fp[j - 1]) / (
-            xp[j] - xp[j - 1]
-        )
+        j = min(bisect_right(xp, t), len(xp) - 1)
+        if t == xp[j]:
+            return fp[j]
+        if t == xp[j - 1]:
+            return fp[j - 1]
+        a, b = fp[j - 1], fp[j]
+        if target == "complex128":
+            return complex(
+                _interpolate(t, xp[j - 1], xp[j], a.real, b.real),
+                _interpolate(t, xp[j - 1], xp[j], a.imag, b.imag),
+            )
+        return _interpolate(t, xp[j - 1], xp[j], a, b)
 
-    return _result(map(linear, x._flat()), x.shape, "float64")
+    return _result(map(linear, x._flat()), x.shape, target)
 
 
 def invert(a, out=None):
@@ -296,21 +384,53 @@ def invert(a, out=None):
     return _write_out(value, out)
 
 
-def nan_to_num(x):
+def nan_to_num(x, copy=True, nan=0.0, posinf=None, neginf=None):
+    from piko.np import ma
+
+    if ma.isMaskedArray(x):
+        data = nan_to_num(x.data, copy, nan, posinf, neginf)
+        if not copy and x.ndim:
+            return x
+        return ma.MaskedArray(data, ma.getmaskarray(x).copy())
     a = asarray(x)
     limits = {
         "float16": 65504.0,
         "float32": float.fromhex("0x1.fffffep127"),
         "float64": float.fromhex("0x1.fffffffffffffp1023"),
     }
-    if a.dtype not in limits:
-        return a.copy()
+    if a.dtype.kind not in "fc":
+        if not a.ndim:
+            return a[()]
+        return a.copy() if copy else a
+    component = {"complex64": "float32", "complex128": "float64"}.get(
+        a.dtype, a.dtype
+    )
+    limit = limits[component]
+    replacements = (
+        nan,
+        limit if posinf is None else posinf,
+        -limit if neginf is None else neginf,
+    )
 
-    def replace(v):
-        if math.isnan(v):
-            return 0.0
-        if math.isinf(v):
-            return math.copysign(limits[a.dtype], v)
-        return v
+    def replace(value, missing, positive, negative):
+        if math.isnan(value):
+            return missing
+        if math.isinf(value):
+            return positive if value > 0 else negative
+        return value
 
-    return _result(map(replace, a._flat()), a.shape, a.dtype)
+    def convert(value, *values):
+        # Replace real and imaginary parts independently and only once.
+        if isinstance(value, complex):
+            return complex(
+                replace(value.real, *values), replace(value.imag, *values)
+            )
+        return replace(value, *values)
+
+    choices = (asarray(v)._broadcast(a.shape) for v in replacements)
+    result = _result(map(convert, a._flat(), *choices), a.shape, a.dtype)
+    if not copy and hasattr(x, "shape") and hasattr(x, "__setitem__"):
+        x[...] = result
+        if a.ndim:
+            return x
+    return result

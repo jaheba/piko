@@ -16,10 +16,18 @@ uv run --locked python tests/compat/upstream/run_numpy.py --broad -q --tb=short
 uv run --locked python tests/compat/upstream/run_numpy.py --broad -k TestDiff -v
 ```
 
+For a separate diagnostic, convert returned arrays and numeric scalars to NumPy before the assertions run.
+
+```sh
+uv run --locked python tests/compat/upstream/run_numpy.py --broad --numpy-results -q
+```
+
+This helps identify assertions that depend on NumPy types, including comparisons that use scalar truth testing on a Piko array. The conversion can hide differences in identity, subclass and view behavior. It leaves exceptions unchanged. Count these results separately from the ordinary run.
+
 ## What a pass means
 
 Each upstream class maps to one operation in `CLASSES`. The Piko run redirects both direct imports and calls through the test module's `np` name for that operation alone. NumPy still constructs inputs, computes reference values and runs its original assertions. A guard checks that each case calls Piko. The runner excludes `TestWhere.test_largedim` in both modes because it only exercises NumPy's `ndarray.nonzero` method.
 
-This checks individual functions with upstream inputs. It does not measure a wholesale package replacement. Failures can involve unsupported signatures, dtypes, subclass behavior, or assertion helpers that expect NumPy array identity. A passing exception test may also raise the expected exception for a different reason. For example, the stacking tests for unsafe casts expect a TypeError that Piko already raises for unsupported keywords. Those cases are outside the default set.
+This checks individual functions with upstream inputs. It does not measure a wholesale package replacement. Failures can involve unsupported signatures, dtypes, subclass behavior, or assertion helpers that expect NumPy array identity. An exception test can pass for the wrong reason, so cover successful calls with the same keywords in direct tests as well. NumPy's own `AxisError` and `piko.np.exceptions.AxisError` are distinct classes.
 
-Keep direct Piko array comparisons in [test_np.py](../test_np.py). To extend coverage, add an upstream class and its operation, check the control and broad runs, then list the supported methods in `CASES`. Pytest retains their original parametrization. Recheck the selection when upgrading NumPy.
+Keep direct Piko array comparisons in [test_np.py](../test_np.py). To extend coverage, add an upstream class and its operation, check the control and broad runs, then list the supported methods in `CASES`. Set the entry to `None` to include the whole class. Pytest retains their original parametrization. Recheck the selection when upgrading NumPy.

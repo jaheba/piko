@@ -1,12 +1,14 @@
 """Array dtypes, scalar classes and conversions to Piko numeric widths."""
 
 import operator
+import struct
 
 from piko._schema import (
     _BOUNDS,
     _FLOATS,
     _NUMERIC_TYPES,
     Boolean,
+    Float32,
     Float64,
     Int128,
     UInt128,
@@ -14,6 +16,7 @@ from piko._schema import (
     _float_value,
     _numeric_supertype,
 )
+from piko.np import _temporal
 
 _NAMES = {
     ("bool" if name == Boolean else name.lower()): name
@@ -26,11 +29,25 @@ _ALIASES = {
     float: "float64",
     "int": "int64",
     "float": "float64",
+    "complex": "complex128",
+    complex: "complex128",
+    "f": "float32",
+    "d": "float64",
+    "O": "object",
 }
 
 
+_KINDS = {"o": "O", "d": "M", "t": "m"}
+
+
+def _expand_temporal_alias(name):
+    if name.startswith(("m8[", "M8[")):
+        return ("timedelta64" if name[0] == "m" else "datetime64") + name[2:]
+    return name
+
+
 class dtype(str):
-    """String-compatible numeric dtype with a corresponding scalar class."""
+    """String-compatible dtype with a corresponding scalar class."""
 
     def __new__(cls, name):
         if isinstance(name, cls):
@@ -38,11 +55,33 @@ class dtype(str):
         if isinstance(name, type) and (
             name in _TYPES.values() or name.__module__ == "numpy"
         ):
-            name = name.__name__
+            # Some platforms expose longdouble with the same storage
+            # as float64. Never silently narrow an extended-precision type.
+            if name.__module__ == "numpy" and name.__name__ in (
+                "longdouble",
+                "clongdouble",
+            ):
+                name = name(0).dtype.name
+            else:
+                name = name.__name__
+        elif getattr(name, "kind", None) in ("S", "U") and hasattr(
+            name, "str"
+        ):
+            name = name.str.lstrip("|<>=")
         elif hasattr(name, "name"):
             name = name.name
         name = _ALIASES.get(name, name)
-        if name not in _NAMES:
+        if name in _TYPES:
+            return str.__new__(cls, name)
+        if isinstance(name, str):
+            if (
+                name.startswith(("S", "U"))
+                and name[1:].isdecimal()
+                and int(name[1:]) > 0
+            ):
+                return str.__new__(cls, name)
+            name = _expand_temporal_alias(name)
+        if name not in _temporal._TYPES:
             raise TypeError(f"unsupported array dtype {name!r}")
         return str.__new__(cls, name)
 
@@ -52,31 +91,47 @@ class dtype(str):
 
     @property
     def type(self):
+        if self[0] == "S":
+            return bytes
+        if self[0] == "U":
+            return str
+        if self in _temporal._TYPES:
+            return _temporal._TYPES[self]
         return _TYPES[self]
 
     @property
     def kind(self):
-        return self[0]
+        # Canonical numeric names already start with their kind code.
+        return _KINDS.get(self[0], self[0])
 
     @property
     def itemsize(self):
+        if self.kind in "SU":
+            return int(self[1:]) * (4 if self.kind == "U" else 1)
+        if self.kind in "mM":
+            return 8
         if self == "bool":
             return 1
+        if self == "object":
+            return struct.calcsize("P")
         # Widths in the supported numeric names are expressed in bits.
-        bits = self.removeprefix("u").removeprefix("int").removeprefix("float")
-        return int(bits) // 8
+        bits = self.removeprefix("u").removeprefix("int")
+        return int(bits.removeprefix("float").removeprefix("complex")) // 8
 
     def __eq__(self, other):
         if isinstance(other, type):
+            if other.__module__ == "numpy":
+                return self.name == other.__name__
             return self.type is other or str.__eq__(
                 self, _ALIASES.get(other, "")
             )
+        if type(other) is str and self[0] in "dt":
+            other = _expand_temporal_alias(other)
         return str.__eq__(self, other)
 
     def __ne__(self, other):
-        if isinstance(other, type):
-            return not self == other
-        return str.__ne__(self, other)
+        equal = self.__eq__(other)
+        return NotImplemented if equal is NotImplemented else not equal
 
     __hash__ = str.__hash__
 
@@ -93,13 +148,18 @@ class number:
         return _SCALAR_DTYPES.get(type(self)) or dtype(type(self))
 
     def item(self):
+        if isinstance(self, complex):
+            return complex(self)
         return float(self) if isinstance(self, float) else int(self)
 
     def tolist(self):
         return self.item()
 
     def astype(self, target):
-        return dtype(target).type(_cast(dtype(target), wrap=True)(self))
+        target = dtype(target)
+        if target == "object":
+            return self.item()
+        return target.type(_cast(target, wrap=True)(self))
 
     def __truediv__(self, other):
         # Typed scalar division follows array rules for zero denominators.
@@ -183,11 +243,28 @@ class float64(floating):
     pass
 
 
+class complexfloating(inexact, complex):
+    def __new__(cls, real=0, imag=None):
+        value = complex(real) if imag is None else complex(real, imag)
+        return complex.__new__(cls, _cast(dtype(cls))(value))
+
+
+class complex64(complexfloating):
+    pass
+
+
+class complex128(complexfloating):
+    pass
+
+
 bool_ = bool
 _TYPES = {
     cls.__name__: cls
     for cls in (
         bool,
+        complex64,
+        complex128,
+        object,
         int8,
         int16,
         int32,
@@ -219,9 +296,34 @@ def _promote(left, right):
     if left == right:
         return left
 
-    common = _numeric_supertype(_NAMES[left], _NAMES[right])
-    # No wider integer can hold both signed and unsigned 64-bit values.
-    return "float64" if common == Int128 else common.lower()
+    if left in _NAMES and right in _NAMES:
+        common = _numeric_supertype(_NAMES[left], _NAMES[right])
+        # No wider integer can hold both signed and unsigned 64-bit values.
+        return "float64" if common == Int128 else common.lower()
+    if "object" in (left, right):
+        return "object"
+    if left[0] in "SU" and right[0] in "SU":
+        kind = "U" if "U" in (left[0], right[0]) else "S"
+        return dtype(kind + str(max(int(left[1:]), int(right[1:]))))
+    if (
+        left in _temporal._TYPES
+        or right in _temporal._TYPES
+        or left[0] in "SU"
+        or right[0] in "SU"
+    ):
+        raise TypeError(f"cannot promote {left} and {right}")
+    if left.startswith("complex") or right.startswith("complex"):
+        # A complex64 stores two float32 components.
+        if "complex128" in (left, right):
+            return "complex128"
+        other = right if left == "complex64" else left
+        return (
+            "complex128"
+            if _promote("float32", other) == "float64"
+            else "complex64"
+        )
+
+    raise TypeError(f"cannot promote {left} and {right}")
 
 
 def _infer(values):
@@ -231,17 +333,44 @@ def _infer(values):
         seen = True
         if isinstance(value, number):
             result = _promote(result, value.dtype)
-        elif type(value) is float:
-            result = "float64"
+        elif type(value) is complex:
+            result = "complex128"
+        elif isinstance(value, float):
+            result = _promote(result, "float64")
         elif type(value) is int:
             result = _promote(result, "int64")
         elif type(value) is not bool:
-            raise TypeError("arrays require real numbers or booleans")
+            raise TypeError("arrays require numbers or booleans")
     return result if seen else "float64"
+
+
+def _complex64(value):
+    z = complex(value)
+    return complex(
+        _float_value(z.real, Float32), _float_value(z.imag, Float32)
+    )
 
 
 def _cast(dtype, *, wrap=False):
     """Check inputs, but wrap integer results of fixed-width arithmetic."""
+    if dtype == "object":
+        return lambda x: x
+    if dtype == "complex128":
+        return complex
+    if dtype == "complex64":
+        return _complex64
+    if dtype in _temporal._TYPES:
+        return _temporal._converter(dtype)
+    if dtype[0] == "U":
+        width = int(dtype[1:])
+        return lambda x: (
+            x.decode("ascii") if isinstance(x, bytes) else str(x)
+        )[:width]
+    if dtype[0] == "S":
+        width = int(dtype[1:])
+        return lambda x: (
+            x if isinstance(x, bytes) else str(x).encode("ascii")
+        )[:width]
     target = _NAMES[dtype]
     if target == Boolean:
         return bool

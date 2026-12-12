@@ -1,9 +1,19 @@
 """Reductions in logical array order."""
 
 import builtins
+import cmath
 import math
+import warnings
 
-from piko.np._array import _is_masked, _offsets, _result, _view, asarray
+from piko.np._array import (
+    _axes,
+    _is_masked,
+    _offsets,
+    _result,
+    _view,
+    _write_out,
+    asarray,
+)
 from piko.np._dtype import dtype as _dtype
 
 
@@ -12,10 +22,7 @@ def _groups(a, axis, keepdims):
     if axis is None:
         return (1,) * a.ndim if keepdims else (), iter((list(a._flat()),))
 
-    axes = axis if isinstance(axis, tuple) else (axis,)
-    axes = tuple(a._axis(i) for i in axes)
-    if len(set(axes)) != len(axes):
-        raise ValueError("duplicate reduction axis")
+    axes = _axes(axis, a.ndim)
     outer = tuple(i for i in range(a.ndim) if i not in axes)
     shape = tuple(a.shape[i] for i in outer)
     starts = _offsets(shape, tuple(a._strides[i] for i in outer), a._offset)
@@ -37,6 +44,11 @@ def _groups(a, axis, keepdims):
     return shape, groups
 
 
+def _order_key(x):
+    # Complex values sort lexicographically by real and imaginary component.
+    return (x.real, x.imag) if isinstance(x, complex) else x
+
+
 def _reduction_dtype(op, dtype):
     if op in (builtins.all, builtins.any):
         return "bool"
@@ -45,9 +57,9 @@ def _reduction_dtype(op, dtype):
     if op is builtins.sum:
         if dtype.kind == "u":
             return "uint64"
-        if dtype.kind != "f":
+        if dtype.kind not in "fcO":
             return "int64"
-    if op in (builtins.min, builtins.max, builtins.sum) or dtype.kind == "f":
+    if op in (builtins.min, builtins.max, builtins.sum) or dtype.kind in "fcO":
         return dtype
     return "float64"
 
@@ -88,11 +100,18 @@ def _reduce(a, op, axis, keepdims, *, skip_nan=False, dtype=None):
                     else 0
                 )
         if skip_nan:
-            values = [x for x in values if not math.isnan(x)]
+            values = [x for x in values if not cmath.isnan(x)]
         if op in (builtins.min, builtins.max):
-            if skip_nan and not values and data.dtype.kind == "f":
+            if skip_nan and not values and data.dtype.kind in "fc":
                 return math.nan
-            if builtins.any(map(math.isnan, values)):
+            if data.dtype.kind == "c":
+                for value in values:
+                    if cmath.isnan(value):
+                        return value
+                return op(values, key=_order_key)
+            if data.dtype.kind == "f" and builtins.any(
+                map(math.isnan, values)
+            ):
                 return math.nan
         return op(values)
 
@@ -132,38 +151,40 @@ def nanmean(a, axis=None, *, keepdims=False):
     return _reduce(a, _mean, axis, keepdims, skip_nan=True)
 
 
-def _variance(values, ddof):
+def _group_variance(values, ddof):
     if not values:
         return math.nan
     center = _mean(values)
-    total = builtins.sum((x - center) * (x - center) for x in values)
+    if isinstance(center, complex):
+        total = builtins.sum(abs(x - center) ** 2 for x in values)
+    else:
+        total = builtins.sum((x - center) * (x - center) for x in values)
     if len(values) <= ddof:
         return math.inf if total > 0 else math.nan
     return total / (len(values) - ddof)
 
 
-def _variance_dtype(a):
-    return "float64" if _is_masked(a) else None
+def _variance(a, axis, ddof, keepdims, *, root=False):
+    from piko.np._array import _asanyarray
+
+    a = _asanyarray(a)
+    target = {"complex64": "float32", "complex128": "float64"}.get(a.dtype)
+    if _is_masked(a):
+        target = "float64"
+
+    def variance(values):
+        value = _group_variance(values, ddof)
+        return math.sqrt(value) if root else value
+
+    return _reduce(a, variance, axis, keepdims, dtype=target)
 
 
 def var(a, axis=None, ddof=0, *, keepdims=False):
-    return _reduce(
-        a,
-        lambda values: _variance(values, ddof),
-        axis,
-        keepdims,
-        dtype=_variance_dtype(a),
-    )
+    return _variance(a, axis, ddof, keepdims)
 
 
 def std(a, axis=None, ddof=0, *, keepdims=False):
-    return _reduce(
-        a,
-        lambda values: math.sqrt(_variance(values, ddof)),
-        axis,
-        keepdims,
-        dtype=_variance_dtype(a),
-    )
+    return _variance(a, axis, ddof, keepdims, root=True)
 
 
 def percentile(a, q, axis=None, *, keepdims=False):
@@ -171,7 +192,7 @@ def percentile(a, q, axis=None, *, keepdims=False):
         raise ValueError("percentile must be between 0 and 100")
 
     def quantile(values):
-        if not values or builtins.any(map(math.isnan, values)):
+        if not values or builtins.any(map(cmath.isnan, values)):
             return math.nan
         values.sort()
         pos = (len(values) - 1) * q / 100
@@ -182,20 +203,59 @@ def percentile(a, q, axis=None, *, keepdims=False):
     return _reduce(a, quantile, axis, keepdims)
 
 
-def median(a, axis=None, *, keepdims=False):
-    return percentile(a, 50, axis, keepdims=keepdims)
+def _middle(values):
+    values.sort(key=_order_key if isinstance(values[0], complex) else None)
+    mid = len(values) // 2
+    if len(values) % 2:
+        return values[mid]
+    return (values[mid - 1] + values[mid]) / 2
+
+
+def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
+    from piko.np._array import _asanyarray
+    from piko.np._temporal import _duration_median
+
+    a = _asanyarray(a)
+    if a.dtype.kind == "m":
+        value = _reduce(
+            a,
+            lambda values: _duration_median(values, a.dtype),
+            axis,
+            keepdims,
+            dtype=a.dtype,
+        )
+        return _write_out(value, out)
+
+    # Reduction groups are already private copies, even when the caller
+    # permits mutation of the input.
+    def middle(values):
+        if not values:
+            warnings.warn("Mean of empty slice.", RuntimeWarning, stacklevel=3)
+            warnings.warn(
+                "invalid value encountered in divide",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+            return math.nan
+        for x in values:
+            if isinstance(x, (float, complex)) and cmath.isnan(x):
+                return x
+        return _middle(values)
+
+    return _write_out(_reduce(a, middle, axis, keepdims), out)
 
 
 def _argmin(values):
     return builtins.min(
         range(len(values)),
-        key=lambda i: (not math.isnan(values[i]), values[i]),
+        key=lambda i: (not cmath.isnan(values[i]), _order_key(values[i])),
     )
 
 
 def _argmax(values):
     return builtins.max(
-        range(len(values)), key=lambda i: (math.isnan(values[i]), values[i])
+        range(len(values)),
+        key=lambda i: (cmath.isnan(values[i]), _order_key(values[i])),
     )
 
 
@@ -218,7 +278,7 @@ def _sorted(a, axis, indices):
     for values in groups:
         order = sorted(
             range(len(values)),
-            key=lambda i: (math.isnan(values[i]), values[i]),
+            key=lambda i: (cmath.isnan(values[i]), _order_key(values[i])),
         )
         data.extend(order if indices else (values[i] for i in order))
 
@@ -244,11 +304,11 @@ def unique(a):
     values = set()
     has_nan = False
     for value in a._flat():
-        if math.isnan(value):
+        if cmath.isnan(value):
             has_nan = True
         else:
             values.add(value)
-    data = sorted(values)
+    data = sorted(values, key=_order_key)
     if has_nan:
         data.append(math.nan)
     return _view(data, (len(data),), a.dtype)
@@ -263,11 +323,9 @@ def nanmax(a, axis=None, *, keepdims=False):
 
 
 def nanmedian(a, axis=None, *, keepdims=False):
-    from statistics import median
-
     return _reduce(
         a,
-        lambda g: median(g) if g else math.nan,
+        lambda g: _middle(g) if g else math.nan,
         axis,
         keepdims,
         skip_nan=True,

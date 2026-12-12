@@ -4,7 +4,7 @@ from math import inf as inf
 from math import nan as nan
 from math import pi as pi
 
-from piko.np import linalg, ma, random
+from piko.np import exceptions, linalg, ma, random
 from piko.np._accumulate import cumsum, diff, maximum, minimum
 from piko.np._array import array, asarray, copy, ndarray, shape
 from piko.np._creation import (
@@ -34,6 +34,9 @@ from piko.np._creation import (
 )
 from piko.np._dtype import (
     bool_,
+    complex64,
+    complex128,
+    complexfloating,
     dtype,
     float16,
     float32,
@@ -107,6 +110,7 @@ from piko.np._reduce import (
     unique,
     var,
 )
+from piko.np._temporal import isnat
 
 newaxis = None
 
@@ -125,6 +129,9 @@ __all__ = [
     "asarray",
     "bool_",
     "clip",
+    "complex64",
+    "complex128",
+    "complexfloating",
     "concatenate",
     "copy",
     "cos",
@@ -133,6 +140,7 @@ __all__ = [
     "dot",
     "dtype",
     "empty",
+    "exceptions",
     "exp",
     "expand_dims",
     "eye",
@@ -155,6 +163,7 @@ __all__ = [
     "invert",
     "isfinite",
     "isnan",
+    "isnat",
     "issubdtype",
     "linalg",
     "linspace",

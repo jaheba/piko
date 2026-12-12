@@ -1,30 +1,56 @@
 """Cumulative operations along a single axis."""
 
+import cmath
 import math
 import operator
 from itertools import accumulate, chain
 
-from piko.np._array import _result, _view, _write_out, asarray
+from piko.np._array import _asanyarray, _result, _view, _write_out, asarray
 from piko.np._creation import concatenate, full
 from piko.np._dtype import dtype as _dtype
 from piko.np._ops import _apply
-from piko.np._reduce import _groups
+from piko.np._reduce import _groups, _order_key
 
 
-def diff(a, n=1, axis=-1, prepend=None):
-    a = asarray(a)
-    axis = a._axis(axis)
+def diff(a, n=1, axis=-1, prepend=None, append=None):
+    n = operator.index(n)
     if n < 0:
         raise ValueError("order must be nonnegative")
     if n == 0:
         return a
-    if prepend is not None:
-        p = asarray(prepend)
-        if p.ndim == 0:
-            p = full(a.shape[:axis] + (1,) + a.shape[axis + 1 :], p.item())
-        a = concatenate((p, a), axis=axis)
+    a = _asanyarray(a)
+    if not a.ndim:
+        raise ValueError("diff requires at least one dimension")
+    axis = a._axis(axis)
+
+    def edge(values):
+        part = _asanyarray(values)
+        if part.ndim:
+            return part
+        return full(
+            a.shape[:axis] + (1,) + a.shape[axis + 1 :],
+            part.item(),
+            part.dtype,
+        )
+
+    if prepend is not None or append is not None:
+        parts = [a]
+        if prepend is not None:
+            parts.insert(0, edge(prepend))
+        if append is not None:
+            parts.append(edge(append))
+        from piko.np import ma
+
+        a = concatenate(parts, axis=axis)
+        if any(ma.isMaskedArray(part) for part in parts):
+            mask = concatenate(
+                [ma.getmaskarray(part) for part in parts], axis=axis
+            )
+            a = ma.MaskedArray(a, mask)
+
     head = (slice(None),) * axis
-    for _ in range(n):
+    # Even an empty datetime array becomes a duration on its first diff.
+    for _ in range(min(n, max(1, a.shape[axis]))):
         left = a[head + (slice(1, None),)]
         right = a[head + (slice(None, -1),)]
         a = left != right if a.dtype == "bool" else left - right
@@ -37,7 +63,7 @@ def cumsum(a, axis=None, dtype=None):
         a, axis = a.ravel(), 0
     target = (
         a.dtype
-        if a.dtype.startswith("float")
+        if a.dtype.kind in "fc"
         else ("uint64" if a.dtype.startswith("uint") else "int64")
     )
     if dtype is not None:
@@ -62,12 +88,22 @@ def _accumulate(a, axis, op, target):
 
 
 def _minimum(a, b):
+    if isinstance(a, complex) or isinstance(b, complex):
+        return _complex_extremum(a, b, min)
     return b if math.isnan(b) else min(a, b)
 
 
 def _maximum(a, b):
     # A NaN in either position must propagate through the entire prefix.
+    if isinstance(a, complex) or isinstance(b, complex):
+        return _complex_extremum(a, b, max)
     return b if math.isnan(b) else max(a, b)
+
+
+def _complex_extremum(a, b, op):
+    if cmath.isnan(a):
+        return a
+    return b if cmath.isnan(b) else op(complex(a), complex(b), key=_order_key)
 
 
 class _Extremum:
@@ -80,7 +116,7 @@ class _Extremum:
     def accumulate(self, a, axis=0, out=None):
         a = asarray(a)
         op = self._op
-        if a.dtype.kind != "f":
+        if a.dtype.kind not in "fc":
             op = min if op is _minimum else max
         result = _accumulate(a, axis, op, a.dtype)
         return _write_out(result, out)

@@ -113,9 +113,14 @@ class MaskedArray(ndarray):
 
     def filled(self, fill_value=None):
         if fill_value is None:
-            fill_value = {"f": 1e20, "i": 999999, "u": 999999, "b": True}[
-                self.dtype.kind
-            ]
+            fill_value = {
+                "f": 1e20,
+                "c": 1e20 + 0j,
+                "O": "?",
+                "i": 999999,
+                "u": 999999,
+                "b": True,
+            }[self.dtype.kind]
             fill_value = _cast(self.dtype, wrap=True)(fill_value)
         result = self.data.copy()
         if self.mask.any():

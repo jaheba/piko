@@ -407,3 +407,159 @@ def test_numeric_vector_storage():
             for i in range(start, start + 4)
         ]
         assert np.arange(start, start + 4).tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "num, endpoint", [(0, True), (1, True), (1, False), (4, True)]
+)
+@pytest.mark.parametrize("dtype", ["int8", "float32", "complex64"])
+def test_linspace_broadcast(num, endpoint, dtype):
+    def run(m):
+        start = m.array([[-120], [100]], dtype=dtype)
+        stop = m.array([120, 100, -100], dtype=dtype)
+        return m.linspace(start, stop, num, endpoint, retstep=True, axis=-1)
+
+    for actual, expected in zip(run(np), run(numpy), strict=True):
+        assert_array(actual, expected)
+
+
+@pytest.mark.parametrize("period", [None, 360, -360])
+def test_interp_complex(period):
+    def run(m):
+        x = m.array([[-10, 0, 10], [45, 70, 360]])
+        return m.interp(
+            x,
+            [0, 20, 45],
+            [1 + 2j, 3j, 2 - 2j],
+            left=-1j,
+            right=7,
+            period=period,
+        )
+
+    assert_array(run(np), run(numpy))
+
+
+@pytest.mark.parametrize("axis", [None, 0, -1, (0, 2)])
+@pytest.mark.parametrize("trim", ["f", "B", "fb"])
+def test_trim_strided_axes(axis, trim):
+    def run(m):
+        a = m.zeros((4, 5, 6))
+        a[1, 2, 3] = 1
+        a[2, 1, 3] = -1
+        return m.trim_zeros(a.T[::-1], trim, axis=axis)
+
+    assert_array(run(np), run(numpy))
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        lambda m, a: m.diff(a, axis=0, prepend=2, append=a[:1]),
+        lambda m, a: m.diff(a, n=2, axis=-1, append=0),
+        lambda m, a: m.pad(a, ((1,), (2,)), constant_values=((-1, 2), (3, 4))),
+        lambda m, a: m.expand_dims(a, (0, -1)),
+        lambda m, a: m.hstack([a, a], dtype="float32", casting="safe"),
+        lambda m, a: m.vstack([a, a], dtype="uint8", casting="unsafe"),
+        lambda m, a: m.median(a, axis=(0, 1), keepdims=True),
+    ],
+)
+def test_strided_array_operations(op):
+    def run(m):
+        return op(m, m.arange(-3, 3, dtype="int16").reshape(2, 3)[:, ::-1])
+
+    assert_array(run(np), run(numpy))
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        lambda m, a: m.sqrt(a),
+        lambda m, a: a + 1j,
+        lambda m, a: m.abs(a),
+        lambda m, a: m.isfinite(a),
+        lambda m, a: m.var(a, axis=0),
+        lambda m, a: m.std(a, axis=1),
+        lambda m, a: m.linalg.norm(a, axis=0),
+        lambda m, a: m.cumsum(a, axis=1),
+        lambda m, a: m.median(a, axis=0),
+        lambda m, a: m.max(a, axis=0),
+        lambda m, a: m.minimum.accumulate(a),
+        lambda m, a: m.sort(a),
+    ],
+)
+def test_complex_arrays(op):
+    def run(m):
+        a = m.array([[3 + 4j, -1j], [3 - 1j, -2 + 2j]], dtype=m.complex64)
+        return op(m, a)
+
+    assert_array(run(np), run(numpy))
+
+
+def test_nan_to_num_components():
+    def run(m):
+        a = m.array(
+            [complex(m.nan, m.inf), complex(-m.inf, m.nan)], dtype=m.complex64
+        )
+        return m.nan_to_num(a, nan=[-1, 2], posinf=m.nan, neginf=m.inf)
+
+    assert_array(run(np), run(numpy))
+
+
+def test_fortran_eye():
+    a = np.eye(4, 3, k=-1, order="F")
+    assert a.flags.f_contiguous and not a.flags.c_contiguous
+    assert a.T.flags.c_contiguous and not a.T.flags.f_contiguous
+    assert numpy.asarray(a).flags.f_contiguous
+    assert_array(a, numpy.eye(4, 3, k=-1, order="F"))
+
+
+@pytest.mark.parametrize("unit", ["D", "h", "m", "s", "ms", "us"])
+def test_temporal_differences_and_medians(unit):
+    def run(m):
+        dates = m.array([0, 2, 7, 10], dtype=f"datetime64[{unit}]")
+        deltas = m.diff(dates)
+        values = m.array(
+            [[-2, -1], [4, 7], [1, 2]], dtype=f"timedelta64[{unit}]"
+        )
+        values[2, 0] = "NaT"
+        return (
+            deltas,
+            m.diff(dates, n=2),
+            m.median(values, axis=1),
+            m.isnat(values),
+            m.median(values),
+        )
+
+    for actual, expected in zip(run(np), run(numpy), strict=True):
+        assert actual.dtype == expected.dtype.name
+        numpy.testing.assert_array_equal(numpy.asarray(actual), expected)
+
+
+@pytest.mark.parametrize("dtype", ["S3", "U3"])
+def test_fixed_width_strings(dtype):
+    def run(m):
+        a = m.array(["hello", "a"], dtype=dtype)
+        b = m.array(["longer", "world"], dtype=dtype[0] + "6")
+        return m.where([True, False], a, b), m.eye(2, dtype=dtype)
+
+    for actual, expected in zip(run(np), run(numpy), strict=True):
+        assert numpy.asarray(actual).dtype == expected.dtype
+        numpy.testing.assert_array_equal(numpy.asarray(actual), expected)
+
+
+def test_object_cells_survive_conversion():
+    cell = [1, 2]
+    a = np.empty(1, dtype=object)
+    a[0] = cell
+    external = numpy.asarray(a)
+    assert external.shape == (1,)
+    assert external[0] is cell
+    assert np.asarray(external)[0] is cell
+
+
+def test_expand_external_view():
+    values = numpy.ma.array([1, 2], mask=[True, False])
+    expanded = np.expand_dims(values, axis=(0, -1))
+    expanded[0, 1, 0] = 4
+    assert values.tolist() == [None, 4]
+    assert expanded.mask.tolist() == [[[True], [False]]]

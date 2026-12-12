@@ -2,10 +2,29 @@
 
 import math
 import operator
+import struct
 from itertools import repeat
 
 from piko.np._dtype import _cast, _infer, float64, number
 from piko.np._dtype import dtype as _dtype
+from piko.np.exceptions import AxisError
+
+
+def _axis_index(axis, ndim):
+    axis = operator.index(axis)
+    if not -ndim <= axis < ndim:
+        raise AxisError(
+            f"axis {axis} is out of bounds for array of dimension {ndim}"
+        )
+    return axis % ndim
+
+
+def _axes(axis, ndim):
+    axes = axis if isinstance(axis, tuple) else (axis,)
+    axes = tuple(_axis_index(i, ndim) for i in axes)
+    if len(set(axes)) != len(axes):
+        raise ValueError("repeated axis")
+    return axes
 
 
 def _shape(shape, *, infer=False):
@@ -64,10 +83,11 @@ def _view(data, shape, dtype, strides=None, offset=0):
 def _result(values, shape, dtype):
     cast = _cast(dtype, wrap=True)
     data = list(map(cast, values))
-    if shape:
+    # Keep a duration's unit even for a scalar NaT (stored as None).
+    if shape or dtype.startswith(("datetime64", "timedelta64")):
         return _view(data, shape, dtype)
     # Preserve the width of reduction results passed to other constructors.
-    return _dtype(dtype).type(data[0])
+    return data[0] if dtype == "object" else _dtype(dtype).type(data[0])
 
 
 def _flatten(values, data):
@@ -136,6 +156,37 @@ def _write_out(result, out):
     return out
 
 
+def _buffer_scalar(interface):
+    # Only read Python buffers. A (pointer, readonly) tuple would require
+    # unchecked access to foreign storage.
+    data = interface.get("data")
+    code = interface["typestr"]
+    if isinstance(data, tuple) or interface["shape"] != ():
+        raise TypeError("expected a scalar backed by a buffer")
+    formats = {
+        "i1": "b",
+        "i2": "h",
+        "i4": "i",
+        "i8": "q",
+        "u1": "B",
+        "u2": "H",
+        "u4": "I",
+        "u8": "Q",
+        "f2": "e",
+        "f4": "f",
+        "f8": "d",
+    }
+    if code[1:] not in formats or code[0] not in "<>=|":
+        raise TypeError(f"unsupported buffer dtype {code!r}")
+    kind, width = code[1], int(code[2:])
+    order = "=" if code[0] == "|" else code[0]
+    (value,) = struct.unpack_from(
+        order + formats[code[1:]], data, interface.get("offset", 0)
+    )
+    name = {"i": "int", "u": "uint", "f": "float"}[kind]
+    return value, _dtype(f"{name}{width * 8}")
+
+
 def asarray(a, dtype=None):
     """Reuse an array when its dtype is unchanged, copying other inputs."""
     if dtype is not None:
@@ -165,7 +216,14 @@ def asarray(a, dtype=None):
         shape = _shape(a.shape)
         if dtype is None:
             dtype = _dtype(a.dtype)
+        if dtype == "object" and hasattr(a, "flat") and a.dtype.kind == "O":
+            # Nested objects in existing cells are values, not extra axes.
+            return _view(list(a.flat), shape, dtype)
         a = a.tolist()
+    elif hasattr(a, "__array_interface__"):
+        a, source_dtype = _buffer_scalar(a.__array_interface__)
+        dtype = dtype or source_dtype
+        shape = ()
     else:
         shape = None
 
@@ -207,9 +265,7 @@ def _binary(op, *, reverse=False, inplace=False):
             result = asarray(result)
         if result.shape != self.shape:
             raise ValueError("in-place operation cannot expand an array")
-        if result.dtype.startswith("float") and not self.dtype.startswith(
-            "float"
-        ):
+        if result.dtype.kind == "f" and self.dtype.kind not in "fcO":
             raise TypeError(
                 "cannot store floating-point result in integer array"
             )
@@ -237,6 +293,14 @@ def _advanced_index(key):
     )
 
 
+class _Flags:
+    """Storage order of the current view, ignoring singleton dimensions."""
+
+    def __init__(self, a):
+        self.c_contiguous = a._contiguous()
+        self.f_contiguous = a._contiguous(fortran=True)
+
+
 class ndarray:
     """A homogeneous, multidimensional array. Basic slices share storage."""
 
@@ -257,7 +321,8 @@ class ndarray:
         self._dtype = _dtype(dtype)
         self._strides = _strides(self.shape)
         self._offset = 0
-        self._data = [_cast(self.dtype)(0)] * self.size
+        zero = "" if self.dtype.kind in "SU" else 0
+        self._data = [_cast(self.dtype)(zero)] * self.size
 
     @property
     def shape(self):
@@ -274,6 +339,10 @@ class ndarray:
     @property
     def size(self):
         return math.prod(self.shape)
+
+    @property
+    def flags(self):
+        return _Flags(self)
 
     @property
     def T(self):
@@ -311,15 +380,34 @@ class ndarray:
             )
         import numpy
 
-        return numpy.array(
-            list(self._flat()),
-            dtype=dtype if dtype is not None else self.dtype,
-        ).reshape(self.shape)
+        if self.dtype == "object":
+            # A sequence inside an object cell must stay one cell.
+            result = numpy.fromiter(
+                self._flat(), dtype=object, count=self.size
+            )
+            if dtype is not None:
+                result = result.astype(dtype, copy=False)
+        else:
+            result = numpy.array(
+                list(self._flat()),
+                dtype=dtype if dtype is not None else self.dtype,
+            )
+        result = result.reshape(self.shape)
+        if not self._contiguous() and self._contiguous(fortran=True):
+            return numpy.asfortranarray(result)
+        return result
 
-    def _contiguous(self):
+    def _contiguous(self, *, fortran=False):
         # Singleton dimensions never advance, even when their stride is zero.
+        if 0 in self.shape:
+            return True
         expected = 1
-        for size, stride in zip(reversed(self.shape), reversed(self._strides)):
+        axes = (
+            zip(self.shape, self._strides)
+            if fortran
+            else zip(reversed(self.shape), reversed(self._strides))
+        )
+        for size, stride in axes:
             if size > 1 and stride != expected:
                 return False
             expected *= size
@@ -420,10 +508,7 @@ class ndarray:
         )
 
     def _axis(self, axis):
-        axis = operator.index(axis)
-        if not -self.ndim <= axis < self.ndim:
-            raise IndexError("axis out of bounds")
-        return axis % self.ndim
+        return _axis_index(axis, self.ndim)
 
     def squeeze(self, axis=None):
         axes = (
@@ -581,7 +666,11 @@ class ndarray:
         view = self._slice(key)
         if view.ndim or key is Ellipsis:
             return view
-        return self.dtype.type(view.item())
+        return (
+            view.item()
+            if self.dtype.kind in "OmM"
+            else self.dtype.type(view.item())
+        )
 
     def __setitem__(self, key, value):
         if _advanced_index(key):
@@ -589,7 +678,12 @@ class ndarray:
         else:
             view = self._slice(key)
             shape, indices = view.shape, view._indices()
-        source = asarray(value)
+        if self.dtype == "object" and not shape:
+            self._data[next(iter(indices))] = value
+            return
+        source = asarray(
+            value, dtype=self.dtype if self.dtype.kind in "OmMSU" else None
+        )
         # Snapshot before writing so overlapping assignments read old values.
         values = source._broadcast(shape)
         if source.dtype == self.dtype:
@@ -641,7 +735,10 @@ class ndarray:
         return _result(map(operator.neg, self._flat()), self.shape, self.dtype)
 
     def __abs__(self):
-        return _result(map(abs, self._flat()), self.shape, self.dtype)
+        target = {"complex64": "float32", "complex128": "float64"}.get(
+            self.dtype, self.dtype
+        )
+        return _result(map(abs, self._flat()), self.shape, target)
 
     def __matmul__(self, other):
         from piko.np._ops import matmul

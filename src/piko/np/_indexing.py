@@ -3,7 +3,15 @@
 import math
 from bisect import bisect_left, bisect_right
 
-from piko.np._array import _offsets, _result, _strides, _view, asarray
+from piko.np._array import (
+    _axes,
+    _offsets,
+    _result,
+    _strides,
+    _view,
+    asarray,
+    ndarray,
+)
 from piko.np._creation import stack
 
 
@@ -31,18 +39,56 @@ def argwhere(a):
     return stack(nonzero(a), axis=1)
 
 
-def trim_zeros(filt, trim="fb"):
-    a = asarray(filt)
-    if a.ndim != 1:
-        raise ValueError("expected vector")
-    start, stop = 0, len(a)
-    if "f" in trim.lower():
-        while start < stop and a[start] == 0:
-            start += 1
-    if "b" in trim.lower():
-        while start < stop and a[stop - 1] == 0:
-            stop -= 1
-    return a[start:stop]
+def trim_zeros(filt, trim="fb", axis=None):
+    """Slice away all-zero borders on the requested axes."""
+    trim = trim.lower()
+    if trim not in ("f", "b", "fb", "bf"):
+        raise ValueError("unexpected character(s) in `trim`")
+
+    # Slice the original input so lists keep their type and array views
+    # retain their storage, including external arrays with nonnumeric dtypes.
+    if isinstance(filt, (list, tuple, range)):
+        shape = (len(filt),)
+    elif hasattr(filt, "shape"):
+        shape = filt.shape
+    else:
+        shape = ()
+
+    axes = (
+        tuple(range(len(shape))) if axis is None else _axes(axis, len(shape))
+    )
+    if not axes:
+        return filt
+    if len(shape) == 1:
+        start, stop = 0, shape[0]
+        if "f" in trim:
+            while start < stop and filt[start] == 0:
+                start += 1
+        if "b" in trim:
+            while start < stop and filt[stop - 1] == 0:
+                stop -= 1
+        return filt[start:stop]
+
+    # Only track the bounding box, avoiding a full coordinate array.
+    starts = list(shape)
+    stops = [0] * len(shape)
+    strides = _strides(shape)
+    values = filt._flat() if isinstance(filt, ndarray) else filt.flat
+    for i, value in enumerate(values):
+        if value == 0:
+            continue
+        for dim in axes:
+            pos = (i // strides[dim]) % shape[dim]
+            starts[dim] = min(starts[dim], pos)
+            stops[dim] = max(stops[dim], pos + 1)
+
+    key = [slice(None)] * len(shape)
+    for dim in axes:
+        key[dim] = slice(
+            starts[dim] if "f" in trim else None,
+            stops[dim] if "b" in trim else None,
+        )
+    return filt[tuple(key)]
 
 
 def take(a, indices, axis=None):
@@ -53,7 +99,9 @@ def take(a, indices, axis=None):
     idx = asarray(indices, dtype=int)
     dims, offsets = _take_offsets(a, idx, axis)
     data = [a._data[i] for i in offsets]
-    return _view(data, dims, a.dtype) if dims else a.dtype.type(data[0])
+    if dims:
+        return _view(data, dims, a.dtype)
+    return data[0] if a.dtype.kind in "OmM" else a.dtype.type(data[0])
 
 
 def _take_offsets(a, idx, axis):

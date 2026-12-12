@@ -277,3 +277,124 @@ def test_masked_broadcast_owns_its_mask():
     squared = np.square(a)
     squared[0, 0] = np.ma.masked
     assert a[0, 0] == 1
+
+
+def test_trim_views_and_sequences():
+    a = np.zeros((3, 4))
+    a[1, 1:3] = 1
+    view = np.trim_zeros(a)
+    assert view.shape == (1, 2)
+    view[0, 0] = 3
+    assert a[1, 1] == 3
+    assert np.trim_zeros(np.zeros((3, 4)), axis=-1).shape == (3, 0)
+    assert np.trim_zeros([0, 2, 0]) == [2]
+    assert np.trim_zeros((0, 2, 0)) == (2,)
+
+
+def test_axis_errors():
+    for call in [
+        lambda: np.expand_dims([1], 2),
+        lambda: np.diff([1], axis=-2),
+        lambda: np.trim_zeros([1], axis=1),
+        lambda: np.median([1], axis=(2,)),
+    ]:
+        with pytest.raises(
+            np.exceptions.AxisError, match="out of bounds"
+        ) as error:
+            call()
+        assert isinstance(error.value, IndexError)
+        assert isinstance(error.value, ValueError)
+    with pytest.raises(ValueError, match="repeated"):
+        np.expand_dims([1], (0, -3))
+
+
+def test_object_storage(piko):
+    token = object()
+    a = np.empty(2, dtype=object)
+    assert a.tolist() == [None, None]
+    a[0] = token
+    assert a[0] is token
+    assert np.take(a, 0) is token
+    assert np.where([True, False], a, None).tolist() == [token, None]
+    assert np.pad(a, 1, constant_values=None).tolist() == [
+        None,
+        token,
+        None,
+        None,
+    ]
+    for values in (a, np.array([1j, 2j])):
+        with pytest.raises(TypeError):
+            piko.Series(values)
+        with pytest.raises(TypeError):
+            piko.from_numpy(values)
+
+
+def test_nan_to_num_copy_and_mask():
+    a = np.ma.array([np.nan, 3.0, np.inf], mask=[True, False, False])
+    result = np.nan_to_num(a, posinf=5)
+    assert result.tolist() == [None, 3.0, 5.0]
+    assert math.isinf(a[2])
+    view = a[::-1]
+    assert np.nan_to_num(view, copy=False, posinf=2) is view
+    assert a.tolist() == [None, 3.0, 2.0]
+
+
+def test_diff_boundaries():
+    a = np.ma.array([1, 4, 7], mask=[True, False, False])
+    assert np.diff(a, n=0) is a
+    assert np.diff(a, prepend=0, append=9).tolist() == [None, None, 3, 2]
+    with pytest.raises(ValueError):
+        np.diff(1)
+    with pytest.raises(ValueError):
+        np.diff([1], prepend=[[2]])
+
+
+def test_median_output():
+    a = np.arange(6).reshape(2, 3)
+    out = np.zeros(4)[::2]
+    assert np.median(a, axis=1, out=out, overwrite_input=True) is out
+    assert out.tolist() == [1, 4]
+    with pytest.raises(ValueError):
+        np.median(a, out=out)
+
+
+def test_scalar_buffer():
+    class Scalar:
+        def __init__(self, data):
+            self.__array_interface__ = {
+                "shape": (),
+                "typestr": ">i2",
+                "data": data,
+                "version": 3,
+            }
+
+    assert np.linspace(Scalar(b"\x00\x05"), 7, 3).tolist() == [5, 6, 7]
+    with pytest.raises(TypeError):
+        np.asarray(Scalar((0, True)))
+
+
+def test_casting_and_where():
+    with pytest.raises(TypeError):
+        np.vstack([[1.5], [2]], dtype=int)
+    with pytest.raises(TypeError):
+        np.hstack(
+            [np.array([3], dtype=np.int16)], dtype=np.int8, casting="safe"
+        )
+    assert np.where(True, 2, None).shape == ()
+    with pytest.raises(OverflowError):
+        np.where(False, 256, np.array([1], dtype=np.uint8))
+
+
+def test_date_differences():
+    from datetime import timedelta
+
+    a = np.array(["2024-02-28", "2024-03-01", None], dtype="M8[D]")
+    delta = np.diff(a)
+    assert delta.dtype == "timedelta64[D]"
+    assert delta.tolist() == [timedelta(days=2), None]
+    assert np.isnat(np.median(delta))
+    assert np.diff(a[:0]).dtype == "timedelta64[D]"
+    with pytest.raises(TypeError):
+        np.isnat(np.arange(2))
+    with pytest.raises(TypeError):
+        np.array([0], dtype="datetime64[ns]")

@@ -127,28 +127,39 @@ export. Requesting integer or Boolean output with nulls raises `ValueError`.
 
 | Purpose | Supported API |
 | --- | --- |
-| Create | `array`, `asarray`, `arange`, `linspace`, `zeros`, `ones`, `zeros_like`, `ones_like`, scalar `full`, `eye`, zero-initialized `empty` |
+| Create | `array`, `asarray`, `arange`, `linspace`, `zeros`, `ones`, `zeros_like`, `ones_like`, scalar `full`, `eye`, `empty` (zeros for numeric arrays, `None` for objects) |
 | Inspect and convert | `shape`, `ndim`, `size`, `dtype`, `issubdtype`, `item()`, `tolist()`, `astype(dtype, copy=True)`, `copy`, `array_equal` |
 | Reshape | `reshape` with one inferred dimension, `transpose`, `.T`, `squeeze`, `expand_dims`, `ravel`, `.flatten()`, `tile`, `repeat`, constant `pad` |
 | Combine | `concatenate`, `append`, numeric `r_`, `stack`, `hstack`, `vstack` |
-| Select | `where` with one or three arguments, `nonzero`, `flatnonzero`, `argwhere`, `take`, `searchsorted`, vector `trim_zeros` |
-| Compute | Arithmetic, comparisons, `&`, `\|`, `~`, `greater`, `invert`, `clip`, `round`, `abs`, `sqrt`, `square`, `mod`, `exp`, `log`, `log10`, `sin`, `cos`, linear `interp` |
+| Select | `where` with one or three arguments, `nonzero`, `flatnonzero`, `argwhere`, `take`, `searchsorted`, `trim_zeros` with optional axes |
+| Compute | Arithmetic, comparisons, `&`, `\|`, `~`, `greater`, `invert`, `clip`, `round`, `abs`, `sqrt`, `square`, `mod`, `exp`, `log`, `log10`, `sin`, `cos`, linear and periodic `interp` |
 | Cumulative and pairwise | `diff`, `cumsum`, `minimum`, `maximum`, `minimum.accumulate`, `maximum.accumulate` |
 | Reduce | `sum`, `mean`, `min`, `max`, `std`, `var`, `median`, scalar `percentile`, `argmin`, `argmax`, `all`, `any` |
-| Missing values | `nan`, `inf`, `isnan`, `isfinite`, `nan_to_num`, `nanmean`, `nansum`, `nanmin`, `nanmax`, `nanmedian`, `ma` |
+| Missing values | `nan`, `inf`, `isnan`, `isfinite`, `isnat`, `nan_to_num`, `nanmean`, `nansum`, `nanmin`, `nanmax`, `nanmedian`, `ma` |
 | Order | `sort`, in-place `.sort()`, `argsort`, flattened `unique` |
 | Linear algebra | `@`, `matmul` and `dot` for vectors and matrices, Euclidean or Frobenius `linalg.norm` |
 | Sample | `random.default_rng(seed)` with `random`, `uniform`, `normal`, `standard_normal`, `integers`, `choice` and `dirichlet` |
 
 Dtypes compare equal to their names and to the corresponding scalar classes.
 For example, `np.dtype("float32") == np.float32`. Dtypes expose `name`, `kind`,
-`type` and `itemsize`. Python `bool`, `int` and `float` select Boolean, int64 and
-float64 storage. Numeric indexing and reductions return typed subclasses
-of Python integers and floats. Use `.item()` for a plain Python number.
+`type` and `itemsize`. Python `bool`, `int`, `float` and `complex` select Boolean,
+int64, float64 and complex128 storage. `complex64` uses two float32 components.
+Numeric indexing and reductions return typed subclasses of Python numbers. Use `.item()` for a plain Python number.
 `np.bool_` is Python's `bool`. Fixed-width integer array arithmetic wraps on
 overflow. Floating-point operations use Python intermediates and can differ
 in their last digits from NumPy. NumPy's warning and error configuration
 is unsupported.
+
+Use explicit `dtype=object` for Python objects, `"U4"` for up to four Unicode
+characters or `"S4"` for up to four bytes. `datetime64` and `timedelta64`
+require a fixed unit (`D`, `h`, `m`, `s`, `ms` or `us`) and use Python's
+date and time range. For example, `np.diff(np.array(["2024-02-28",
+"2024-03-01"], dtype="datetime64[D]"))` gives a two-day duration.
+`None` represents NaT. Use `isnat` to check for it. Duration medians retain
+the unit in a zero-dimensional array for scalar results. These dtypes support
+storage and selection. Arithmetic and reductions are limited. Convert to
+a supported column dtype before importing these arrays or complex values
+into a Piko table.
 
 Basic slices, transposes and contiguous reshapes share storage. Reshaping
 a strided view can copy. `flatten()`, Boolean masks and integer gathers
@@ -159,7 +170,27 @@ Piko array when the dtype matches. Use `np.array(a)` for a copy.
 Broadcasting aligns dimensions from the right. Matching lengths and axes
 of length one are compatible. Reductions accept an integer axis, a tuple of
 axes or `None` for the whole array. Use `keepdims=True` to retain reduced
-axes with length one. `std` and `var` default to `ddof=0`.
+axes with length one. `std` and `var` default to `ddof=0`. Invalid axis
+indices raise `np.exceptions.AxisError`, a subclass of both `IndexError`
+and `ValueError`. `median` supports `out` and computes on private copies
+even when `overwrite_input=True`.
+
+- `linspace` broadcasts the endpoints. Use `axis` to place the sample
+  dimension and `retstep=True` to return the spacing as well.
+- `eye(order="F")` stores columns contiguously. Inspect storage with
+  `a.flags.f_contiguous` and `a.flags.c_contiguous`.
+- `expand_dims` accepts multiple axes. `trim_zeros` returns a view of
+  an array and preserves the sequence type for lists and tuples.
+- Constant `pad` accepts a scalar, a pair, or per-axis pairs for widths
+  and fill values. Later axes determine corner values.
+- `hstack` and `vstack` accept `dtype` and `casting`. `diff` accepts
+  `prepend` and `append` and preserves masks at the boundaries.
+- `interp` accepts real sample coordinates and real or complex values.
+  Use `left` and `right` outside the sample range. Specifying `period`
+  wraps the coordinates and ignores both fill values.
+- `nan_to_num` accepts broadcastable `nan`, `posinf` and `neginf`
+  replacements. It treats complex components independently. Use
+  `copy=False` to update an existing array in place.
 
 `random.RandomState` and the module-level sampling functions also support
 `seed`, `rand`, `randn`, `randint` and `random_sample`. Python's random generator

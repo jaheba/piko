@@ -3,7 +3,17 @@
 import math
 import operator
 
-from piko.np._array import _asanyarray, _shape, _view, asarray, ndarray
+from piko.np._array import (
+    _asanyarray,
+    _axes,
+    _axis_index,
+    _broadcast_shape,
+    _result,
+    _shape,
+    _view,
+    asarray,
+    ndarray,
+)
 from piko.np._dtype import _cast, _infer, _promote
 from piko.np._dtype import dtype as _dtype
 
@@ -26,9 +36,13 @@ def ones(shape, dtype=float):
     return full(shape, 1, dtype)
 
 
-def eye(N, M=None, k=0, dtype=float):
-    result = zeros((N, N if M is None else M), dtype)
-    for i in range(max(0, -k), min(N, result.shape[1] - k)):
+def eye(N, M=None, k=0, dtype=float, order="C"):
+    n, m = _shape((N, N if M is None else M))
+    k = operator.index(k)
+    if order not in ("C", "F"):
+        raise ValueError("order must be 'C' or 'F'")
+    result = zeros((m, n), dtype).T if order == "F" else zeros((n, m), dtype)
+    for i in range(max(0, -k), min(n, m - k)):
         result[i, i + k] = 1
     return result
 
@@ -61,18 +75,56 @@ def arange(start, stop=None, step=1, dtype=None):
     return _view(data, (len(data),), target)
 
 
-def linspace(start, stop, num=50, endpoint=True, *, dtype=None):
+def linspace(
+    start, stop, num=50, endpoint=True, retstep=False, dtype=None, axis=0
+):
+    from piko.np._ops import _common_dtype
+
     num = operator.index(num)
     if num < 0:
         raise ValueError("number of samples must be nonnegative")
-    step = (stop - start) / max(1, num - int(endpoint))
-    values = [start + i * step for i in range(num)]
-    if endpoint and num > 1:
-        values[-1] = stop
-    target = "float64" if dtype is None else _dtype(dtype)
-    if target.startswith(("int", "uint")):
-        values = [math.floor(x) for x in values]
-    return asarray(values, target)
+
+    a, b = asarray(start), asarray(stop)
+    shape = _broadcast_shape(a, b)
+    axis = _axis_index(axis, len(shape) + 1)
+    work = _dtype(_common_dtype(start, stop, a, b))
+    if work.kind not in "fc":
+        work = _dtype(float)
+    target = work if dtype is None else _dtype(dtype)
+
+    # Convert before subtraction so small integer endpoints cannot wrap.
+    begin = list(map(_cast(work), a._broadcast(shape)))
+    end = list(map(_cast(work), b._broadcast(shape)))
+    spans = [y - x for x, y in zip(begin, end)]
+    divisor = num - int(endpoint)
+    steps = [span / divisor for span in spans] if divisor > 0 else None
+
+    def samples():
+        for i in range(num):
+            if endpoint and i == num - 1 and num > 1:
+                yield from end
+            elif steps is None:
+                yield from begin
+            else:
+                for x, span, step in zip(begin, spans, steps):
+                    # Dividing a subnormal interval can underflow to zero.
+                    yield x + (i * step if step else (i / divisor) * span)
+
+    values = samples()
+    if target.kind in "iu":
+        values = map(math.floor, values)
+    result = _view(
+        list(map(_cast(target, wrap=True), values)), (num, *shape), target
+    )
+    if axis:
+        order = list(range(1, result.ndim))
+        order.insert(axis, 0)
+        result = result.transpose(order)
+    if retstep:
+        return result, math.nan if steps is None else _result(
+            steps, shape, work
+        )
+    return result
 
 
 def reshape(a, shape):
@@ -127,23 +179,58 @@ def stack(arrays, axis=0):
     arrays = [asarray(a) for a in arrays]
     if not arrays or any(a.shape != arrays[0].shape for a in arrays):
         raise ValueError("stack requires arrays with the same shape")
-    ndim = arrays[0].ndim + 1
-    if not -ndim <= axis < ndim:
-        raise IndexError("axis out of bounds")
-    axis %= ndim
+    axis = _axis_index(axis, arrays[0].ndim + 1)
     key = (slice(None),) * axis + (None,)
     return concatenate([a[key] for a in arrays], axis)
 
 
-def vstack(tup):
+def _stack_inputs(tup, dtype, casting):
+    if not hasattr(tup, "__getitem__"):
+        raise TypeError("arrays to stack must be passed as a sequence")
+    if casting not in ("no", "equiv", "safe", "same_kind", "unsafe"):
+        raise ValueError("invalid casting rule")
     arrays = [asarray(a) for a in tup]
+    if not arrays:
+        raise ValueError("need at least one array to stack")
+    target = _dtype(dtype) if dtype is not None else arrays[0].dtype
+    if dtype is None:
+        for a in arrays[1:]:
+            target = _dtype(_promote(target, a.dtype))
+
+    # Casting is checked against each source, before concatenation can
+    # coerce large integers to a floating-point common type.
+    kinds = "buifcO"
+    for a in arrays:
+        if a.dtype == target or casting == "unsafe":
+            continue
+        if casting == "same_kind":
+            if a.dtype.kind == target.kind or target.kind == "O":
+                continue
+            if (
+                a.dtype.kind in kinds
+                and target.kind in kinds
+                and kinds.index(a.dtype.kind) <= kinds.index(target.kind)
+            ):
+                continue
+            if a.dtype.kind == "S" and target.kind == "U":
+                continue
+        if casting == "safe" and _promote(a.dtype, target) == target:
+            continue
+        raise TypeError(
+            f"cannot cast {a.dtype} to {target} with rule {casting}"
+        )
+    return [a.astype(target, copy=False) for a in arrays]
+
+
+def vstack(tup, *, dtype=None, casting="same_kind"):
+    arrays = _stack_inputs(tup, dtype, casting)
     return concatenate([a.reshape(1, -1) if a.ndim < 2 else a for a in arrays])
 
 
-def hstack(tup):
-    arrays = [asarray(a) for a in tup]
+def hstack(tup, *, dtype=None, casting="same_kind"):
+    arrays = _stack_inputs(tup, dtype, casting)
     arrays = [a if a.ndim else a.reshape(1) for a in arrays]
-    return concatenate(arrays, axis=1 if arrays and arrays[0].ndim > 1 else 0)
+    return concatenate(arrays, axis=1 if arrays[0].ndim > 1 else 0)
 
 
 def zeros_like(a, dtype=None):
@@ -157,11 +244,20 @@ def ones_like(a, dtype=None):
 
 
 def expand_dims(a, axis):
-    a = _asanyarray(a)
-    ndim = a.ndim + 1
-    if not -ndim <= axis < ndim:
-        raise IndexError("axis out of bounds")
-    return a[(slice(None),) * (axis % ndim) + (None,)]
+    # Direct slicing preserves storage and masks on external arrays too.
+    if not (
+        hasattr(a, "ndim")
+        and hasattr(a, "dtype")
+        and hasattr(a, "__getitem__")
+    ):
+        a = _asanyarray(a)
+    if isinstance(axis, list):
+        axis = tuple(axis)
+    ndim = a.ndim + (len(axis) if isinstance(axis, tuple) else 1)
+    axes = _axes(axis, ndim)
+    if not axes:
+        return a
+    return a[tuple(None if i in axes else slice(None) for i in range(ndim))]
 
 
 def tile(A, reps):
@@ -185,26 +281,43 @@ def tile(A, reps):
     return _view(data, result_shape, a.dtype)
 
 
+def _pairs(values, ndim, dtype=None):
+    # A scalar or a pair applies to every axis. Per-axis singletons
+    # broadcast to both the leading and trailing edge.
+    data = asarray(values, dtype)._broadcast((ndim, 2))
+    return list(zip(data, data, strict=True))
+
+
 def pad(array, pad_width, mode="constant", *, constant_values=0):
     a = asarray(array)
     if mode != "constant":
         raise NotImplementedError(mode)
-    if isinstance(pad_width, int):
-        pad_width = (pad_width, pad_width)
-    if len(pad_width) == 2 and isinstance(pad_width[0], int):
-        pad_width = [pad_width] * a.ndim
-    if any(l < 0 or r < 0 for l, r in pad_width):
+    widths = [
+        (operator.index(l), operator.index(r))
+        for l, r in _pairs(pad_width, a.ndim)
+    ]
+    if any(l < 0 or r < 0 for l, r in widths):
         raise ValueError("pad widths must be nonnegative")
-    dims = tuple(
-        n + l + r for n, (l, r) in zip(a.shape, pad_width, strict=True)
-    )
-    out = full(dims, constant_values, dtype=a.dtype)
-    out[tuple(slice(l, n - r) for n, (l, r) in zip(dims, pad_width))] = a
+    dims = tuple(n + l + r for n, (l, r) in zip(a.shape, widths))
+    out = zeros(dims, dtype=a.dtype)
+    out[tuple(slice(l, n - r) for n, (l, r) in zip(dims, widths))] = a
+
+    # Later axes own the corners when adjoining edges have different fills.
+    for i, ((l, r), (before, after)) in enumerate(
+        zip(widths, _pairs(constant_values, a.ndim, a.dtype))
+    ):
+        prefix = (slice(None),) * i
+        if l:
+            out[prefix + (slice(None, l),)] = asarray(before, a.dtype)
+        if r:
+            out[prefix + (slice(-r, None),)] = asarray(after, a.dtype)
     return out
 
 
 def empty(shape, dtype=float):
-    """List storage must initialize every element, so use zero fill."""
+    """List storage must initialize every element."""
+    if _dtype(dtype) == "object":
+        return full(shape, None, dtype)
     return zeros(shape, dtype)
 
 

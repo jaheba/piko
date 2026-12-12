@@ -42,11 +42,17 @@ def _export(columns, shape, dtype):
     return _view(data, shape, target)
 
 
+def _column_dtype(dtype):
+    if dtype not in _NAMES:
+        raise TypeError(f"cannot import {dtype} into a Piko column")
+    return _NAMES[dtype]
+
+
 def _series_input(values):
     a = _asanyarray(values)
     if a.ndim != 1:
         raise ValueError("Series requires a one-dimensional array")
-    return _NAMES[a.dtype], a.tolist()
+    return _column_dtype(a.dtype), a.tolist()
 
 
 def _frame_input(data, names, orient):
@@ -66,7 +72,7 @@ def _frame_input(data, names, orient):
     height, width = a.shape
     names = _constructor_names(names, width)
     columns = {
-        name: _series(name, _NAMES[a.dtype], column.tolist())
+        name: _series(name, _column_dtype(a.dtype), column.tolist())
         for name, column in zip(names, a.T)
     }
     return columns, height
