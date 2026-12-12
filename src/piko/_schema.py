@@ -3,7 +3,7 @@
 import json
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
-from itertools import repeat
+from itertools import repeat, zip_longest
 from math import isnan
 from typing import cast
 
@@ -90,10 +90,9 @@ def Struct(fields: dict[str, str]) -> str:
 
 
 def _iter_column_rows(columns, height):
-    # Monty eagerly materializes zip. A multi-argument map stays lazy on both runtimes.
-    return (
-        map(lambda *cells: cells, *columns) if columns else repeat((), height)
-    )
+    # All columns have the same height. zip_longest stays lazy on Monty,
+    # whose built-in zip materializes the entire set of row tuples.
+    return zip_longest(*columns) if columns else repeat((), height)
 
 
 def _export_cell(value: Cell) -> Value:
@@ -199,7 +198,7 @@ def _row_keys(key_data, height, reverse=False):
         columns.append(_column_keys(dtype, values))
     if len(columns) == 1:
         return columns[0]
-    return zip(*columns) if columns else repeat((), height)
+    return _iter_column_rows(columns, height)
 
 
 def _group_rows(key_data, height):
