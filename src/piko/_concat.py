@@ -188,7 +188,11 @@ def concat(
             elif frame._schema[name] == dtype:
                 columns[name].extend(values)
             else:
+                # Relaxed casts can null a single overflowing field while
+                # retaining the rest of a list or struct.
+                source = frame._schema[name]
                 columns[name].extend(
-                    _promote_cell(value, dtype) for value in values
+                    _promote_cell(value, dtype, source=source, strict=False)
+                    for value in values
                 )
     return _frame(columns, schema, height)

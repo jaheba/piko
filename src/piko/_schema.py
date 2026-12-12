@@ -771,12 +771,53 @@ def _relaxed_type(left: str, right: str, *, widen_scalars=False) -> str | None:
     return None
 
 
-def _text_value(value):
+def _float32_text(value):
+    """Render a finite nonzero Float32 using the shortest round-trip decimal."""
+    if value < 0:
+        return "-" + _float32_text(-value)
+
+    # Nine significant digits suffice for binary32. Remove digits until
+    # parsing the rounded decimal would change the stored value.
+    shortest = f"{value:.8e}"
+    power_of_two = frexp(value)[0] == 0.5
+    for places in range(7, -1, -1):
+        candidate = f"{value:.{places}e}"
+        if _float_value(candidate, Float32) != value:
+            if not power_of_two or float(candidate) >= value:
+                break
+            # At powers of two the upper spacing doubles. The next decimal
+            # can round back to the value even when the nearer one falls below.
+            coefficient, exponent = candidate.split("e")
+            higher = int(coefficient.replace(".", "")) + 1
+            candidate = f"{higher}e{int(exponent) - places}"
+            if _float_value(candidate, Float32) != value:
+                break
+        shortest = candidate
+
+    # Polars uses fixed notation for decimal exponents -6 through 12.
+    mantissa, exponent = f"{float(shortest):.8e}".split("e")
+    mantissa = mantissa.rstrip("0").rstrip(".")
+    power = int(exponent)
+    if power < -6 or power > 12:
+        return f"{mantissa}e{power:+d}"
+    digits = mantissa.replace(".", "")
+    point = power + 1
+    if point <= 0:
+        return "0." + "0" * -point + digits
+    if point >= len(digits):
+        return digits + "0" * (point - len(digits)) + ".0"
+    return digits[:point] + "." + digits[point:]
+
+
+def _text_value(value, source=None):
     if isinstance(value, datetime):
         return value.isoformat(" ", "microseconds")
     if isinstance(value, float):
         if isnan(value):
             return "NaN"
+        # Polars formats Float16 through Float32, using the stored value.
+        if source in (Float16, Float32) and isfinite(value) and value != 0:
+            return _float32_text(value)
         mantissa, marker, exponent = str(value).partition("e")
         # Match the exponent spelling used when Polars casts a float to text.
         if marker:
@@ -792,19 +833,35 @@ def _text_value(value):
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
-def _promote_cell(value: Cell, dtype: str) -> Cell:
+def _promote_cell(
+    value: Cell, dtype: str, *, source=None, strict=True
+) -> Cell:
     if value is None:
         return None
     if isinstance(value, tuple):
-        inner = dtype[4:-1] if dtype.startswith("Map(") else dtype[5:-1]
-        return tuple(_promote_cell(item, inner) for item in value)
+        start = 4 if dtype.startswith("Map(") else 5
+        inner = dtype[start:-1]
+        child = source[start:-1] if source else None
+        return tuple(
+            _promote_cell(item, inner, source=child, strict=strict)
+            for item in value
+        )
     if isinstance(value, dict):
+        fields = _struct_fields(source) if source else {}
         return {
-            name: _promote_cell(value.get(name), field)
+            name: _promote_cell(
+                value.get(name), field, source=fields.get(name), strict=strict
+            )
             for name, field in _struct_fields(dtype).items()
         }
     if dtype in _NUMBERS:
-        return _number(value, dtype)
+        # A mixed signed and UInt128 column can exceed the Int128 range.
+        try:
+            return _number(value, dtype)
+        except OverflowError:
+            if strict:
+                raise
+            return None
     if (
         dtype == Datetime
         and isinstance(value, date)
@@ -812,7 +869,7 @@ def _promote_cell(value: Cell, dtype: str) -> Cell:
     ):
         return datetime(value.year, value.month, value.day)
     if dtype == String and not isinstance(value, str):
-        return _text_value(value)
+        return _text_value(value, source)
     return value
 
 

@@ -259,6 +259,38 @@ def _numeric_result(series):
     ]
 
 
+@pytest.mark.parametrize("how", ["vertical_relaxed", "diagonal_relaxed"])
+def test_relaxed_concat_numeric_boundaries(how):
+    # Cover all ordered dtype pairs with one concatenation per library.
+    inputs = {
+        "Boolean": [True, False, None],
+        "Null": [None] * 3,
+        "String": ["a", "b", None],
+    }
+    for dtype in _integer_names:
+        low, high = _integer_bounds(dtype)
+        inputs[dtype] = [low, high, None]
+    for dtype in _float_names:
+        inputs[dtype] = [0.1, -0.0, None]
+
+    def combine(api):
+        batches = []
+        for side in (0, 1):
+            columns = {}
+            for left in inputs:
+                for right in inputs:
+                    dtype = (left, right)[side]
+                    name = f"{left}_{right}"
+                    columns[name] = api.Series(
+                        name, inputs[dtype], dtype=getattr(api, dtype)
+                    )
+            batches.append(api.DataFrame(columns))
+        result = api.concat(batches, how=how)
+        return {name: _numeric_result(result[name]) for name in result.columns}
+
+    assert combine(piko) == combine(polars)
+
+
 @pytest.mark.parametrize("left", _numeric_names)
 @pytest.mark.parametrize("right", _numeric_names)
 def test_numeric_join_key_promotion(left, right):

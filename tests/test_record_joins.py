@@ -727,6 +727,40 @@ def test_relaxed_concat_merges_struct_fields_and_list_types(pk):
     ]
 
 
+def test_relaxed_concat_nulls_only_the_overflowing_field(pk):
+    wide = pk.DataFrame(
+        {
+            "events": [
+                [{"id": 2**127, "score": 0.1}, {"id": 7, "score": None}],
+                [],
+                None,
+            ]
+        },
+        schema={
+            "events": pk.List(
+                pk.Struct({"id": pk.UInt128, "score": pk.Float32})
+            )
+        },
+    )
+    signed = pk.DataFrame(
+        {"events": [[{"id": -1, "score": "ok"}]], "source": ["new"]},
+        schema={
+            "events": pk.List(pk.Struct({"id": pk.Int64, "score": pk.String})),
+            "source": pk.String,
+        },
+    )
+    result = pk.concat([signed, wide], how="diagonal_relaxed")
+    assert result.schema["events"] == pk.List(
+        pk.Struct({"id": pk.Int128, "score": pk.String})
+    )
+    assert result.rows() == [
+        ([{"id": -1, "score": "ok"}], "new"),
+        ([{"id": None, "score": "0.1"}, {"id": 7, "score": None}], None),
+        ([], None),
+        (None, None),
+    ]
+
+
 def test_ndjson_round_trips_nested_rows_with_unicode_and_line_breaks(pk):
     data = pk.from_dicts(
         [

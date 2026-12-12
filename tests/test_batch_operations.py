@@ -476,6 +476,49 @@ def test_concat_vertical_relaxed_promotes_numeric_and_null_columns(pk):
     )
 
 
+def test_relaxed_concat_checks_the_final_integer_range(pk):
+    limit = 2**127
+    wide = pk.DataFrame(
+        {"n": [limit - 1, limit, 2**128 - 1, None]}, schema={"n": pk.UInt128}
+    )
+    signed = pk.DataFrame({"n": [-1]}, schema={"n": pk.Int8})
+    for mode in ("vertical_relaxed", "diagonal_relaxed"):
+        result = pk.concat([wide, signed], how=mode)
+        assert result.dtypes == [pk.Int128]
+        assert result["n"].to_list() == [limit - 1, None, None, None, -1]
+
+        # A later Float64 batch removes the need for an Int128 cast.
+        floats = pk.DataFrame(schema={"n": pk.Float64})
+        combined = pk.concat([wide, signed, floats], how=mode)
+        assert combined.dtypes == [pk.Float64]
+        assert combined["n"].to_list() == [
+            float(limit),
+            float(limit),
+            float(2**128),
+            None,
+            -1.0,
+        ]
+    assert wide["n"].to_list() == [limit - 1, limit, 2**128 - 1, None]
+
+
+def test_relaxed_concat_formats_narrow_floats_at_source_precision(pk):
+    frame = pk.DataFrame(
+        {
+            "half": [0.1, -0.0, float("nan"), None],
+            "single": [0.1, 1e-6, 1e13, 2.0**-96],
+        },
+        schema={"half": pk.Float16, "single": pk.Float32},
+    )
+    strings = pk.DataFrame(schema={"half": pk.String, "single": pk.String})
+    result = pk.concat([frame, strings], how="vertical_relaxed")
+    assert result.rows() == [
+        ("0.099975586", "0.1"),
+        ("-0.0", "0.000001"),
+        ("NaN", "1e+13"),
+        (None, "1.2621775e-29"),
+    ]
+
+
 def test_concat_diagonal_uses_first_seen_order_and_preserves_types(pk):
     first = pk.from_dicts([], schema={"a": pk.String})
     second = pk.DataFrame({"b": [1], "c": [2]})

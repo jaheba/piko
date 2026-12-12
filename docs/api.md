@@ -208,8 +208,15 @@ values stay unmatched. An empty iterable or incompatible schemas raise
 `ValueError`.
 
 In the relaxed modes, Null takes the other type, and Boolean, integers, and
-floats promote in that order. Text can absorb numbers, Booleans, dates, and
-datetimes. Dates combined with Datetime are converted to timezone-naive
+floats promote in that order. Piko resolves the final dtype across all
+batches before converting values. Combining UInt128 with a signed integer
+can produce Int128. In that case, values above `2**127 - 1` become null.
+Inside a list or struct, only the overflowing element or field becomes null.
+
+Text can absorb numbers, Booleans, dates, and datetimes. Float16 and Float32
+values use the shortest decimal that round-trips through Float32. For
+example, `0.1` stored as Float16 becomes `"0.099975586"`, while Float32
+produces `"0.1"`. Dates combined with Datetime are converted to timezone-naive
 midnight. These rules also apply within lists and structs. Struct fields can
 be added, with nulls in earlier batches. Piko keeps temporal values typed
 when mixed with numbers and rejects incompatible schemas.
