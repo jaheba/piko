@@ -60,10 +60,8 @@ def _constructor_names(names, width):
 
 def from_numpy(data, schema=None, *, schema_overrides=None, orient=None):
     """Copy a numeric vector or matrix to a dataframe."""
-    from piko.np._array import _asanyarray
-
     return piko.DataFrame(
-        _asanyarray(data),
+        piko._np()._asanyarray(data),
         schema,
         schema_overrides=schema_overrides,
         orient=orient,
@@ -72,9 +70,7 @@ def from_numpy(data, schema=None, *, schema_overrides=None, orient=None):
 
 def _constructor_columns(data, names, orient, *, match_names):
     if _is_array(data):
-        from piko.np._interop import _frame_input
-
-        return _frame_input(data, names, orient)
+        return piko._np()._frame_input(data, names, orient)
 
     if data is None:
         data = {}

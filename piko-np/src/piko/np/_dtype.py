@@ -3,6 +3,8 @@
 import operator
 import struct
 
+from piko.np import _temporal
+
 from piko._schema import (
     _BOUNDS,
     _FLOATS,
@@ -16,7 +18,6 @@ from piko._schema import (
     _float_value,
     _numeric_supertype,
 )
-from piko.np import _temporal
 
 _NAMES = {
     ("bool" if name == Boolean else name.lower()): name

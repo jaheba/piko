@@ -6,8 +6,8 @@ The package implements Parquet metadata, page encodings, Snappy, Gzip,
 LZ4 and Zstandard in Python.
 
 The `piko-parquet` distribution provides the `piko.parquet` subpackage.
-From the Piko repository root, run `uv sync --locked` to install both local
-packages. Use `uv build --package piko-parquet` to build this package alone.
+From the Piko repository root, run `uv sync --locked` to install the
+workspace. Use `uv build --package piko-parquet` to build this package alone.
 
 ```python
 import piko as pk

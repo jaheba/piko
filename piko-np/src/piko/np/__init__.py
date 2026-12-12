@@ -6,6 +6,7 @@ from math import pi as pi
 
 from piko.np import exceptions, linalg, ma, random
 from piko.np._accumulate import cumsum, diff, maximum, minimum
+from piko.np._array import _asanyarray as _asanyarray
 from piko.np._array import array, asarray, copy, ndarray, shape
 from piko.np._creation import (
     append,
@@ -65,6 +66,9 @@ from piko.np._indexing import (
     take,
     trim_zeros,
 )
+from piko.np._interop import _export as _export
+from piko.np._interop import _frame_input as _frame_input
+from piko.np._interop import _series_input as _series_input
 from piko.np._ops import (
     abs,
     array_equal,

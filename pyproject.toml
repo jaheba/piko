@@ -14,6 +14,7 @@ dev = [
     "click>=8.5.1",
     "hypothesis>=6.173.0",
     "numpy>=2.5.5",
+    "piko-np",
     "piko-parquet",
     "polars",
     "pytest",
@@ -36,7 +37,8 @@ quote-style = "double"
 docstring-code-format = true
 
 [tool.uv.workspace]
-members = ["piko-parquet"]
+members = ["piko-np", "piko-parquet"]
 
 [tool.uv.sources]
+piko-np = { workspace = true }
 piko-parquet = { workspace = true }

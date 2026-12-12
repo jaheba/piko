@@ -63,7 +63,7 @@ from piko.selectors import Selector as Selector
 from piko.selectors import all as all
 from piko.selectors import exclude as exclude
 
-# Editable installs put piko.parquet under a separate source root.
+# Editable installs put piko.np and piko.parquet under separate roots.
 # Monty uses a nested mount and resolves the subpackage directly.
 try:
     from pkgutil import extend_path as _extend_path
@@ -123,7 +123,6 @@ __all__ = [
     "max_horizontal",
     "mean_horizontal",
     "min_horizontal",
-    "np",
     "read_csv",
     "read_json",
     "read_ndjson",
@@ -137,10 +136,20 @@ __all__ = [
 ]
 
 
-def __getattr__(name):
-    # Keep the CPython array package out of ordinary dataframe imports.
-    if name == "np":
-        from importlib import import_module
+def _np():
+    # Keep array operations optional, including on core-only Monty mounts.
+    try:
+        import piko.np
+    except ModuleNotFoundError as error:
+        if getattr(error, "name", None) not in (None, "piko.np"):
+            raise
+        raise ImportError(
+            "Numeric arrays require the piko-np package"
+        ) from error
+    return piko.np
 
-        return import_module("piko.np")
+
+def __getattr__(name):
+    if name == "np":
+        return _np()
     raise AttributeError(f"module 'piko' has no attribute {name!r}")

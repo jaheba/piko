@@ -1,10 +1,33 @@
 """Array ownership, validation, and interchange with Piko."""
 
 import math
+import sys
+from pathlib import Path
 
 import pytest
 
 from piko import np
+
+
+def test_core_without_np(piko, monkeypatch):
+    # Limit discovery to the core source tree even in an editable workspace.
+    monkeypatch.setattr(piko, "__path__", [str(Path(piko.__file__).parent)])
+    monkeypatch.delattr(piko, "np")
+    monkeypatch.delitem(sys.modules, "piko.np")
+
+    frame = piko.DataFrame({"n": [1, 2]})
+    assert frame.rows() == [(1,), (2,)]
+    assert "np" not in piko.__all__
+    with pytest.raises(ImportError, match="piko-np"):
+        from piko import np as arrays  # noqa: F401
+
+    for convert in (
+        frame.to_numpy,
+        frame["n"].to_numpy,
+        lambda: piko.from_numpy([1, 2]),
+    ):
+        with pytest.raises(ImportError, match="piko-np"):
+            convert()
 
 
 def test_series_calculation(piko):

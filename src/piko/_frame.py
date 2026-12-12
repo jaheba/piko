@@ -1870,9 +1870,7 @@ class DataFrame:
 
     def to_numpy(self, *, dtype=None):
         """Copy numeric columns into a (height, width) piko.np array."""
-        from piko.np._interop import _export
-
-        return _export(self.get_columns(), self.shape, dtype)
+        return piko._np()._export(self.get_columns(), self.shape, dtype)
 
     def to_dict(
         self, *, as_series: bool = True

@@ -2,10 +2,11 @@
 
 import math
 
-from piko._schema import Boolean, Null
 from piko.np._array import _asanyarray, _view
 from piko.np._dtype import _NAMES, _cast, _promote
 from piko.np._dtype import dtype as _dtype
+
+from piko._schema import Boolean, Null
 
 
 def _column_type(series):

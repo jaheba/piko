@@ -78,9 +78,12 @@ intermediate rounding and summation order.
 
 ## Numeric arrays
 
-On CPython, `from piko import np` exposes a pure-Python subset of the
-NumPy array API. It operates on eager values. The array package is loaded
-on demand and currently targets CPython only.
+The optional `piko-np` distribution provides `piko.np` on CPython.
+It implements a pure-Python subset of the NumPy array API and only
+depends on the matching version of `piko-piko`. Use `from piko import np`
+or `import piko.np as np`. Array conversions also require `piko-np`,
+including when the input is a NumPy array. Ordinary dataframe operations
+work with the core package alone.
 
 ```python
 import piko as pk
@@ -1071,7 +1074,7 @@ The optional `piko-parquet` distribution provides the pure-Python
 `pq.write_parquet(frame, file=None)` directly. The Piko functions and
 frame method below use the same implementation.
 
-In a source checkout, `uv sync --locked` installs both packages. On Monty,
+In a source checkout, `uv sync --locked` installs the workspace. On Monty,
 mount `piko-parquet/src/piko/parquet` at `/data/piko/parquet` alongside
 the regular Piko mount at `/data`.
 

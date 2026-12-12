@@ -3,6 +3,7 @@
 from itertools import compress, repeat
 from typing import Iterator  # noqa: UP035
 
+import piko
 from piko._equality import _equal_columns
 from piko._eval import _eager_column
 from piko._expr import _UNSET, Expr, _column
@@ -73,9 +74,7 @@ class Series:
         if values is None:
             values = []
         if _is_array(values):
-            from piko.np._interop import _series_input
-
-            source_dtype, values = _series_input(values)
+            source_dtype, values = piko._np()._series_input(values)
             if dtype is None:
                 self._set_column(source_dtype, values)
                 return
@@ -174,9 +173,7 @@ class Series:
 
     def to_numpy(self, *, dtype=None):
         """Return an independent one-dimensional piko.np array."""
-        from piko.np._interop import _export
-
-        return _export([self], (self.len(),), dtype)
+        return piko._np()._export([self], (self.len(),), dtype)
 
     def to_frame(self, name: str | None = None):
         from piko._frame import _frame

@@ -44,7 +44,8 @@ Pass an ordered list of paths to `pk.scan_csv` to process partitioned data.
 
 ## Numeric arrays on CPython
 
-Use [`piko.np`](https://jaheba.github.io/piko/api/#numeric-arrays) for
+The optional [piko-np](https://github.com/jaheba/piko/tree/main/piko-np)
+distribution provides [`piko.np`](https://jaheba.github.io/piko/api/#numeric-arrays) for
 small multidimensional arrays, broadcasting and statistics. The array
 implementation is pure Python and works without installing NumPy.
 

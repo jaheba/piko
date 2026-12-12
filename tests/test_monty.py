@@ -40,6 +40,18 @@ def parquet_mount():
         yield parquet
 
 
+def test_core_without_np(monty):
+    pool, mounts = monty
+    with pool.checkout() as session:
+        session.feed_run(
+            "import piko as pk\n"
+            "from tests._assertions import error_message\n"
+            "frame = pk.DataFrame({'n': [1, 2]})\n"
+            "assert 'piko-np' in error_message(ImportError, frame.to_numpy)",
+            mount=mounts,
+        )
+
+
 def test_optional_parquet_mount(monty, parquet_mount, tmp_path):
     runtime = pytest.importorskip("pydantic_monty")
     pool, mounts = monty
