@@ -1,4 +1,4 @@
-import { isNotebook, notebookRoot } from './workspace.js'
+import { notebookRoot } from './workspace.js'
 
 function fileTree(paths) {
   const tree = new Map([['notebooks', new Map()], ['data', new Map()]])
@@ -15,6 +15,15 @@ function fileTree(paths) {
   return tree
 }
 
+export function downloadFile(path, text) {
+  const link = document.createElement('a')
+  link.download = path.slice(path.lastIndexOf('/') + 1)
+  link.href = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }))
+  link.click()
+  // Keep the URL valid until the browser has started reading the download.
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
 export function bindPathCopy(button, getPath) {
   button.addEventListener('click', async () => {
     const path = getPath()
@@ -28,23 +37,8 @@ export function bindPathCopy(button, getPath) {
   })
 }
 
-export function mountFiles(list, dialog, files, openNotebook, openDataFile) {
-  const pathLabel = dialog.querySelector('#file-path')
-  const content = dialog.querySelector('#file-content')
-  const previewNote = dialog.querySelector('#file-preview-note')
-  const copy = dialog.querySelector('#copy-file-path')
+export function mountFiles(list, files, openFile) {
   const expanded = new Set([`${notebookRoot}/notebooks`, `${notebookRoot}/data`])
-
-  function preview(path) {
-    const text = files.get(path)
-    const limit = 100_000
-    pathLabel.textContent = path
-    content.textContent = text.slice(0, limit)
-    previewNote.textContent = text.length > limit ? 'Previewing the first 100,000 characters' : 'Read-only preview'
-    copy.textContent = 'Copy path'
-    dialog.showModal()
-    content.parentElement.scrollTo(0, 0)
-  }
 
   function renderEntries(entries, parent) {
     const items = document.createElement('ul')
@@ -54,14 +48,11 @@ export function mountFiles(list, dialog, files, openNotebook, openDataFile) {
       const item = document.createElement('li')
       if (typeof entry === 'string') {
         const button = document.createElement('button')
-        const open = isNotebook(entry) ? openNotebook :
-          entry.startsWith(`${notebookRoot}/data/`) ? openDataFile : null
         button.type = 'button'
         button.className = 'file-entry'
         button.dataset.path = entry
-        if (open) button.dataset.editor = ''
         button.textContent = name
-        button.addEventListener('click', () => (open ?? preview)(entry))
+        button.addEventListener('click', () => openFile(entry))
         item.append(button)
       } else {
         const directory = document.createElement('details')
@@ -99,15 +90,13 @@ export function mountFiles(list, dialog, files, openNotebook, openDataFile) {
     return items
   }
 
-  bindPathCopy(copy, () => pathLabel.textContent)
-
   return {
     render() {
       const paths = [...files.keys()].sort()
       list.replaceChildren(renderEntries(fileTree(paths), notebookRoot))
     },
     select(path, busy) {
-      for (const button of list.querySelectorAll('[data-editor]')) {
+      for (const button of list.querySelectorAll('.file-entry')) {
         if (button.dataset.path === path) button.setAttribute('aria-current', 'page')
         else button.removeAttribute('aria-current')
         button.disabled = busy

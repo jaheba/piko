@@ -1,12 +1,96 @@
+@font-face {
+  font-family: Caprasimo;
+  src: url('./caprasimo.woff2') format('woff2');
+  font-display: swap;
+}
+
 :root {
-  --piko-display: "Cooper Black", Rockwell, Georgia, serif;
+  --piko-display: Caprasimo, "Cooper Black", Rockwell, Georgia, serif;
   --piko-body: "Trebuchet MS", sans-serif;
   --piko-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --piko-paper: #fff1cf;
-  --piko-ink: #492817;
-  --piko-rust: #8e3418;
+
+  /* The printed stripe and the planet share the same four inks. */
+  --cream: #fff1cf;
+  --cocoa: #492817;
+  --rust: #943719;
+  --orange: #d9581e;
+  --gold: #efac30;
+  --olive: #78843a;
   --piko-stripes: linear-gradient(to bottom,
-    #8c301d 25%, #db521d 25% 50%, #f0ab28 50% 75%, #758437 75%
+    var(--rust) 25%, var(--orange) 25% 50%, var(--gold) 50% 75%, var(--olive) 75%
   );
-  --piko-title-shadow: 0 .04em #efb533, 0 .078em #d95a24;
+  /* The faceplate has its own inks in both lighting conditions. */
+  --metal: #dfcda8;
+  --brushed-metal: repeating-linear-gradient(0deg,#49281707 0 1px,transparent 1px 3px),
+    linear-gradient(#fdf1d04d,transparent 45%,#3e210f19), var(--metal);
+  --panel: #38322b;
+  --recess: #181411;
+  --ivory: #e8dab9;
+  --lever: #da5a26;
+  --lamp: #bfdf74;
+  --legend: 700 .68rem/1.1 "Helvetica Neue", Arial, sans-serif;
+  --piko-title-shadow: 0 .04em var(--gold), 0 .078em var(--orange);
+
+  color-scheme: light;
+  --page: var(--cream);
+  --text: var(--cocoa);
+  --band: var(--cocoa);
+  --muted: #71523b;
+  --surface: #f1e1bf;
+  --inset: #e5cda0;
+  --line: #c6a575;
+  --accent: var(--rust);
+  --green: #526423;
+  --ochre: #84500d;
+  --danger: #942816;
+
+  --subtle-line: color-mix(in srgb, var(--line) 54%, var(--surface));
+  --workspace: color-mix(in srgb, var(--page) 30%, var(--surface));
+  --sidebar: color-mix(in srgb, var(--surface), var(--inset));
+  --editor: var(--surface);
+  --hover: color-mix(in srgb, var(--gold) 20%, var(--page));
+  --accent-surface: color-mix(in srgb, var(--orange) 17%, var(--page));
+  --success-surface: color-mix(in srgb, var(--olive) 19%, var(--page));
+  --danger-surface: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  --backdrop: #23170f85;
+  --focus: var(--accent);
+  --syntax-keyword: var(--accent);
+  --syntax-string: var(--green);
+  --syntax-literal: var(--ochre);
+  --syntax-comment: var(--muted);
+  --syntax-function: var(--ochre);
+  --chart-line: var(--accent);
+  --chart-bar: var(--accent);
+  --chart-series-2: var(--green);
+  --chart-series-3: #a76b0c;
+
+  --horizon: var(--rust);
+  --sunset: color-mix(in srgb, var(--rust), var(--cocoa));
+  --sun-base: var(--cocoa);
+  --sun-top: var(--gold);
 }
+
+:root.dark {
+  color-scheme: dark;
+  --metal: #655646;
+  --page: #241a15;
+  --workspace: var(--page);
+  --sidebar: color-mix(in srgb, var(--page), var(--inset));
+  --text: var(--cream);
+  --band: var(--inset);
+  --muted: #dcc3a2;
+  --surface: #30241d;
+  --inset: #453327;
+  --line: #8c6b50;
+  --accent: #ffab73;
+  --green: #c3d481;
+  --ochre: #ffcc70;
+  --danger: #ffab93;
+  --chart-series-3: var(--gold);
+  --horizon: #b94a20;
+  --sun-top: #ffd67e;
+  --sunset: var(--rust);
+  --sun-base: #74361f;
+}
+
+::selection { color: var(--page); background: var(--accent); }

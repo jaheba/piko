@@ -2,8 +2,10 @@ import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, lineNumbers } from '@codemirror/view'
 import { minimalSetup } from 'codemirror'
 import { bindPathCopy } from './files.js'
+import { pythonExtensions } from './python-editor.js'
+import { notebookRoot } from './workspace.js'
 
-export function mountDataEditor(pane, files, persist, darkMode) {
+export function mountDataEditor(pane, files, persist) {
   const title = pane.querySelector('#data-title')
   const pathLabel = pane.querySelector('#data-path')
   const parent = pane.querySelector('#data-editor')
@@ -48,8 +50,8 @@ export function mountDataEditor(pane, files, persist, darkMode) {
   }
 
   bindPathCopy(copy, () => path)
-  darkMode.addEventListener('change', ({ matches }) => {
-    editor?.dispatch({ effects: theme.reconfigure(matches ? darkEditor : []) })
+  document.addEventListener('appearancechange', ({ detail: dark }) => {
+    editor?.dispatch({ effects: theme.reconfigure(dark ? darkEditor : []) })
   })
 
   return {
@@ -58,12 +60,15 @@ export function mountDataEditor(pane, files, persist, darkMode) {
       if (path === file) return
       editor?.destroy()
       path = file
+      // Only data files can be saved. Bundled library sources are inspection-only.
+      const readOnly = !file.startsWith(`${notebookRoot}/data/`)
       const text = files.get(file)
       const name = file.slice(file.lastIndexOf('/') + 1)
       const lineBreak = text.match(/\r\n|\n|\r/)?.[0] ?? '\n'
       title.textContent = name
       pathLabel.textContent = file
       status.textContent = messages.get(file) ?? ''
+      pane.querySelector('#read-only').hidden = !readOnly
       copy.textContent = 'Copy path'
       pane.hidden = false
       editor = new EditorView({
@@ -72,9 +77,14 @@ export function mountDataEditor(pane, files, persist, darkMode) {
           doc: text,
           extensions: [
             minimalSetup, lineNumbers(),
-            theme.of(darkMode.matches ? darkEditor : []),
-            EditorView.contentAttributes.of({ 'aria-label': `Edit ${name}` }),
-            EditorView.updateListener.of(({ docChanged, state }) => {
+            name.toLowerCase().endsWith('.py') ? pythonExtensions : [],
+            theme.of(document.documentElement.classList.contains('dark') ? darkEditor : []),
+            EditorView.contentAttributes.of({ 'aria-label': `${readOnly ? 'View' : 'Edit'} ${name}` }),
+            readOnly ? [
+              EditorState.readOnly.of(true),
+              EditorView.editable.of(false),
+              EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': 'true' }),
+            ] : EditorView.updateListener.of(({ docChanged, state }) => {
               if (docChanged) save(file, state.doc.sliceString(0, state.doc.length, lineBreak))
             }),
           ],

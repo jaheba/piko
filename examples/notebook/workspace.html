@@ -1,0 +1,76 @@
+<aside class="sidebar">
+  <nav class="file-browser" aria-labelledby="files-label">
+    <div class="files-heading">
+      <h2 id="files-label">
+        <span>Files</span>
+        <button type="button" id="toggle-files" aria-controls="file-tree" aria-expanded="false">Files</button>
+      </h2>
+      <button type="button" class="button secondary" id="add-files" disabled>Add files</button>
+      <input id="import-files" type="file" accept=".ipynb,.csv,.tsv,.json,.jsonl,.txt,text/*" multiple hidden>
+    </div>
+    <p class="file-status" id="file-status" role="status"></p>
+    <div id="file-tree">
+      <code class="file-root" id="file-root"></code>
+      <div id="file-list"></div>
+    </div>
+  </nav>
+  <div class="sidebar-foot">
+    <a href="../api/" id="docs-link" target="_blank" rel="noreferrer">Piko API reference</a>
+    <p>Python runs in this browser with Monty WebAssembly.</p>
+  </div>
+</aside>
+<div class="notebook">
+  <section id="notebook-pane" aria-labelledby="notebook-title">
+    <div class="notebook-heading">
+      <div>
+        <h1 id="notebook-title"></h1>
+        <p id="notebook-description"></p>
+      </div>
+      <button type="button" class="button secondary" id="download-notebook" disabled>Download .ipynb</button>
+    </div>
+    <div class="deck" role="group" aria-label="Notebook controls">
+      <div class="tape-window" aria-hidden="true">
+        <i></i><span></span><i></i>
+      </div>
+      <div class="kernel-info">
+        <div class="runtime" id="runtime" role="status" data-state="loading">Starting Monty</div>
+        <span id="memory" hidden title="Allocated WebAssembly memory includes the runtime and reusable space. Python allocations have a separate 32 MB limit."></span>
+      </div>
+      <div class="grille" aria-hidden="true"></div>
+      <div class="keybank">
+        <button type="button" id="restore-notebook" aria-haspopup="dialog" disabled>Restore original<span class="cap"></span></button>
+        <button type="button" id="restart">Restart kernel<span class="cap"></span></button>
+        <button type="button" id="run-all" disabled>Run all<span class="cap"></span></button>
+      </div>
+    </div>
+    <div class="cells" id="cells"></div>
+    <div class="notebook-footer">
+      <button type="button" class="button secondary" id="add-cell">Add cell</button>
+      <span class="shortcut"><kbd>Shift</kbd> + <kbd>Enter</kbd> to run a cell</span>
+    </div>
+  </section>
+  <section id="data-pane" aria-labelledby="data-title" hidden>
+    <div class="notebook-heading">
+      <div>
+        <h1 id="data-title"></h1>
+        <p><code id="data-path"></code> <span id="read-only" hidden>Read-only</span></p>
+      </div>
+      <div class="actions">
+        <button type="button" class="button secondary" id="copy-data-path">Copy path</button>
+        <button type="button" class="button secondary" id="download-file">Download</button>
+      </div>
+    </div>
+    <div class="cell cell-source" id="data-editor"></div>
+    <p class="file-status data-status" id="data-status" role="status"></p>
+  </section>
+</div>
+<dialog class="restore-dialog" id="restore-dialog" aria-labelledby="restore-title" aria-describedby="restore-description">
+  <form method="dialog">
+    <h2 id="restore-title">Restore original notebook?</h2>
+    <p id="restore-description">This replaces your edits with the notebook’s original cells and clears its outputs.</p>
+    <div class="actions">
+      <button type="submit" class="button secondary" value="cancel" autofocus>Cancel</button>
+      <button type="submit" class="button primary" value="restore">Restore notebook</button>
+    </div>
+  </form>
+</dialog>

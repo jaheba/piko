@@ -5,26 +5,11 @@ repo_url: https://github.com/jaheba/piko
 repo_name: jaheba/piko
 
 theme:
-  name: material
-  logo: assets/wordmark.svg
-  favicon: assets/mark.svg
-  font: false
-  features:
-    - navigation.tabs
-    - navigation.top
-    - content.code.copy
-    - search.highlight
-  palette:
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      toggle:
-        icon: material/weather-night
-        name: Switch to dark mode
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
-      toggle:
-        icon: material/weather-sunny
-        name: Switch to light mode
+  name: null
+  custom_dir: theme
+
+plugins:
+  - search
 
 markdown_extensions:
   - attr_list
@@ -37,17 +22,11 @@ markdown_extensions:
   - toc:
       permalink: true
 
-extra_javascript:
-  - assets/orbits.js
-
-extra_css:
-  - assets/style.css
-
 nav:
   - Overview: index.md
   - Getting started: usage.md
+  - Notebook: notebook.md
   - Recipes: recipes.md
   - Browser guide: browser.md
   - API reference: api.md
-  - Lazy execution roadmap: lazy-roadmap.md
-  - Open notebook: https://jaheba.github.io/piko/notebook/
+  - Roadmap: lazy-roadmap.md

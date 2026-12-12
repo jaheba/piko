@@ -1,19 +1,20 @@
 import { Compartment, EditorState } from '@codemirror/state'
 import { indentWithTab } from '@codemirror/commands'
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { python } from '@codemirror/lang-python'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
-import { tags } from '@lezer/highlight'
 import { minimalSetup } from 'codemirror'
 import { drawPlot } from './charts.js'
 import { renderControls } from './controls.js'
 import { mountDataEditor } from './data-editor.js'
-import { mountFiles } from './files.js'
+import { downloadFile, mountFiles } from './files.js'
 import jsSource from './js.py?raw'
 import { createKernel, framePreview, seriesPreview } from './kernel.js'
 import plotSource from './notebook_plot.py?raw'
-import { importPath, isNotebook, notebookRoot, openBrowserStorage, parseNotebook, storedFiles, storeFile } from './workspace.js'
+import { pythonExtensions } from './python-editor.js'
+import { exportNotebook, importPath, isNotebook, notebookRoot, openBrowserStorage, parseNotebook, storedFiles, storeFile } from './workspace.js'
+import workspace from './workspace.html?raw'
 import './style.css'
+
+document.querySelector('#content').innerHTML = workspace
 
 const sourceFiles = import.meta.glob('../../piko/src/piko/*.py', { eager: true, import: 'default', query: '?raw' })
 const parquetFiles = import.meta.glob('../../piko-parquet/src/piko/parquet/*.py', { eager: true, import: 'default', query: '?raw' })
@@ -35,7 +36,9 @@ for (const [name, text] of Object.entries(notebookFiles)) {
 const storageKey = 'piko-notebook-v1'
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map((node) => [node.id, node]))
 const icons = {
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>',
   play: '<path d="m9 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/>',
+  rewind: '<path d="M12 5 2 12l10 7V5Zm10 0L12 12l10 7Z" fill="currentColor" stroke="none"/>',
   restart: '<path d="M4 12a8 8 0 1 1 2.4 5.7M4 5v7h7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -43,15 +46,7 @@ const icons = {
 }
 const editable = new Compartment()
 const editorTheme = new Compartment()
-const darkMode = matchMedia('(prefers-color-scheme: dark)')
 const darkEditor = EditorView.theme({}, { dark: true })
-const highlighting = HighlightStyle.define([
-  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword], color: 'var(--syntax-keyword)' },
-  { tag: [tags.string, tags.special(tags.string)], color: 'var(--syntax-string)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--syntax-literal)' },
-  { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
-  { tag: [tags.function(tags.definition(tags.variableName)), tags.function(tags.propertyName)], color: 'var(--syntax-function)' },
-])
 const drafts = loadDrafts()
 const allowedOrigins = new Set()
 let current
@@ -95,7 +90,7 @@ function loadDrafts() {
 function saveDrafts() {
   drafts.active = current.id
   drafts.cells[current.id] = cells.map((cell) => cell.editor ? {
-    type: 'code', title: cell.title, code: cell.editor.state.doc.toString(),
+    type: 'code', title: cell.title, code: cell.editor.state.doc.toString(), sourceIndex: cell.sourceIndex,
   } : cell)
   persistDrafts()
   updateRestoreControl()
@@ -109,14 +104,17 @@ function persistDrafts() {
   }
 }
 
-function updateRestoreControl() {
+function hasNotebookEdits() {
   const saved = current && drafts.cells[current.id]
   const original = current?.cells
-  const edited = Array.isArray(saved) && (saved.length !== original.length || saved.some((cell, index) => {
+  return Array.isArray(saved) && (saved.length !== original.length || saved.some((cell, index) => {
     const source = original[index]
     return cell?.code !== source.code || cell?.title !== source.title || (cell?.type ?? 'code') !== source.type
   }))
-  ui['restore-notebook'].disabled = busy || importing || !edited
+}
+
+function updateRestoreControl() {
+  ui['restore-notebook'].disabled = busy || importing || !hasNotebookEdits()
 }
 
 function setStatus(state, label) {
@@ -161,7 +159,8 @@ function openNotebook(path) {
   resetKernel()
 }
 
-function openDataFile(path) {
+function openFile(path) {
+  if (isNotebook(path)) return openNotebook(path)
   if (busy || importing) return
   ui['notebook-pane'].hidden = true
   dataEditor.open(path)
@@ -177,13 +176,23 @@ function showNotebook(notebook) {
   ui.cells.replaceChildren()
   cells = []
   current = notebook
+  ui['download-notebook'].disabled = false
   ui['notebook-title'].textContent = notebook.title
   ui['notebook-description'].textContent = notebook.description
   const saved = drafts.cells[notebook.id]
   const entries = Array.isArray(saved) && saved.every((cell) =>
     typeof cell?.title === 'string' && typeof cell.code === 'string',
   ) ? saved : notebook.cells
+  // Match pre-download drafts in order so repeated titles cannot reuse a cell ID.
+  let previous = -1
   for (const entry of entries) {
+    if (entry.sourceIndex === undefined) {
+      entry.sourceIndex = notebook.cells.findIndex((cell, index) =>
+        index > previous && cell.title === entry.title && cell.type === (entry.type ?? 'code'),
+      )
+    }
+    if (Number.isInteger(entry.sourceIndex) && entry.sourceIndex > previous) previous = entry.sourceIndex
+
     if (entry.type === 'text') {
       cells.push(entry)
       ui.cells.append(element('pre', 'text-cell', entry.code))
@@ -203,9 +212,9 @@ function cellButton(label, symbol, className) {
   return button
 }
 
-function addCell({ title = 'Code', code = '' } = {}) {
+function addCell({ title = 'Code', code = '', sourceIndex = null } = {}) {
   const cell = {
-    title,
+    title, sourceIndex,
     marker: element('span', 'execution-count', '[ ]'),
     output: element('div', 'cell-output'),
     run: cellButton(`Run cell: ${title}`, 'play', 'cell-run'),
@@ -229,8 +238,8 @@ function addCell({ title = 'Code', code = '' } = {}) {
       doc: code,
       extensions: [
         keymap.of([{ key: 'Shift-Enter', run: () => { runCells([cell]); return true } }, indentWithTab]),
-        minimalSetup, lineNumbers(), python(), syntaxHighlighting(highlighting), EditorView.lineWrapping,
-        editorTheme.of(darkMode.matches ? darkEditor : []),
+        minimalSetup, lineNumbers(), pythonExtensions, EditorView.lineWrapping,
+        editorTheme.of(document.documentElement.classList.contains('dark') ? darkEditor : []),
         EditorView.contentAttributes.of({ 'aria-label': `Python code: ${title}` }),
         editable.of(EditorView.editable.of(!busy)),
         EditorView.updateListener.of(({ docChanged }) => {
@@ -465,9 +474,10 @@ function createWorker() {
   return worker
 }
 
-async function withKernel(task, label = 'Running') {
+async function withKernel(task, label, key) {
   if (busy) return
   busy = true
+  key?.classList.add('engaged')
   updateControls()
   setStatus('loading', label)
   try {
@@ -484,6 +494,7 @@ async function withKernel(task, label = 'Running') {
     }
   } finally {
     busy = false
+    key?.classList.remove('engaged')
     updateControls()
   }
 }
@@ -492,7 +503,7 @@ function resetKernel() {
   return withKernel(async () => {
     await kernel.restart()
     clearOutputs()
-  }, 'Restarting Monty')
+  }, 'Restarting Monty', ui.restart)
 }
 
 function runCells(selection, fresh = false, inputs) {
@@ -510,7 +521,7 @@ function runCells(selection, fresh = false, inputs) {
       renderResult(cell, result)
       if (result.error) break
     }
-  })
+  }, 'Running', selection === cells ? ui['run-all'] : selection[0]?.run)
 }
 
 function registerImportedFile(path, text, notebook) {
@@ -557,11 +568,25 @@ const dataEditor = mountDataEditor(ui['data-pane'], sources, async (path, text) 
   if (!database) return false
   await storeFile(database, path, text, { replace: true })
   return true
-}, darkMode)
-const fileBrowser = mountFiles(ui['file-list'], ui['file-viewer'], sources, openNotebook, openDataFile)
+})
+const fileBrowser = mountFiles(ui['file-list'], sources, path => {
+  openFile(path)
+  ui['toggle-files'].setAttribute('aria-expanded', 'false')
+  // A file can be selected from the sticky index far down a notebook.
+  if (ui.content.getBoundingClientRect().top < 0) window.scrollTo(0, 0)
+})
 ui['file-root'].textContent = notebookRoot
 ui['add-files'].addEventListener('click', () => ui['import-files'].click())
 ui['import-files'].addEventListener('change', importFiles)
+ui['download-notebook'].addEventListener('click', () => {
+  const source = sources.get(current.path)
+  const text = hasNotebookEdits() ? exportNotebook(source, drafts.cells[current.id]) : source
+  downloadFile(current.path, text)
+})
+ui['download-file'].addEventListener('click', () => {
+  downloadFile(dataEditor.path, sources.get(dataEditor.path))
+})
+
 const restoreDialog = ui['restore-dialog']
 ui['restore-notebook'].addEventListener('click', () => {
   // Escape can close a dialog without updating its previous return value.
@@ -603,8 +628,9 @@ async function startWorkspace() {
 }
 
 for (const [selector, name] of [
-  ['#run-all', 'play'], ['#restart', 'restart'], ['#add-cell', 'plus'], ['#docs-link', 'book'],
-  ['#add-files', 'plus'],
+  ['#run-all .cap', 'play'], ['#restart .cap', 'restart'], ['#restore-notebook .cap', 'rewind'],
+  ['#add-cell', 'plus'], ['#docs-link', 'book'],
+  ['#add-files', 'plus'], ['#download-file', 'download'], ['#download-notebook', 'download'],
 ]) {
   document.querySelector(selector).prepend(icon(name))
 }
@@ -621,9 +647,9 @@ ui['add-cell'].addEventListener('click', () => {
   updateControls()
   cell.editor.focus()
 })
-darkMode.addEventListener('change', ({ matches }) => {
+document.addEventListener('appearancechange', ({ detail: dark }) => {
   for (const cell of cells) {
-    cell.editor?.dispatch({ effects: editorTheme.reconfigure(matches ? darkEditor : []) })
+    cell.editor?.dispatch({ effects: editorTheme.reconfigure(dark ? darkEditor : []) })
     // Canvas colors are resolved when the chart draws.
     cell.chart?.update('none')
   }

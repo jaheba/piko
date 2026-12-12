@@ -1,0 +1,330 @@
+@import "./theme.css";
+*{box-sizing:border-box}
+body{background:var(--page);color:var(--text);font:17px/1.6 var(--piko-body);margin:0}
+a{color:var(--accent);text-underline-offset:.2em}
+a:hover{color:var(--green)}
+button,select,summary{cursor:pointer}
+button,input{font:inherit;color:inherit;background:transparent;border:none}
+:is(button,a,summary,input,select):focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.skip{top:-8rem;background:var(--surface);padding:12px}
+.skip:focus{top:0}
+.wrap{width:min(1120px,91%);margin:auto}
+/* Keep the first selector, chapter text and notebook deck on the same axis. */
+:root {
+  --frame: 1360px;
+  --rail: 252px;
+  --gutter: clamp(24px, 3.3vw, 46px);
+  --rail-pad: 22px;
+  --head-height: 92px;
+  --compact-height: 60px;
+}
+
+.columns, .top {
+  width: min(100%, var(--frame));
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0,1fr);
+}
+.columns { min-height: calc(100dvh - var(--head-height)); }
+.columns > :is(article,.notebook) { min-width: 0; padding: 28px var(--gutter) 40px; }
+.sidebar {
+  min-width: 0;
+  padding: 28px 0 32px var(--rail-pad);
+}
+.files-heading, .chapter summary {
+  min-height: 46px;
+  margin-bottom: 10px;
+  border-bottom: 2px solid currentColor;
+  padding-bottom: 8px;
+  font: 400 1.45rem/1.2 var(--piko-display);
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: -.015em;
+}
+.sidebar :is(nav a,.file-entry,.file-browser summary) {
+  display:block;
+  width:100%;
+  padding:6px 2px 6px 16px;
+  color:var(--text);
+  font:.82rem/1.35 var(--piko-mono);
+  overflow-wrap:anywhere;
+  text-align:left;
+}
+.sidebar .file-browser summary {
+  display:list-item;
+  padding-left:0;
+  font-weight:bold;
+}
+.sidebar :is(nav a,.file-entry,.file-browser summary):hover {
+  color:var(--accent);
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.sidebar :is(nav a,.file-entry)[aria-current] {
+  position:relative;
+  color:var(--accent);
+  font-weight:bold;
+}
+.sidebar :is(nav a,.file-entry)[aria-current]::before {
+  content:"";
+  position:absolute;
+  top:.79em;
+  left:0;
+  border-block:5px solid transparent;
+  border-left:8px solid var(--orange);
+}
+.sidebar :focus-visible { outline-offset: -2px; }
+
+/* Reserve the full panel height so shrinking it never moves the document. */
+html:has(.site-header) { scroll-padding-top: var(--head-height); }
+body:has(.site-header) { padding-top: var(--head-height); }
+.skip { position:fixed; z-index:11; }
+.site-header {
+  position:fixed;
+  inset:0 0 auto;
+  z-index:10;
+  max-height:100dvh;
+  overflow:auto;
+  color:var(--recess);
+  background:var(--piko-stripes) bottom/100% 8px no-repeat, var(--brushed-metal);
+  padding-bottom:8px;
+  box-shadow: 0 2px var(--panel);
+}
+.dark .site-header {
+  color:var(--cream);
+  background:var(--piko-stripes) bottom/100% 8px no-repeat, linear-gradient(#423b32,#302a23);
+}
+.top {
+  min-height:calc(var(--head-height) - 8px);
+  align-items:center;
+  grid-template-columns: var(--rail) minmax(0,1fr) auto auto;
+  padding-right:var(--gutter);
+}
+.brand {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  margin-inline: var(--rail-pad) 0;
+}
+.brand::after, .grille {
+  background:repeating-linear-gradient(0deg,var(--panel) 0 2px,#fff1cf55 2px 3px,transparent 3px 6px);
+}
+.brand::after { content:""; width:38%; height:35px; }
+.dark .brand::after { filter: brightness(.7); }
+.top .keybank { margin-inline: var(--gutter); --cap:#f6ebcf; }
+.top .keybank a {
+  flex: 1 0 0;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.top .keybank a[aria-current] { --cap: var(--lever); }
+.top .keybank, .controls .keybank { --key-height:25px; }
+.top .keybank a span { padding-inline: 5px; }
+.dark .top .keybank { --cap:var(--ivory); }
+.top .keybank a:focus-visible { outline-color:currentColor; }
+.search, .menu {
+  padding:0;
+  display:grid;
+  justify-items:center;
+  gap:9px;
+  font:var(--legend);
+  text-transform:uppercase;
+}
+.search { margin-right:var(--gutter); }
+.menu { display:none; }
+.top .push { width:25px; height:25px; --cap:var(--gold); }
+.menu .push { --cap:var(--ivory); }
+.menu .push::before {
+  content:"";
+  width:12px;
+  height:2px;
+  background:currentColor;
+  box-shadow:0 -4px currentColor,0 4px currentColor;
+}
+.search .push::before {
+  content:"";
+  width:14px;
+  height:14px;
+  background:radial-gradient(circle at 5.5px 5.5px,transparent 3.5px,currentColor 4px 5px,transparent 5.5px),
+             linear-gradient(45deg,transparent 38%,currentColor 40% 60%,transparent 62%) bottom right/6px 6px no-repeat;
+}
+.push,.cell-run,.cell-remove {
+  display:grid;
+  place-items:center;
+  width:29px;
+  height:29px;
+  padding:0;
+  color:var(--recess);
+  background:linear-gradient(140deg,#ffffff35,transparent 70%),var(--cap);
+  border-radius:50%;
+  box-shadow: inset 1px 1px 1px #fff3da66,inset -1px -1px 2px #32190044,
+    0 2px 0 color-mix(in srgb,var(--cap) 55%,var(--recess)),0 1px 0 3px var(--recess),2px 4px 4px #180f0b77;
+}
+.cell-controls button:hover:enabled,button:hover .push { filter:brightness(1.13); }
+.cell-controls button:active:enabled,.cell-controls .engaged,button:active .push,.menu[aria-expanded=true] .push {
+  opacity:1;
+  transform:translateY(2px);
+  box-shadow:0 0 0 3px var(--recess),inset 1px 2px 4px #27100577;
+}
+footer,#site-search form{display:flex;align-items:center;gap:14px}
+footer a{text-decoration:none}
+footer a{color:var(--text)}
+footer a:hover{color:var(--accent);text-decoration:underline}
+
+/* Keep navigation and links on the printed page. Mechanical controls operate the instruments. */
+.button,#site-search button,.copy{
+  color:var(--accent);
+  font:bold .88rem/1.35 var(--piko-body);
+  padding:6px 0;
+  text-decoration:underline;
+  text-decoration-thickness:1px;
+  text-underline-offset:4px;
+}
+:is(.button,#site-search button,.copy):hover:not(:disabled){color:var(--green)}
+footer{justify-content:space-between;font-size:.9rem;font-weight:bold;padding:26px 0;border-top:2px solid var(--text)}
+#site-search{background:var(--surface);color:var(--text);width:min(94%,610px);padding:20px;border:2px solid var(--text);box-shadow:6px 6px var(--text);max-height:75vh}
+#site-search::backdrop{background:var(--backdrop)}
+#site-search input::placeholder{color:var(--muted)}
+#site-search input{width:100%;min-width:0;border-bottom:2px solid;padding:8px}
+#results a{display:block;padding:10px 0;text-decoration:none;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+
+
+/* Three fixed detents. The printed legends remain still as the ribbed handle travels. */
+.picker{
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  position:relative;
+  width:144px;
+  flex:none;
+  margin-left:0;
+  font:var(--legend);
+  letter-spacing:.04em;
+  text-transform:uppercase;
+}
+.picker label{position:relative;text-align:center;padding:0 0 34px;cursor:pointer;user-select:none;color:inherit}
+.picker label:has(:checked){color:var(--accent)}
+.picker input{position:absolute;inset:0;opacity:0;width:100%;height:calc(100% - 30px);margin:0;cursor:pointer}
+.picker label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:3px}
+.picker .track{position:absolute;inset:auto 0 0;height:30px;touch-action:pan-y;cursor:grab}
+.picker .track:active{cursor:grabbing}
+.picker::before,.picker::after{content:"";position:absolute;pointer-events:none}
+.picker::before{
+  inset:auto 8% 8px;
+  height:8px;
+  background:var(--recess);
+  box-shadow:inset 0 2px 3px #100a07,0 1px 0 var(--muted);
+}
+.picker::after{
+  left:calc(16.667% - 13px);
+  bottom:2px;
+  width:26px;
+  height:21px;
+  box-sizing:border-box;
+  background:linear-gradient(90deg,transparent 46%,var(--cream) 46% 54%,transparent 54%),
+    repeating-linear-gradient(90deg,#4c453c 0 1px,#2a241f 1px 3px);
+  box-shadow:inset 0 2px #756f61,inset 0 -3px var(--recess),0 2px 3px #160c0680;
+  border:1px solid var(--recess);
+}
+.dark .picker::before{background:var(--line)}
+.dark .picker label:has(:checked){color:var(--gold)}
+.picker:has([value=system]:checked)::after{left:calc(50% - 13px)}
+.picker:has([value=dark]:checked)::after{left:calc(83.333% - 13px)}
+@media(prefers-reduced-motion:no-preference){.picker::after{transition:left .12s ease-out}}
+
+/* Fixed legends and a separate, moving cap for the keys in a bank. */
+.keybank{display:flex;align-items:stretch;gap:3px}
+.keybank :is(button,a){
+  display:grid;
+  grid-template-rows:auto var(--key-height,31px);
+  align-items:end;
+  gap:9px;
+  padding:0;
+  color:var(--cream);
+  text-align:center;
+  text-transform:uppercase;
+  font:var(--legend);
+  letter-spacing:.035em;
+}
+.keybank :is(button,a)::after,.keybank .cap{
+  content:"";
+  display:grid;
+  place-items:center;
+  height:var(--key-height,31px);
+  margin:0 1px;
+  color:var(--recess);
+  background:linear-gradient(to bottom,#ffffff30,transparent 16%,#30150012 74%,#210c002b 82%,#1b080049 84%),var(--cap,var(--ivory));
+  border-radius:2px;
+  box-shadow:0 0 0 3px var(--recess),inset 1px 1px 1px #fff3d6a6,inset -2px -1px 2px #20130466,0 3px 3px 2px #12090088;
+}
+.keybank :is(button,a):has(.cap)::after{content:none}
+.keybank :is(button,a):hover:not(:disabled) .cap,.keybank :is(button,a):hover:not(:disabled)::after{filter:brightness(1.09)}
+.keybank :is(button,a):is(:active:not(:disabled),[aria-pressed=true],[aria-current],.engaged) .cap,
+.keybank :is(button,a):is(:active:not(:disabled),[aria-pressed=true],[aria-current],.engaged)::after{
+  transform:translateY(3px) scaleY(.85);
+  box-shadow:0 0 0 3px var(--recess),0 -5px var(--recess),inset 0 3px 6px #29160288;
+}
+.keybank :is(button,a):focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+
+@media(max-width:1160px){
+  :root{--rail:220px;--gutter:24px;--rail-pad:16px}
+}
+@media(max-width:1210px){
+  .top .keybank a{font-size:.66rem;white-space:normal;gap:7px;min-width:0}
+}
+@media(max-width:970px){
+  :root{--head-height:87px}
+  .top{display:flex;flex-wrap:wrap;gap:20px;padding:15px var(--rail-pad) 18px}
+  .brand{margin:0 auto 0 0}
+  .brand::after{display:none}
+  .menu{display:grid}
+  .search{margin:0}
+  .top .keybank{display:none;width:100%;margin:0;order:5}
+  .menu[aria-expanded=true]+.keybank{display:grid;grid-template-columns:repeat(3,1fr);row-gap:20px}
+}
+@media(max-width:760px){
+  :root{--gutter:16px;--rail-pad:16px}
+  body{font-size:16px}
+  .columns{display:block}
+  .columns > :is(article,.notebook){padding-top:23px}
+  .sidebar{padding:8px 0;margin-inline:var(--rail-pad);border-bottom:1px solid var(--line)}
+  .files-heading,.chapter summary{font-size:1.14rem;min-height:38px;margin-bottom:0;border:none;padding:0}
+  .brand img{width:68px;height:auto}
+  .picker{width:128px;font-size:.62rem}
+  .top{gap:16px}
+}
+@media(max-width:390px){
+  .top{gap:12px}
+  .brand img{width:57px}
+  .top .menu,.top .search{font-size:.6rem}
+  .picker{width:112px;font-size:.56rem}
+  .menu[aria-expanded=true]+.keybank{grid-template-columns:repeat(2,1fr)}
+}
+
+/* Shorter key travel keeps the legends and the selected section visible. */
+.site-header.compact .top {
+  min-height:calc(var(--compact-height) - 8px);
+  padding-block:4px;
+}
+.compact .brand img { max-width:67px; height:auto; }
+.compact .brand::after { height:23px; }
+.compact .picker label { padding-bottom:28px; }
+.compact .picker .track { height:25px; }
+.compact :is(.menu,.search) { gap:4px; }
+.compact .push { width:21px; height:21px; }
+@media(min-width:971px){
+  .compact .keybank { --key-height:12px; }
+  .compact .keybank a { gap:5px; }
+}
+@media(max-width:970px){
+  .compact .top:has(.menu[aria-expanded=true]) { padding-bottom:15px; }
+}
+@media(prefers-reduced-motion:no-preference){
+  .top { transition:min-height .14s ease-out,padding-block .14s ease-out; }
+  .brand img { transition:width .14s ease-out; }
+}
+@media print{
+  .site-header { position:static; }
+  body:has(.site-header) { padding-top:0; }
+}

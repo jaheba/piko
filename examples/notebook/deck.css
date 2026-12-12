@@ -1,0 +1,112 @@
+/* A narrow cassette transport sits between the notebook label and the first cell. */
+.deck {
+  --grain: repeating-linear-gradient(86deg, #603620, #8b5030 2px, #673c24 5px, #764126 7px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(14px, 2vw, 32px);
+  padding: 16px clamp(22px, 2.4vw, 38px) 18px;
+  margin-bottom: 27px;
+  color: var(--recess);
+  background:
+    var(--grain) left/10px 100% no-repeat, var(--grain) right/10px 100% no-repeat,
+    var(--brushed-metal);
+  border: 1px solid var(--panel);
+  box-shadow: inset 0 2px #fff1cf88, inset 0 -3px #442e1c47, 0 4px var(--panel), 0 6px 6px #260d0130;
+}
+.dark .deck { color: var(--cream); }
+
+.tape-window {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  flex: 0 1 173px;
+  min-width: 126px;
+  height: 59px;
+  padding: 0 10px;
+  gap: 6px;
+  border: 5px solid var(--panel);
+  border-radius: 3px;
+  background: linear-gradient(155deg,#fff1cf12 0 40%,transparent 40%),var(--recess);
+  box-shadow: 0 1px 1px #ffefd5, 0 -1px 2px #20140c, inset 0 3px 6px #100a07;
+}
+.tape-window i {
+  flex: 0 0 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: radial-gradient(circle,var(--recess) 0 20%,transparent 21% 49%,var(--ivory) 50% 62%,#7e725e 64%),
+              repeating-conic-gradient(var(--ivory) 0 24deg,var(--recess) 25deg 60deg);
+  box-shadow: 0 0 0 3px #302820, 0 0 0 4px #655543;
+}
+.tape-window span {
+  width: 39%;
+  height: 14px;
+  background: repeating-linear-gradient(90deg, var(--ivory) 0 1px,transparent 1px 12.5%) center/100% 5px no-repeat,
+              linear-gradient(var(--rust),var(--orange) 50%,var(--gold) 51% 75%,var(--olive) 76%);
+  border-block: 2px solid #5b4332;
+}
+@keyframes wind { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .deck:has(.runtime[data-state=loading]) .tape-window i { animation: wind 2s linear infinite; }
+}
+
+.kernel-info { display: grid; gap: 8px; min-width: 130px; }
+.runtime {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--legend);
+  text-transform: uppercase;
+  letter-spacing: .07em;
+}
+.runtime::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--cream), var(--bulb,var(--gold)) 40%, #27190a 95%);
+  box-shadow: 0 0 0 2px var(--recess), 0 0 6px var(--bulb,var(--gold));
+}
+.runtime[data-state=ready] { --bulb: var(--lamp); }
+.runtime[data-state=error] { --bulb: var(--lever); }
+#memory {
+  font: bold .81rem/1.3 var(--piko-mono);
+  color: #ffad63;
+  letter-spacing: .045em;
+  text-shadow: 0 0 5px #f46720a6;
+  background: linear-gradient(161deg, #ffffff0f 45%,transparent 46%), #20130e;
+  padding: 5px 10px;
+  box-shadow: inset 0 2px 4px #0e0904, 0 1px 0 #fff1cfad;
+  white-space: nowrap;
+}
+.deck .keybank { flex: 0 0 41%; }
+.deck .grille { flex: 1; max-width: 220px; height: 47px; }
+.deck .keybank button { flex: 1; color: inherit; letter-spacing: .01em; font-size: .66rem; }
+.deck .keybank button:disabled { opacity: 1; }
+.deck .keybank button:disabled .cap { color: #847663; filter: brightness(.87); }
+.deck .keybank button:focus-visible { outline-color: currentColor; }
+.deck #run-all { --cap: var(--lever); }
+.deck .keybank .engaged:disabled .cap { color: var(--recess); filter: none; }
+.deck .cap { background-color: var(--cap,#f6ebcf); }
+.deck:has(#restart.engaged) .tape-window i { animation-direction: reverse; }
+
+@media (max-width: 1110px) {
+  .grille { display: none; }
+  .deck .keybank { flex: 1; }
+}
+@media (max-width: 865px) {
+  .deck { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; padding: 12px 20px 17px; }
+  .deck .keybank { grid-column: 1 / -1; }
+  .tape-window { height: 49px; }
+  .kernel-info { min-width: 0; gap: 6px; }
+  .runtime { padding-left: 2px; font-size: .62rem; }
+  #memory { font-size: .72rem; padding: 4px 6px; }
+}
+@media (max-width: 390px) {
+  .deck { gap: 12px; }
+  .deck .keybank button { font-size: .62rem; }
+  .tape-window { min-width: 0; padding: 0 6px; }
+  .tape-window i { flex-basis: 24px; height: 24px; }
+  #memory { font-size: .66rem; letter-spacing: 0; }
+}

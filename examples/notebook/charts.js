@@ -60,6 +60,10 @@ export function drawPlot(canvas, plot) {
       plugins: {
         legend: { display: scatter && groups !== null, labels: { color: axisColor, usePointStyle: true } },
         tooltip: {
+          backgroundColor: color('--text'),
+          titleColor: color('--page'),
+          bodyColor: color('--page'),
+          multiKeyBackground: color('--text'),
           callbacks: {
             afterLabel: (context) => {
               if (!plot.detail) return ''

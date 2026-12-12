@@ -19,13 +19,49 @@ export function parseNotebook(path, text) {
     if (code === null) throw new Error(`Cell ${index + 1} has an invalid source`)
     const executable = cell.cell_type === 'code'
     const title = cell.metadata?.piko?.title
-    return { type: executable ? 'code' : 'text', title: typeof title === 'string' ? title : `Cell ${index + 1}`, code }
+    return {
+      type: executable ? 'code' : 'text',
+      title: typeof title === 'string' ? title : `Cell ${index + 1}`,
+      code,
+      sourceIndex: index,
+    }
   })
   return {
     id, path, cells,
     title: typeof metadata?.title === 'string' ? metadata.title : id,
     description: typeof metadata?.description === 'string' ? metadata.description : '',
   }
+}
+
+export function exportNotebook(source, cells) {
+  const notebook = JSON.parse(source)
+  notebook.metadata ??= {}
+  notebook.nbformat_minor ??= 5
+  const ids = new Set(notebook.cells.map(cell => cell.id))
+  let nextId = 1
+
+  notebook.cells = cells.map(({ type, title, code, sourceIndex }) => {
+    // Deleting an earlier cell changes its position, but not its original metadata.
+    const original = notebook.cells[sourceIndex]
+    const cell = original ? { ...original } : {
+      cell_type: type === 'text' ? 'markdown' : 'code',
+      metadata: { piko: { title } },
+    }
+    cell.metadata ??= {}
+    cell.source = code
+    if (notebook.nbformat_minor >= 5 && !cell.id) {
+      while (ids.has(`piko-${nextId}`)) nextId++
+      cell.id = `piko-${nextId++}`
+    }
+
+    // Imported results can be stale after an edit, even in a later unchanged cell.
+    if (cell.cell_type === 'code') {
+      cell.execution_count = null
+      cell.outputs = []
+    }
+    return cell
+  })
+  return JSON.stringify(notebook, null, 2) + '\n'
 }
 
 export function importPath(filename, files) {

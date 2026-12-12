@@ -124,10 +124,12 @@ uv run --locked --isolated --no-editable --no-cache --no-dev --with ty ty check 
 
 ## Preview the documentation
 
-Run the same theme and MkDocs versions as GitHub Pages from the repository root.
+Build the notebook assets and serve the full site from the repository root.
 
 ```sh
-uvx --from mkdocs==1.6.1 --with mkdocs-material==9.6.21 mkdocs serve
+npm ci --prefix examples/notebook
+npm run build:docs --prefix examples/notebook
+uvx --from mkdocs==1.6.1 --with pymdown-extensions==10.21.3 --with pygments mkdocs serve
 ```
 
-Open [the local preview](http://127.0.0.1:8000/piko/). Notebook links open the hosted notebook.
+Open [the local preview](http://127.0.0.1:8000/piko/). Rebuild the notebook assets after changing the notebook or its bundled Python sources.

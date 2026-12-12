@@ -21,7 +21,7 @@
       <use href="#bowl" x="102"/>
     </g>
   </defs>
-  <use href="#letters" y="2" fill="#bf582d"/>
+  <use href="#letters" y="2" fill="#d9581e"/>
   <use class="face" href="#letters" fill="#492817"/>
-  <rect x="46" y="1" width="11" height="10" rx="4" fill="#bf582d"/>
+  <rect x="46" y="1" width="11" height="10" rx="4" fill="#d9581e"/>
 </svg>

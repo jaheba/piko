@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { createKernel, framePreview, seriesPreview } from './kernel.js'
-import { importPath, notebookRoot, parseNotebook } from './workspace.js'
+import { exportNotebook, importPath, notebookRoot, parseNotebook } from './workspace.js'
 
 const sourceDirectory = new URL('../../piko/src/piko/', import.meta.url)
 const sources = new Map()
@@ -245,6 +245,33 @@ await test('js.fetch stops oversized streams before sending the body to Monty', 
   assert.equal((await kernel.run('r.status')).value, 200)
 })
 
+await test('notebook download keeps edits, attachments and metadata across cell changes', () => {
+  const path = '/workspace/notebooks/demo.ipynb'
+  const source = JSON.stringify({
+    nbformat: 4, nbformat_minor: 5, metadata: { piko: { title: 'Field notes' } },
+    cells: [
+      { id: 'old', cell_type: 'code', source: 'removed' },
+      { id: 'note', cell_type: 'markdown', source: ['# Café'], metadata: {}, attachments: { plot: {} } },
+      { id: 'piko-1', cell_type: 'code', source: '1', metadata: { tags: ['keep'] }, execution_count: 2, outputs: [{}] },
+    ],
+  })
+  const [, note, code] = parseNotebook(path, source).cells
+  const edited = exportNotebook(source, [note, { ...code, code: '2' }, { type: 'code', title: 'New', code: '3' }])
+  const { cells, metadata } = JSON.parse(edited)
+
+  assert.equal(metadata.piko.title, 'Field notes')
+  assert.deepEqual(cells[0].attachments, { plot: {} })
+  assert.equal(cells[1].id, 'piko-1')
+  assert.deepEqual(cells[1].metadata.tags, ['keep'])
+  assert.notEqual(cells[2].id, 'piko-1')
+  assert.equal(cells[2].metadata.piko.title, 'New')
+  for (const cell of cells.slice(1)) {
+    assert.equal(cell.execution_count, null)
+    assert.deepEqual(cell.outputs, [])
+  }
+  assert.deepEqual(parseNotebook(path, edited).cells.map(cell => cell.code), ['# Café', '2', '3'])
+})
+
 await test('imported notebook files can read added CSVs in the running kernel', async (t) => {
   const files = new Map(sources)
   const kernel = await createKernel(files)
@@ -262,7 +289,7 @@ await test('imported notebook files can read added CSVs in the running kernel', 
     ],
   }))
   assert.equal(uploaded.path, `${notebookRoot}/notebooks/analysis.ipynb`)
-  assert.deepEqual(uploaded.cells[0], { type: 'text', title: 'Cell 1', code: '# Note\nText stays a text cell' })
+  assert.deepEqual(uploaded.cells[0], { type: 'text', title: 'Cell 1', code: '# Note\nText stays a text cell', sourceIndex: 0 })
   const read = await kernel.run(uploaded.cells[1].code)
   assert.ifError(read.error)
   assert.deepEqual(framePreview(read.value).rows, [['coffee', 2], ['tea', 3]])

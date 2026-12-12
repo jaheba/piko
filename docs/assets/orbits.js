@@ -1,5 +1,4 @@
 function animateOrbits(figure) {
-  const button = figure.querySelector('.orbit-toggle')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const markers = []
 
@@ -16,11 +15,10 @@ function animateOrbits(figure) {
     }
   }
 
-  const period = 20000
+  const period = 60_000
   let elapsed = 0
   let previous
   let frame
-  let paused = reducedMotion.matches
   let visible = false
 
   function tick(now) {
@@ -37,20 +35,10 @@ function animateOrbits(figure) {
   function update() {
     cancelAnimationFrame(frame)
     previous = undefined
-    if (visible && !paused && !document.hidden) frame = requestAnimationFrame(tick)
-    button.toggleAttribute('data-paused', paused)
-    button.ariaLabel = paused ? 'Play satellite animation' : 'Pause satellite animation'
+    if (visible && !reducedMotion.matches && !document.hidden) frame = requestAnimationFrame(tick)
   }
 
-  button.hidden = false
-  button.addEventListener('click', () => {
-    paused = !paused
-    update()
-  })
-  reducedMotion.addEventListener('change', () => {
-    paused = reducedMotion.matches
-    update()
-  })
+  reducedMotion.addEventListener('change', update)
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
     update()

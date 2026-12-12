@@ -14,8 +14,8 @@
       <path transform="translate(2 0)" d="M42 26 49 16Q50.5 14 53 14H60Q64 14 61 18L53 28.5 61 39Q64 43 60 43H53Q50.5 43 49 41L42 31Q40.5 28.5 42 26Z"/>
     </g>
   </defs>
-  <use href="#letters" y="2" fill="#bf582d"/>
+  <use href="#letters" y="2" fill="#d9581e"/>
   <use class="face" href="#letters" fill="#492817"/>
-  <rect x="29" y="1" width="11" height="10" rx="4" fill="#bf582d"/>
-  <rect x="2" y="48" width="11" height="10" rx="4" fill="#bf582d"/>
+  <rect x="29" y="1" width="11" height="10" rx="4" fill="#d9581e"/>
+  <rect x="2" y="48" width="11" height="10" rx="4" fill="#d9581e"/>
 </svg>

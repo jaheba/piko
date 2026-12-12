@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title }} · Piko</title>
+  <link rel="icon" href="{{ 'assets/mark.svg'|url }}">
+  <link rel="stylesheet" href="{{ 'assets/layout.css'|url }}">
+  {% if page.meta.notebook %}
+  <link rel="stylesheet" href="./assets/main.css">
+  <script type="module" src="./assets/main.js"></script>
+  {% else %}
+  <link rel="stylesheet" href="{{ 'assets/style.css'|url }}">
+  {% endif %}
+  <script src="{{ 'assets/appearance.js'|url }}"></script>
+  <script defer src="{{ 'assets/orbits.js'|url }}"></script>
+  <script defer src="{{ 'assets/guide.js'|url }}"></script>
+</head>
+<body data-root="{{ base_url }}/">
+<a href="#content" class="skip">Skip to content</a>
+<header class="site-header">
+  <div class="top">
+    <a class="brand" aria-label="Piko home" {% if page.is_homepage %}aria-current="page"{% endif %} href="{{ nav.homepage.url|url }}"><img src="{{ 'assets/wordmark.svg'|url }}" width="90" height="38" alt="Piko"></a>
+    <button class="menu" aria-controls="sections" aria-expanded="false">Menu<span class="push" aria-hidden="true"></span></button>
+    <nav id="sections" class="keybank" aria-label="Documentation">
+      {% for item in nav if not item.is_homepage %}
+      <a href="{{ item.url|url }}" {% if item.active %}aria-current="page"{% endif %}><span>{{ item.title }}</span></a>
+      {% endfor %}
+    </nav>
+    <button class="search" aria-label="Search documentation" aria-keyshortcuts="/" title="Search documentation (/)">Search<span class="push" aria-hidden="true"></span></button>
+    <div class="picker" role="radiogroup" aria-label="Colour scheme">
+      <label><input type="radio" name="appearance" value="light">Light</label>
+      <label title="Follow system appearance"><input type="radio" name="appearance" value="system" checked>Auto</label>
+      <label><input type="radio" name="appearance" value="dark">Dark</label>
+      <span class="track" aria-hidden="true"></span>
+    </div>
+  </div>
+</header>
+{% if page.meta.notebook %}
+<main id="content" class="workspace columns"></main>
+{% else %}
+<main id="content" class="{% if page.is_homepage %}wrap home{% else %}columns chapter{% endif %}">
+{% if not page.is_homepage %}
+  <aside class="sidebar">
+    <details open>
+      <summary>Contents</summary>
+      <nav aria-label="On this page">
+        {% for heading in page.toc %}{% for section in heading.children %}
+        <a href="{{ section.url }}">{{ section.title|striptags }}</a>
+        {% if section.children %}
+        <div class="sub">
+        {% for sub in section.children %}
+          <a href="{{ sub.url }}">{{ sub.title|striptags|truncate(42,true) }}</a>
+        {% endfor %}
+        </div>
+        {% endif %}
+        {% endfor %}{% endfor %}
+      </nav>
+    </details>
+  </aside>
+{% endif %}
+  <article>
+    {% if not page.is_homepage %}<div class="plate">Piko &nbsp; / &nbsp; {{ page.title }}</div>{% endif %}
+    {{ page.content|replace('https://jaheba.github.io/piko/notebook/',base_url ~ '/notebook/') }}
+  </article>
+</main>
+{% endif %}
+<footer class="wrap"><a href="{{ config.repo_url }}">Piko on GitHub ↗</a><a href="#content">Back to top ↑</a></footer>
+<dialog id="site-search" aria-label="Search documentation">
+  <form method="dialog"><input type="search" placeholder="Search guides and API…" aria-label="Search guides and API" autofocus><button>Close</button></form>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

@@ -125,12 +125,20 @@ chunk from the first row group.
 
 ## Work with your own files
 
-Open a `.ipynb` file under **Files** to edit and run its Python cells. Use
+Select a file under **Files** to open it in the main pane. You can inspect
+the bundled Python source in read-only mode. Returning to the same notebook
+keeps its outputs.
+
+Open a `.ipynb` file to edit and run its Python cells. Use
 **Add files** to import Jupyter notebooks or UTF-8 data files from your device.
 Cells that return a DataFrame or Series display a typed table preview.
 Imports stay in the current browser and are available after a reload when
 browser storage is enabled. Imported notebooks run only when you choose to
 run them.
+
+Use **Download .ipynb** to save the current notebook. An edited notebook
+includes the current cells and omits execution outputs. Data files are separate.
+Open a data or Python source file and choose **Download** to save it.
 
 Use **Restore original** to replace the current edits with the notebook’s
 bundled or imported cells and restart its kernel.

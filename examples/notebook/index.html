@@ -5,105 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <meta name="description" content="Explore Piko dataframes in a browser notebook powered by Monty WebAssembly.">
-    <link rel="icon" href="../../docs/assets/mark.svg">
+    <link rel="icon">
     <title>Piko Notebook</title>
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <img src="../../docs/assets/wordmark.svg" width="91" height="38" alt="Piko">
-        <span class="brand-divider" aria-hidden="true"></span>
-        <span class="brand-product">Notebook</span>
-      </div>
-      <div class="kernel-info">
-        <span id="memory" hidden title="Allocated WebAssembly memory includes the runtime and reusable space. Python allocations have a separate 32 MB limit."></span>
-        <div class="runtime" id="runtime" role="status" data-state="loading">Starting Monty</div>
-      </div>
-    </header>
-    <div class="workspace">
-      <aside class="sidebar">
-        <nav class="file-browser" aria-labelledby="files-label">
-          <div class="files-heading">
-            <h2 id="files-label">
-              <span>Files</span>
-              <button type="button" id="toggle-files" aria-controls="file-tree" aria-expanded="false">Files</button>
-            </h2>
-            <button type="button" class="button secondary" id="add-files" disabled>Add files</button>
-            <input id="import-files" type="file" accept=".ipynb,.csv,.tsv,.json,.jsonl,.txt,text/*" multiple hidden>
-          </div>
-          <p class="file-status" id="file-status" role="status"></p>
-          <div id="file-tree">
-            <code class="file-root" id="file-root"></code>
-            <div id="file-list"></div>
-          </div>
-        </nav>
-        <div class="sidebar-foot">
-          <a href="https://jaheba.github.io/piko/api/" id="docs-link" target="_blank" rel="noreferrer">Piko API reference</a>
-          <p>Python runs in this browser with Monty WebAssembly.</p>
-        </div>
-      </aside>
-      <main class="notebook">
-        <section id="notebook-pane" aria-labelledby="notebook-title">
-          <div class="notebook-heading">
-            <div>
-              <h1 id="notebook-title"></h1>
-              <p id="notebook-description"></p>
-            </div>
-            <div class="actions">
-              <button type="button" class="button secondary" id="restore-notebook" aria-haspopup="dialog" disabled>Restore original</button>
-              <button type="button" class="button secondary" id="restart">Restart kernel</button>
-              <button type="button" class="button primary" id="run-all" disabled>Run all</button>
-            </div>
-          </div>
-          <div class="cells" id="cells"></div>
-          <div class="notebook-footer">
-            <button type="button" class="button secondary" id="add-cell">Add cell</button>
-            <span class="shortcut"><kbd>Shift</kbd> + <kbd>Enter</kbd> to run a cell</span>
-          </div>
-        </section>
-        <section id="data-pane" aria-labelledby="data-title" hidden>
-          <div class="notebook-heading">
-            <div>
-              <h1 id="data-title"></h1>
-              <p><code id="data-path"></code></p>
-            </div>
-            <div class="actions">
-              <button type="button" class="button secondary" id="copy-data-path">Copy path</button>
-            </div>
-          </div>
-          <div class="cell cell-source" id="data-editor"></div>
-          <p class="file-status data-status" id="data-status" role="status"></p>
-        </section>
-      </main>
-    </div>
-    <dialog class="restore-dialog" id="restore-dialog" aria-labelledby="restore-title" aria-describedby="restore-description">
-      <form method="dialog">
-        <h2 id="restore-title">Restore original notebook?</h2>
-        <p id="restore-description">This replaces your edits with the notebook’s original cells and clears its outputs.</p>
-        <div class="actions">
-          <button type="submit" class="button secondary" value="cancel" autofocus>Cancel</button>
-          <button type="submit" class="button primary" value="restore">Restore notebook</button>
-        </div>
-      </form>
-    </dialog>
-    <dialog class="file-viewer" id="file-viewer" aria-labelledby="file-viewer-title">
-      <header class="file-viewer-header">
-        <div>
-          <h2 id="file-viewer-title">File preview</h2>
-          <p id="file-preview-note"></p>
-        </div>
-        <form method="dialog">
-          <button type="submit" class="button secondary">Close</button>
-        </form>
-      </header>
-      <section class="file-preview" aria-labelledby="file-path">
-        <div class="file-preview-header">
-          <code id="file-path" aria-live="polite"></code>
-          <button type="button" class="button secondary" id="copy-file-path">Copy path</button>
-        </div>
-        <pre class="file-content" tabindex="0" aria-label="File contents"><code id="file-content"></code></pre>
-      </section>
-    </dialog>
-    <script type="module" src="/main.js"></script>
+    <main id="content" class="workspace columns"></main>
+    <script type="module" src="/standalone.js"></script>
   </body>
 </html>

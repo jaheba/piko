@@ -1,12 +1,25 @@
 import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import { fileURLToPath } from 'node:url'
 
-export default defineConfig({
+// Only the embedded notebook needs fixed entry names. MkDocs supplies its HTML.
+const docsBuild = {
+  outDir: '../../docs/notebook',
+  emptyOutDir: false,
+  rolldownOptions: {
+    input: 'main.js',
+    output: {
+      entryFileNames: 'assets/main.js',
+      assetFileNames: asset => asset.names.includes('main.css') ? 'assets/main.css' : 'assets/[name]-[hash][extname]',
+    },
+  },
+}
+
+export default defineConfig(({ mode }) => ({
   base: './',
   // Preserve Monty's worker entry and WASM asset URLs for Vite to bundle.
   optimizeDeps: { exclude: ['@pydantic/monty/wasm', '@pydantic/monty/wasm/worker'] },
   worker: { format: 'es' },
-  build: { target: 'es2022' },
+  build: { target: 'es2022', ...(mode === 'docs' ? docsBuild : {}) },
   server: {
     fs: {
       allow: [
@@ -18,4 +31,4 @@ export default defineConfig({
       ],
     },
   },
-})
+}))

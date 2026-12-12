@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:docs": "vite build --mode docs",
     "preview": "vite preview",
     "test": "node --test notebook.test.js"
   },

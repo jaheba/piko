@@ -7,6 +7,7 @@ on:
       - .github/workflows/pages.yml
       - mkdocs.yml
       - docs/**
+      - theme/**
       - examples/notebook/**
       - examples/data/*.csv
       - piko/src/piko/**
@@ -41,15 +42,19 @@ jobs:
           cache: npm
           cache-dependency-path: examples/notebook/package-lock.json
 
-      - name: Build documentation
-        run: uvx --from mkdocs==1.6.1 --with mkdocs-material==9.6.21 mkdocs build --strict --site-dir "$RUNNER_TEMP/piko-pages"
-
       - name: Build and test the notebook
         working-directory: examples/notebook
         run: |
           npm ci
           npm test
-          npm run build -- --emptyOutDir --outDir "$RUNNER_TEMP/piko-pages/notebook"
+          npm run build:docs
+
+      - name: Build documentation
+        run: |
+          uvx --from mkdocs==1.6.1 --with pymdown-extensions==10.21.3 --with pygments mkdocs build --strict --site-dir "$RUNNER_TEMP/piko-pages"
+          test -s "$RUNNER_TEMP/piko-pages/notebook/index.html"
+          test -s "$RUNNER_TEMP/piko-pages/notebook/assets/main.js"
+          test -s "$RUNNER_TEMP/piko-pages/notebook/assets/main.css"
 
       - uses: actions/upload-pages-artifact@v4
         if: github.ref == 'refs/heads/main'
