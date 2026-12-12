@@ -1,6 +1,7 @@
 """Eager counts and masks for canonical cell and row keys."""
 
 from collections import Counter
+from itertools import zip_longest
 
 from piko._schema import (
     Boolean,
@@ -45,7 +46,7 @@ def _value_counts(name, dtype, values, sort, count_name, normalize):
         counts = Counter(values)
     else:
         counts = Counter()
-        for key, value in zip(keys, values):
+        for key, value in zip_longest(keys, values):
             counts[key] += 1
             representatives.setdefault(key, value)
     order = list(counts)

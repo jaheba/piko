@@ -69,6 +69,7 @@ from piko._schema import (
     Value,
     _check_int,
     _datetime_key,
+    _enumerate_rows,
     _export_cell,
     _export_values,
     _group_rows,
@@ -1108,7 +1109,7 @@ class DataFrame:
         if keep == "none":
             # Mark repeated keys while preserving the insertion order of singletons.
             singletons = {}
-            for row, key in enumerate(row_keys):
+            for row, key in _enumerate_rows(row_keys, self._height):
                 singletons[key] = None if key in singletons else row
             return self._take(
                 [row for row in singletons.values() if row is not None]
@@ -1121,7 +1122,7 @@ class DataFrame:
         )
         seen = set()
         retained: list[int] = []
-        for row, key in zip(rows, row_keys):
+        for row, key in zip_longest(rows, row_keys):
             if key not in seen:
                 seen.add(key)
                 retained.append(row)
@@ -1324,11 +1325,9 @@ class DataFrame:
             # The output owns these columns. Only right-only rows lack a left key.
             for left_name, (_, values) in zip(left_names, right_columns):
                 column = result._columns[left_name]
-                for i, (left_row, right_row) in enumerate(
-                    zip(left_rows, right_rows)
-                ):
-                    if left_row is None:
-                        column[i] = values[right_row]
+                for i in range(len(left_rows)):
+                    if left_rows[i] is None:
+                        column[i] = values[right_rows[i]]
         return result
 
     def _joined(

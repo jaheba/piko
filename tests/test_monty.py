@@ -58,7 +58,8 @@ def test_compound_distinct_count_fits_memory_limit(monty):
             "import piko as pk\n"
             "values = [i % 17 for i in range(120_000)]\n"
             'frame = pk.DataFrame({"a": values, "b": values})\n'
-            'assert frame.n_unique(["a", "b"]) == 17',
+            'assert frame.n_unique(["a", "b"]) == 17\n'
+            'assert frame.unique(["a", "b"], keep="last").height == 17',
             mount=mounts,
         )
 
