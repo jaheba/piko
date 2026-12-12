@@ -8,7 +8,6 @@ from typing import Literal
 from piko._schema import (
     Cell,
     _direct_datetime_order,
-    _row_key,
     _row_keys,
     _scalar_order_key,
     _validate_filter_dtype,
@@ -28,8 +27,8 @@ def _join_keys(keys: JoinKeys) -> tuple[str, ...]:
     return tuple(keys)
 
 
-def _join_row_keys(columns, nulls_equal):
-    keys = _row_keys(columns, len(columns[0][1]))
+def _join_row_keys(columns, nulls_equal, height=None):
+    keys = _row_keys(columns, len(columns[0][1]) if height is None else height)
     if len(columns) > 1 and not nulls_equal:
         # map stays lazy in Monty when probing composite keys.
         return map(lambda key: None if None in key else key, keys)  # noqa: C417
@@ -379,15 +378,17 @@ def _asof_indices(
 ):
     if strategy not in ("backward", "forward", "nearest"):
         raise ValueError(f"unknown as-of strategy {strategy!r}")
+    before_key = bisect_right if allow_exact_matches else bisect_left
+    after_key = bisect_left if allow_exact_matches else bisect_right
     # Separate sorted right-hand keys by partition; bisect also resolves ties.
     index = {}
-    for i, value in enumerate(right):
+    for i, group in enumerate(_join_row_keys(right_groups, False, len(right))):
+        value = right[i]
         if value is None:
             continue
         if isinstance(value, float) and isnan(value):
             raise ValueError("as-of keys cannot contain NaN")
-        group = _row_key(right_groups, i)
-        if None in group:
+        if group is None:
             continue
         keys, rows = index.setdefault(group, ([], []))
         if check_sortedness and keys and value < keys[-1]:
@@ -399,12 +400,12 @@ def _asof_indices(
 
     previous = {}
     matches = []
-    for i, value in enumerate(left):
+    for i, group in enumerate(_join_row_keys(left_groups, False, len(left))):
+        value = left[i]
         match = None
         if isinstance(value, float) and isnan(value):
             raise ValueError("as-of keys cannot contain NaN")
-        group = _row_key(left_groups, i)
-        if value is not None and None not in group:
+        if value is not None and group is not None:
             if (
                 check_sortedness
                 and group in previous
@@ -414,15 +415,14 @@ def _asof_indices(
                     "left as-of keys must be sorted within each group"
                 )
             previous[group] = value
-            keys, rows = index.get(group, ([], []))
-            before = (bisect_right if allow_exact_matches else bisect_left)(
-                keys, value
-            ) - 1
-            after = (bisect_left if allow_exact_matches else bisect_right)(
-                keys, value
-            )
-            position = before if strategy == "backward" else after
-            if strategy == "nearest":
+            keys, rows = index.get(group, ((), ()))
+            if strategy == "backward":
+                position = before_key(keys, value) - 1
+            elif strategy == "forward":
+                position = after_key(keys, value)
+            else:
+                before = before_key(keys, value) - 1
+                after = after_key(keys, value)
                 # Equal distances favor the later key. Duplicate nearest keys
                 # resolve to the last row, including when approached from below.
                 if after == len(keys) or (

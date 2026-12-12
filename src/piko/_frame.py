@@ -1440,8 +1440,8 @@ class DataFrame:
         matches = _asof_indices(
             left_values,
             right_values,
-            [self._columns[n] for n in left_by],
-            [other._columns[n] for n in right_by],
+            [(self._schema[n], self._columns[n]) for n in left_by],
+            [(other._schema[n], other._columns[n]) for n in right_by],
             strategy,
             tolerance,
             allow_exact_matches,

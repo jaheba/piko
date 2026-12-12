@@ -15,7 +15,6 @@ Value = Scalar | list["Value"] | dict[str, "Value"]
 Columns = dict[str, list[Cell]]
 _KeyScalar = Scalar | tuple[()]
 _CellKey = Scalar | tuple
-_RowKey = tuple[_CellKey, ...]
 
 Boolean = "Boolean"
 Int64 = "Int64"
@@ -169,14 +168,6 @@ def _cell_key(value: Cell) -> _CellKey:
             tuple((name, _cell_key(item)) for name, item in value.items()),
         )
     return _key_scalar(value)
-
-
-def _row_key(columns: list[list[Cell]], row: int) -> _RowKey:
-    """Build a hashable row key, preserving nulls for the caller to handle."""
-    key: list[_CellKey] = []
-    for column in columns:
-        key.append(_cell_key(column[row]))
-    return tuple(key)
 
 
 def _column_keys(dtype, values):

@@ -1143,6 +1143,26 @@ def test_asof_durations_and_unmerged_expression_keys(pk):
     assert expr_result.rows() == [(1, 1, 2), (2, 3, 4), (4, None, None)]
 
 
+def test_asof_matches_only_complete_compound_partition_keys(piko):
+    left = piko.DataFrame(
+        {
+            "t": [1, 2, 3, 4],
+            "a": ["x", "x", None, "x"],
+            "b": [0, 1, 0, None],
+        }
+    )
+    right = piko.DataFrame(
+        {
+            "t": [0, 0, 0, 1],
+            "a": ["x", "x", None, "x"],
+            "b": [0, 1, 0, None],
+            "value": [10, 11, 12, 13],
+        }
+    )
+    matched = left.join_asof(right, on="t", by=["a", "b"])
+    assert matched["value"].to_list() == [10, 11, None, None]
+
+
 def test_asof_rejects_unsupported_distances_and_nan(piko):
     frame = piko.DataFrame({"x": ["a", "b"]})
     assert "nearest" in error_message(
