@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.0
+
+### Lazy queries
+
+- Start a query with `DataFrame.lazy()`, `pk.LazyFrame()`, or `pk.scan_csv()`. Chain filters, projections, joins, aggregations, and sorts. Inspect the plan with `explain()`, check output types with `collect_schema()`, and run the query with `collect()`.
+- Scan an ordered list of CSV files as one table. With declared column types, Piko can stop after the first matching rows, stream grouped reductions, and retain only the best rows for a ranked preview.
+- Use `shift()` across CSV batches and files. For example, `pk.col("amount").shift(1).over("account")` keeps the previous amount for each account in input order. Grouped shifts that look ahead or specify a sort order materialize the input.
+- The optimizer skips unused columns through aliases, joins, and windows, moves eligible filters earlier, and combines `sort().head(k)` into a stable top-k selection. A preview can skip invalid records beyond its limit. Use a full read when validating a file.
+
+### Eager operations and compatibility
+
+- A Boolean Series used as a DataFrame index selects columns and treats null entries as false. Use `filter()` to select rows.
+- Scalar `predicate=` arguments to `when()` now match the column named `predicate`. Expression arguments still supply the condition directly.
+- Grouped quantiles and nonempty window partitions require a single fraction. Use `select()` to request several quantiles at once.
+- Rolling floating-point sums and means use compensated summation, which can change rounding. Rolling statistics reuse work across overlapping windows.
+- Equality and range predicates in `join_where()` can use indexes to find matches. Cross joins, small top-k selections, and NDJSON reads use less temporary memory.
+
+### Documentation and notebook
+
+- Explore the new query recipes and browser guide. The notebook kernel can open workspace files for reading, including CSV paths passed to `scan_csv()`.
+
 ## 0.1.0
 
 ### DataFrames and Series
