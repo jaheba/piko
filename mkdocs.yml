@@ -1,10 +1,52 @@
 site_name: Piko
+site_description: A pure-Python dataframe library for small tables on CPython and Monty.
 site_url: https://jaheba.github.io/piko/
 repo_url: https://github.com/jaheba/piko
 repo_name: jaheba/piko
 
+theme:
+  name: material
+  logo: assets/mark.svg
+  favicon: assets/mark.svg
+  font: false
+  features:
+    - navigation.tabs
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - attr_list
+  - md_in_html
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: [docs/assets]
+      check_paths: true
+  - toc:
+      permalink: true
+
+extra_javascript:
+  - assets/orbits.js
+
+extra_css:
+  - assets/style.css
+
 nav:
   - Overview: index.md
-  - Usage: usage.md
+  - Getting started: usage.md
+  - Recipes: recipes.md
+  - Browser guide: browser.md
   - API reference: api.md
-  - Notebook: https://jaheba.github.io/piko/notebook/
+  - Open notebook: https://jaheba.github.io/piko/notebook/

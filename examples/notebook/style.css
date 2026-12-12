@@ -94,8 +94,6 @@ svg { display: block; width: 18px; height: 18px; flex: 0 0 auto; }
   border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 11px; font-size: 1.17rem; font-weight: 750; letter-spacing: -.025em; }
-.brand-icon { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 9px; color: white; background: var(--accent); }
-.brand-icon svg { width: 22px; height: 22px; }
 .brand-divider { height: 19px; width: 1px; margin: 0 3px; background: var(--line); }
 .brand-product { font-size: .92rem; color: var(--muted); font-weight: 550; letter-spacing: 0; }
 .runtime { display: flex; align-items: center; gap: 8px; padding: 6px 10px; white-space: nowrap; color: var(--muted); background: var(--inset); border-radius: 6px; font-size: .78rem; font-weight: 650; }

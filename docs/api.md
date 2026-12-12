@@ -1,3 +1,8 @@
+---
+hide:
+  - navigation
+---
+
 # Piko API reference
 
 The examples use `import piko as pk`. See

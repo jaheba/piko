@@ -41,7 +41,7 @@ jobs:
           cache-dependency-path: examples/notebook/package-lock.json
 
       - name: Build documentation
-        run: uvx --from mkdocs==1.6.1 mkdocs build --strict --site-dir "$RUNNER_TEMP/piko-pages"
+        run: uvx --from mkdocs==1.6.1 --with mkdocs-material==9.6.21 mkdocs build --strict --site-dir "$RUNNER_TEMP/piko-pages"
 
       - name: Build and test the notebook
         working-directory: examples/notebook
