@@ -1,4 +1,4 @@
-"""Eager text formats supported by the CPython and Monty standard libraries."""
+"""Eager file formats for CPython and Monty."""
 
 import csv
 import json
@@ -27,6 +27,37 @@ from piko._schema import (
 )
 from piko._time import _UTC
 from piko._values import _cast
+
+
+def _parquet():
+    # Keep the optional package out of ordinary Piko imports and Monty mounts.
+    try:
+        import piko_parquet
+    except ModuleNotFoundError as error:
+        raise ImportError(
+            "Parquet I/O requires the piko-parquet package"
+        ) from error
+    return piko_parquet
+
+
+def read_parquet(
+    source,
+    *,
+    columns=None,
+    n_rows=None,
+    int96_as_ns=False,
+    zstd_dict=None,
+    external_files=None,
+):
+    """Read selected columns with the optional piko-parquet package."""
+    return _parquet().read_parquet(
+        source,
+        columns=columns,
+        n_rows=n_rows,
+        int96_as_ns=int96_as_ns,
+        zstd_dict=zstd_dict,
+        external_files=external_files,
+    )
 
 
 def _text(source):

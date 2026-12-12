@@ -1,4 +1,4 @@
-"""Deferred dataframe operations and bounded-memory CSV execution."""
+"""Deferred dataframe operations and batched CSV and Parquet execution."""
 
 from piko._concat import concat
 from piko._eval import _batch_reduction
@@ -9,9 +9,16 @@ from piko._execution import (
     execute,
 )
 from piko._frame import DataFrame, _frame
-from piko._io import _read_csv
+from piko._io import _parquet, _read_csv
 from piko._join import JoinHow, JoinOrder, JoinValidation
-from piko._planner import _group_predicate, _plan, _reductions
+from piko._planner import (
+    _filter_inputs,
+    _group_predicate,
+    _input_plan,
+    _plan,
+    _predicates,
+    _reductions,
+)
 from piko._schema import _group_indices, _number
 
 
@@ -49,6 +56,37 @@ def scan_csv(
     )
 
 
+def scan_parquet(
+    source,
+    *,
+    n_rows=None,
+    int96_as_ns=False,
+    zstd_dict=None,
+    external_files=None,
+) -> LazyFrame:
+    """Defer reading Parquet paths or byte strings until collection."""
+    sources = source.copy() if isinstance(source, list) else [source]
+    if not sources:
+        raise ValueError("scan_parquet requires at least one source")
+    if any(part is None or hasattr(part, "read") for part in sources):
+        raise TypeError("scan_parquet requires reusable paths or bytes")
+    if n_rows is not None and (type(n_rows) is not int or n_rows < 0):
+        raise ValueError("n_rows must be a nonnegative integer")
+    return _query(
+        sources,
+        {
+            "format": "parquet",
+            "read_options": {
+                "int96_as_ns": int96_as_ns,
+                "zstd_dict": zstd_dict,
+                "external_files": external_files,
+            },
+            "schema": None,
+            "n_rows": n_rows,
+        },
+    )
+
+
 def _query(source, options, steps=()):
     """Build a derived plan without constructing or reading a new source."""
     query = object.__new__(LazyFrame)
@@ -57,7 +95,7 @@ def _query(source, options, steps=()):
 
 
 class LazyFrame:
-    """A reusable query over in-memory data or a deferred CSV scan."""
+    """A reusable query over in-memory data or a deferred file scan."""
 
     def __init__(
         self, data=None, schema=None, *, schema_overrides=None, orient=None
@@ -198,7 +236,10 @@ class LazyFrame:
                 "DATAFRAME" + (" " + ", ".join(columns) if columns else "")
             ]
         else:
-            lines = ["CSV SCAN " + (", ".join(columns) if columns else "*")]
+            kind = self._options.get("format", "csv").upper()
+            lines = [
+                kind + " SCAN " + (", ".join(columns) if columns else "*")
+            ]
             condition = (
                 " IF FULLY TYPED"
                 if not columns and not self._options["schema"]
@@ -216,7 +257,15 @@ class LazyFrame:
         for op, args, kwargs in steps:
             if op == "join":
                 if deferred:
-                    lines.append("PROJECT AT COLLECTION USING CSV HEADERS")
+                    parquet = any(
+                        (branch._options or {}).get("format") == "parquet"
+                        for branch in (self, args[0])
+                    )
+                    lines.append(
+                        "PROJECT AT COLLECTION USING FILE SCHEMAS"
+                        if parquet
+                        else "PROJECT AT COLLECTION USING CSV HEADERS"
+                    )
                     deferred = False
                 lines.append(f"{kwargs['how'].upper()} JOIN")
                 right = args[0].explain(optimized=optimized)
@@ -253,6 +302,8 @@ class LazyFrame:
                 frame = frame.head(0)
             elif not steps:
                 return frame._clone()
+        elif self._options.get("format") == "parquet":
+            return self._collect_parquet(steps, columns, schema_only)
         elif schema_only:
             frame = _read_csv(
                 frame, columns=columns, schema_only=True, **self._options
@@ -266,6 +317,46 @@ class LazyFrame:
                 frame = sink.finish()
                 steps = steps[end:]
         return execute(frame, steps, schema_only=schema_only)
+
+    def _collect_parquet(self, steps, columns, schema_only):
+        parquet = _parquet()
+        empty = parquet.read_parquet(
+            self._source[0],
+            columns=columns,
+            n_rows=0,
+            **self._options["read_options"],
+        )
+        if schema_only:
+            return execute(empty, steps, schema_only=True)
+
+        # Replan with the actual footer types on every collection. This lets
+        # Parquet row groups use the same reduction and preview sinks as CSV.
+        options = {**self._options, "schema": empty.schema}
+        steps, projected, end, limit, shift = _input_plan(
+            steps, empty.schema, options
+        )
+        n_rows = options["n_rows"]
+        if limit is not None and (not end or limit == 0):
+            n_rows = limit
+        predicates = ()
+        # A filter containing a reduction or shift can depend on rows in
+        # groups that a different condition would otherwise exclude.
+        if (
+            steps
+            and steps[0][0] == "filter"
+            and _filter_inputs(*steps[0][1:], {})
+        ):
+            predicates = _predicates(*steps[0][1:])
+        sink = _stream_sink(steps[:end], limit if end else None, shift)
+        frame = parquet._scan_into(
+            self._source,
+            projected or columns,
+            n_rows,
+            sink,
+            predicates,
+            options["read_options"],
+        )
+        return execute(frame, steps[end:], schema_only=False)
 
 
 class LazyGroupBy:
@@ -388,6 +479,8 @@ class _Matches:
 
     def consume(self, batch):
         frame = execute(batch, self.steps)
+        if self.remaining is not None and frame.height > self.remaining:
+            frame = frame.head(self.remaining)
         if self.data is None:
             self.data = {name: [] for name in frame.columns}
             self.schema = frame.schema

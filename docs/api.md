@@ -17,6 +17,11 @@ The examples use `import piko as pk`. See
 | `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128` | Nonnegative integers with the indicated bit width |
 | `Float16`, `Float32`, `Float64` | Python `float` values rounded to the declared precision |
 | `String` | `str` |
+| `Binary` | Arbitrary Python `bytes` |
+| `Decimal(precision=38, scale=0)` | Finite `decimal.Decimal` values with up to 76 digits and an exact scale |
+| `DatetimeNs`, `DatetimeNsUTC` | Signed 64-bit nanoseconds since 1970-01-01, naive or UTC |
+| `TimeNs` | Integer nanoseconds since midnight, less than one day |
+| `Map(key, value)` | Ordered pairs with non-null keys and nullable values |
 | `Null` | `None` |
 | `Date`, `Datetime`, `Duration` | Python `datetime.date`, `datetime.datetime`, and `datetime.timedelta` |
 | `List(T)` | A list of values of type `T`, with optional `None` elements |
@@ -27,6 +32,18 @@ type names are string constants exported by Piko, such as `pk.Int64`. Piko
 infers `Null` for empty and all-null columns and `List(Null)` for list columns
 with no non-null elements. Operations that produce an empty frame retain
 their output schema. Grouped collection also produces list columns.
+
+Declare maps explicitly with `pk.Map(key_type, value_type)`. Input cells can
+be mappings, lists of pairs or lists of dictionaries with `key` and `value`
+fields. Piko exports the last form to preserve duplicate keys and order.
+Polars 2.2 exports a Python dictionary and keeps the last value for each key.
+A dictionary without a declared map type still infers a struct.
+
+Decimal inference uses the greatest fractional scale in the column and at
+least 38 digits of precision. An explicit decimal dtype also accepts integer
+and string inputs. Values that would need rounding or overflow are rejected.
+The nanosecond types use integer cells so they preserve the exact counts
+when Python's datetime objects would truncate them.
 
 ### Numeric widths
 
@@ -624,6 +641,9 @@ Use `frame.lazy()` to defer operations on an existing dataframe.
 constructs an in-memory dataframe immediately and defers the query. If
 `data` is already a Piko dataframe, pass it without constructor options.
 
+`pk.scan_parquet(source, *, n_rows=None, int96_as_ns=False, zstd_dict=None, external_files=None)` defers [Parquet input](#parquet-input-and-output)
+and reads types from the file footer at collection.
+
 `pk.scan_csv(source, *, has_header=True, separator=",", schema=None,
 schema_overrides=None, null_values=None, n_rows=None)` defers a CSV read
 from a path, UTF-8 bytes or a nonempty list of paths or byte strings.
@@ -884,6 +904,87 @@ it returns text when no destination is supplied.
 columns. `write_json(file=None)` writes row records. Both return text if
 `file` is omitted, or write to a path or text stream. Paths receive UTF-8
 bytes and can refer to a writable Monty mount.
+
+### Parquet input and output
+
+The optional `piko-parquet` package implements Parquet in pure Python. In
+a source checkout, `uv sync --locked` installs both packages. On Monty,
+mount `piko-parquet/src/piko_parquet` at `/data/piko_parquet` alongside
+the regular Piko mount at `/data`.
+
+```python
+orders = pk.DataFrame({
+    "id": [1, 2, 3],
+    "items": [[{"sku": "A", "qty": 2}], [], None],
+})
+data = orders.write_parquet(compression="zstd", row_group_size=2)
+preview = pk.read_parquet(data, columns=["id"], n_rows=2)
+assert preview.rows() == [(1,), (2,)]
+
+query = pk.scan_parquet(data).filter(pk.col("id").ge(2)).select("items")
+assert query.collect_schema() == {"items": orders.schema["items"]}
+assert query.collect().rows() == [([],), (None,)]
+```
+
+`pk.read_parquet(source, *, columns=None, n_rows=None, int96_as_ns=False, zstd_dict=None, external_files=None)` accepts bytes, a path
+or a binary stream. Pass a nonempty sequence of distinct top-level names or
+nonnegative indices to select and order output columns. Set `n_rows=0` to
+read only the schema. Seekable inputs allow the reader to fetch the footer
+and selected chunks. Non-seekable streams, including Monty 1.7 mounts,
+are buffered in memory. Selecting a nested column reads all its children.
+
+`pk.scan_parquet(source, *, n_rows=None, int96_as_ns=False, zstd_dict=None, external_files=None)` defers a path, bytes or an ordered
+list of either until collection. Each collection reopens the inputs. The
+first footer determines the schema and further files must agree on the
+selected columns and types. The source row limit applies across files
+before filtering. Use `filter(...).head(n)` to limit matching rows instead.
+
+Lazy scans can project columns, skip row groups using min/max and null-count
+statistics, and stop early for previews. Simple comparisons against integer,
+Boolean, date and string literals can rule out groups. Piko still checks
+the full predicate on candidate rows. Without usable statistics the reader
+decodes the group. Eligible reductions, shifts and top-k plans process one
+row group at a time. Other plans can materialize all selected rows.
+
+Both readers accept `external_files`, a dictionary from paths listed in the
+footer to file bytes. Paths inside metadata are never opened automatically.
+For Zstandard files that need an external dictionary, pass the same bytes
+to the writer and readers with `zstd_dict=`. Keep these bytes with the file.
+
+`frame.write_parquet(file=None, *, compression="uncompressed", row_group_size=None, page_entries=65536, use_deprecated_int96_timestamps=False, use_legacy_lists=False, zstd_dict=None)`
+returns bytes when called without a destination. Otherwise it writes to a
+path or binary stream and returns `None`. Frames need at least one column.
+A row group defaults to 65,536 rows. Each leaf splits into pages of
+`page_entries` entries, counting list elements and null markers separately.
+The decoder and writer bound a single data page to 2²⁴ entries.
+
+Parquet preserves numeric widths, Boolean, String, Binary, Decimal, Date,
+Datetime, time and nanosecond timestamps, Null, lists, maps and nonempty
+structs. A fixed-length binary column reads as `Binary` and writes as
+variable-length bytes. Piko stores 128-bit integers as 16 little-endian bytes
+and durations as signed microseconds, with `piko:types` footer metadata.
+Other readers see the physical binary and integer fields. Polars 2.2 can
+expose an untyped Null column as Int32.
+
+The default three-level list layout distinguishes null lists, empty lists
+and null elements. The reader also accepts unannotated repeated fields and
+older list layouts. Use `use_legacy_lists=True` to write two-level lists.
+Their elements must be non-null.
+
+Python datetimes write at microsecond precision. Aware values preserve the
+instant in UTC and lose the original zone name or offset. A field cannot
+mix naive and aware timestamps. Nanosecond timestamps read as `DatetimeNs`
+or `DatetimeNsUTC`. To exchange legacy INT96 timestamps, write naive
+datetimes or `DatetimeNs` with `use_deprecated_int96_timestamps=True`.
+Read INT96 as naive datetimes by default, or pass `int96_as_ns=True`
+for exact nanosecond counts. A conversion that would lose precision raises.
+
+Compression options are `"uncompressed"`, `"snappy"`, `"gzip"`, `"lz4"`
+(raw blocks) and `"zstd"`. The reader handles V1 and V2 pages, including
+plain, dictionary, delta and byte-stream-split values, and verifies page
+checksums when present. The writer emits V1 pages with plain values and
+can dictionary-encode repeated strings or bytes. Brotli, LZO, deprecated
+framed LZ4 and encrypted files are unsupported.
 
 ## Expressions
 

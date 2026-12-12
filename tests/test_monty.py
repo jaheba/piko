@@ -29,6 +29,49 @@ def monty():
         yield pool, [source, tests, examples]
 
 
+@pytest.fixture(scope="module")
+def parquet_mount():
+    runtime = pytest.importorskip("pydantic_monty")
+    with runtime.MountDir(
+        host_path=ROOT / "piko-parquet/src/piko_parquet",
+        virtual_path="/data/piko_parquet",
+        mode="read-only",
+    ) as parquet:
+        yield parquet
+
+
+def test_optional_parquet_mount(monty, parquet_mount, tmp_path):
+    runtime = pytest.importorskip("pydantic_monty")
+    pool, mounts = monty
+    with pool.checkout() as session:
+        session.feed_run(
+            "import piko as pk\n"
+            "from tests._assertions import error_message\n"
+            "assert 'piko-parquet' in error_message(ImportError, lambda: pk.read_parquet(b''))",
+            mount=mounts,
+        )
+
+    with (
+        runtime.MountDir(
+            host_path=tmp_path, virtual_path="/exports", mode="overlay"
+        ) as exports,
+        pool.checkout() as session,
+    ):
+        session.feed_run(
+            "import piko as pk\n"
+            "frame = pk.DataFrame({'a': ['東京', None, 'Île']})\n"
+            "frame.write_parquet('/exports/a.parquet', compression='snappy')\n"
+            "assert pk.read_parquet('/exports/a.parquet').rows() == frame.rows()\n"
+            "arrow = pk.read_parquet('/data/tests/compat/pyarrow_v2.parquet')\n"
+            "types = pk.read_parquet('/data/tests/compat/pyarrow_types.parquet',int96_as_ns=True)\n"
+            "assert types['ts'].to_list()==[-1,None,1] and len(types['m'].to_list()[0])==2\n"
+            "encoded = pk.read_parquet('/data/tests/compat/pyarrow_encodings.parquet')\n"
+            "assert encoded['a'].to_list()[1]==1-2**63 and encoded['c'].to_list()[2]=='哈哈2'\n"
+            "assert arrow.rows()[1:3] == [(2, None, None), (3, True, 'A')]",
+            mount=[*mounts, parquet_mount, exports],
+        )
+
+
 def test_mounted_writers_round_trip_unicode(monty, tmp_path):
     runtime = pytest.importorskip("pydantic_monty")
     pool, mounts = monty
@@ -139,8 +182,10 @@ def test_predicate_join_fits_memory_limit(monty, indexed):
         if name.startswith("test_") and callable(check)
     ],
 )
-def test_piko_in_monty(monty, module, name):
+def test_piko_in_monty(monty, parquet_mount, module, name):
     pool, mounts = monty
+    if name.startswith("test_parquet_"):
+        mounts = [*mounts, parquet_mount]
     with pool.checkout() as session:
         # Monty imports the same test function that pytest collects on CPython.
         session.feed_run(
@@ -193,3 +238,31 @@ def test_lazy_csv(monty, name):
         session.feed_run(
             f"from tests.test_lazy import {name}\n{name}()", mount=mounts
         )
+
+
+def test_parquet_polars_zstd_on_monty(monty, parquet_mount, tmp_path):
+    from random import Random
+
+    import polars as pl
+
+    runtime = pytest.importorskip("pydantic_monty")
+    pool, mounts = monty
+    random = Random(31)
+    names = ["".join(random.choices("abcdefg", k=32)) for _ in range(160)]
+    pl.DataFrame({"id": range(160), "name": names}).write_parquet(
+        tmp_path / "input.parquet", compression="zstd"
+    )
+
+    with (
+        runtime.MountDir(
+            host_path=tmp_path, virtual_path="/input", mode="read-only"
+        ) as files,
+        pool.checkout() as session,
+    ):
+        result = session.feed_run(
+            "import piko as pk\n"
+            "query = pk.scan_parquet('/input/input.parquet')\n"
+            "query.filter(pk.col('id').ge(156)).select('name').collect()['name'].to_list()",
+            mount=[*mounts, parquet_mount, files],
+        )
+        assert result == names[-4:]

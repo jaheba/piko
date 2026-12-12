@@ -1723,6 +1723,31 @@ class DataFrame:
 
         return write_csv(self, file, include_header, separator)
 
+    def write_parquet(
+        self,
+        file=None,
+        *,
+        compression="uncompressed",
+        row_group_size=None,
+        use_deprecated_int96_timestamps=False,
+        use_legacy_lists=False,
+        zstd_dict=None,
+        page_entries=65536,
+    ):
+        """Write Parquet or return bytes using the optional piko-parquet package."""
+        from piko._io import _parquet
+
+        return _parquet().write_parquet(
+            self,
+            file,
+            compression=compression,
+            row_group_size=row_group_size,
+            use_deprecated_int96_timestamps=use_deprecated_int96_timestamps,
+            use_legacy_lists=use_legacy_lists,
+            zstd_dict=zstd_dict,
+            page_entries=page_entries,
+        )
+
     def write_json(self, file=None):
         from piko._io import write_json
 
@@ -1814,7 +1839,7 @@ class DataFrame:
         return {
             name: (
                 [_export_cell(value) for value in values]
-                if self._schema[name].startswith("List(")
+                if self._schema[name].startswith(("List(", "Map("))
                 or _is_struct(self._schema[name])
                 else cast("list[Value]", values)
             )
