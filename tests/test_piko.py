@@ -1,4 +1,5 @@
 import runpy
+import tomllib
 from math import isnan
 from pathlib import Path
 
@@ -71,6 +72,21 @@ EXAMPLE_RESULTS = {
         "volume": [302470339, 466579710, 760935694, 100020724, 83960030],
     },
 }
+
+
+def test_workspace_package_versions():
+    root = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    core = root["project"]
+    version = core["version"]
+    core_pin = f"{core['name']}=={version}"
+
+    # Extensions use private core APIs, so wheels must resolve as a matched set.
+    for member in root["tool"]["uv"]["workspace"]["members"]:
+        for directory in ROOT.glob(member):
+            manifest = directory / "pyproject.toml"
+            package = tomllib.loads(manifest.read_text())["project"]
+            assert package["version"] == version, manifest
+            assert core_pin in package["dependencies"], manifest
 
 
 @pytest.mark.parametrize("name", EXAMPLE_RESULTS)

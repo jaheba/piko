@@ -1,8 +1,9 @@
 # piko.parquet
 
 Read and write Parquet tables in pure Python on CPython and Monty.
-The only runtime dependency is Piko. The package implements Parquet
-metadata, page encodings, Snappy, Gzip, LZ4 and Zstandard in Python.
+The only runtime dependency is the matching version of `piko-piko`.
+The package implements Parquet metadata, page encodings, Snappy, Gzip,
+LZ4 and Zstandard in Python.
 
 The `piko-parquet` distribution provides the `piko.parquet` subpackage.
 From the Piko repository root, run `uv sync --locked` to install both local

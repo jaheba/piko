@@ -180,7 +180,7 @@ wheels = [
 
 [[package]]
 name = "piko-parquet"
-version = "0.1.0"
+version = "0.3.0.dev0"
 source = { editable = "piko-parquet" }
 dependencies = [
     { name = "piko-piko" },
@@ -191,7 +191,7 @@ requires-dist = [{ name = "piko-piko", editable = "." }]
 
 [[package]]
 name = "piko-piko"
-version = "0.2.0"
+version = "0.3.0.dev0"
 source = { editable = "." }
 
 [package.dev-dependencies]
