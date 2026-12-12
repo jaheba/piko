@@ -102,6 +102,15 @@ def _export_cell(value: Cell) -> Value:
     return value
 
 
+def _export_values(dtype, values):
+    # Scalar cells are immutable. Copy nested cells only as the caller consumes them.
+    return (
+        map(_export_cell, values)
+        if dtype.startswith(("List(", "Struct("))
+        else values
+    )
+
+
 def _direct_datetime_order(columns):
     """Fixed-offset datetimes can be ordered directly when awareness agrees."""
     aware = None

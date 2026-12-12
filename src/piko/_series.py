@@ -18,6 +18,7 @@ from piko._schema import (
     Scalar,
     Value,
     _export_cell,
+    _export_values,
     _input_column,
     _name,
     _scalar_type,
@@ -86,7 +87,7 @@ class Series:
         )
 
     def __iter__(self) -> Iterator[Value]:
-        return iter(_export_cell(value) for value in self._values)
+        return iter(_export_values(self.dtype, self._values))
 
     def __getitem__(self, key):
         if type(key) is int:
@@ -150,7 +151,7 @@ class Series:
         return self[index]
 
     def to_list(self) -> list[Value]:
-        return [_export_cell(value) for value in self._values]
+        return list(self)
 
     def to_frame(self, name: str | None = None):
         from piko._frame import _frame

@@ -139,6 +139,24 @@ def test_iter_rows_exports_values_on_demand(piko):
         assert next(rows, None) is None
 
 
+def test_nested_series_iterator_exports_only_requested_cells(piko):
+    series = piko.Series([[1], [2]])
+    reads = []
+
+    def observe(value):
+        reads.append(value)
+        return value
+
+    series._values = map(observe, series._values)
+    values = iter(series)
+    assert reads == []
+    first = next(values)
+    first.append(3)
+    assert reads == [(1,)]
+    assert list(values) == [[2]]
+    assert reads == [(1,), (2,)]
+
+
 def test_scalar_projection_and_broadcasting(pk):
     frame = pk.DataFrame({"value": [10, 20, 30]})
     expr = (pk.lit(2) + 1).alias("three")

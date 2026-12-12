@@ -70,6 +70,7 @@ from piko._schema import (
     _check_int,
     _datetime_key,
     _export_cell,
+    _export_values,
     _group_rows,
     _input_column,
     _is_struct,
@@ -834,9 +835,7 @@ class DataFrame:
     ) -> Iterator[tuple[Value, ...] | dict[str, Value]]:
         """Export each row on demand as a tuple or a named dictionary."""
         columns = [
-            map(_export_cell, values)
-            if self._schema[name].startswith(("List(", "Struct("))
-            else values
+            _export_values(self._schema[name], values)
             for name, values in self._columns.items()
         ]
         rows = _iter_column_rows(columns, self._height)
