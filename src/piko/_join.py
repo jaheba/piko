@@ -140,20 +140,33 @@ _RANGE_TYPES = (
 )
 
 
-def _range_comparisons(predicate):
-    if predicate._op in _RANGE_COMPARISONS:
-        return ((predicate._op, *predicate._args),)
-    if predicate._op == "is_between":
-        point, lower, upper, closed = predicate._args
-        return (
-            ("ge" if closed in ("left", "both") else "gt", point, lower),
-            ("le" if closed in ("right", "both") else "lt", point, upper),
-        )
-    if predicate._op == "and" and all(
-        expr._op in _RANGE_COMPARISONS for expr in predicate._args
-    ):
-        return tuple((expr._op, *expr._args) for expr in predicate._args)
-    return ()
+def _join_comparisons(predicate):
+    pending, comparisons = [predicate], []
+    while pending:
+        node = pending.pop()
+        if node._op == "and":
+            pending.extend(node._args)
+        elif node._op == "is_between":
+            point, lower, upper, closed = node._args
+            comparisons.extend(
+                (
+                    (
+                        "ge" if closed in ("left", "both") else "gt",
+                        point,
+                        lower,
+                    ),
+                    (
+                        "le" if closed in ("right", "both") else "lt",
+                        point,
+                        upper,
+                    ),
+                )
+            )
+        elif node._op == "eq" or node._op in _RANGE_COMPARISONS:
+            comparisons.append((node._op, *node._args))
+        else:
+            return []
+    return comparisons
 
 
 def _range_bounds(comparisons, points, intervals, schema):
@@ -223,34 +236,28 @@ def _range_pairs(points, lower, upper, left_closed, right_closed, key, swap):
 
 def _indexed_join_indices(predicate, left, right, schema):
     from piko._eval import _REVERSED_ORDER, _comparison
-    from piko._expr import _contains_op
 
-    if not _contains_op(predicate, ("eq",)):
-        return _range_join_indices(predicate, left, right, schema)
+    comparisons = _join_comparisons(predicate)
+    if not comparisons:
+        return None
+    if all(op != "eq" for op, _, _ in comparisons):
+        return _range_join_indices(comparisons, left, right, schema)
 
-    pending = [predicate]
     left_keys, right_keys, bounds = [], [], []
-    while pending:
-        node = pending.pop()
-        if node._op == "and":
-            pending.extend(node._args)
-            continue
-        op = node._op
-        if op not in ("eq", *_RANGE_COMPARISONS) or any(
-            arg._op != "col" for arg in node._args
-        ):
-            break
-        a, b = (arg._args[0] for arg in node._args)
+    for op, first, second in comparisons:
+        if first._op != "col" or second._op != "col":
+            return None
+        a, b = first._args[0], second._args[0]
         if a in right:
             a, b = b, a
             op = _REVERSED_ORDER.get(op, op)
         if a not in left or b not in right or schema[a] != schema[b]:
-            break
+            return None
         dtype = schema[a]
         if dtype == "Datetime" and not _direct_datetime_order(
             (left[a], right[b])
         ):
-            break
+            return None
         if op == "eq":
             left_keys.append((dtype, left[a]))
             right_keys.append((dtype, right[b]))
@@ -258,26 +265,20 @@ def _indexed_join_indices(predicate, left, right, schema):
             # Plain scalar comparisons can safely skip pairs excluded by equality.
             bounds.append((left[a], right[b], _comparison(op, dtype, dtype)))
         else:
-            break
-    else:
-        return _join_indices(
-            left_keys,
-            right_keys,
-            how="inner",
-            validate="m:m",
-            nulls_equal=False,
-            maintain_order="left",
-            bounds=bounds,
-        )
-    return _range_join_indices(predicate, left, right, schema)
+            return None
+    return _join_indices(
+        left_keys,
+        right_keys,
+        how="inner",
+        validate="m:m",
+        nulls_equal=False,
+        maintain_order="left",
+        bounds=bounds,
+    )
 
 
-def _range_join_indices(predicate, left, right, schema):
+def _range_join_indices(comparisons, left, right, schema):
     """Index one point column against one or two cross-frame bounds."""
-    comparisons = _range_comparisons(predicate)
-    if not comparisons:
-        return None
-
     points, intervals = left, right
     bounds = _range_bounds(comparisons, points, intervals, schema)
     swap = bounds is None

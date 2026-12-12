@@ -518,6 +518,14 @@ def test_equality_and_bounds_only_keep_matching_pairs_in_input_order(piko):
     result = left.join_where(right, upper, equal, lower)
     assert result.select("i", "j").rows() == expected.select("i", "j").rows()
 
+    for closed in ("left", "right", "both", "none"):
+        bounded = v.is_between("lo", "hi", closed=closed)
+        expected = left.join(right, how="cross").filter(equal & bounded)
+        result = left.join_where(right, equal, bounded)
+        assert (
+            result.select("i", "j").rows() == expected.select("i", "j").rows()
+        )
+
 
 def test_single_inequality_join_preserves_null_nan_and_duplicate_order(piko):
     nan = float("nan")
