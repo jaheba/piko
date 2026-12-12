@@ -138,15 +138,33 @@ For k = 10, peak CPython allocations measured by tracemalloc were 6,395,424
 bytes for the full sort, 57,928 for eager top-k and 58,192 for lazy execution.
 Computed keys and CSV inputs can require additional memory.
 
+### Projection pushdown through aliases (implemented)
+
+The planner traces the columns required by a final selection through
+row-wise projections and simple filters. Compatibility tests compare
+column order, dtypes, alias resolution, scalar broadcasting and validation
+failures with Polars. Piko keeps its existing exception types.
+
+The wide workload in `benchmarks/shared_execution.py` defines twelve
+derived columns and keeps one alongside a source column. The tuned eager
+query computes only the requested output. Median times in microseconds
+include lazy planning at collection and exclude input construction.
+
+| Runtime | Rows | Lazy at 0df46c7 | Lazy with pruning | Tuned eager |
+| --- | ---: | ---: | ---: | ---: |
+| CPython | 16 | 126 | 50 | 13 |
+| CPython | 10,000 | 5,680 | 539 | 506 |
+| Monty 1.7.0 | 16 | 543 | 230 | 48 |
+| Monty 1.7.0 | 10,000 | 20,628 | 2,045 | 1,677 |
+
+Planning can cost more than it saves when all outputs are needed.
+Track the existing five-operation pipeline alongside the wide workload.
+
 ### Further rewrites
 
-- Trace required columns backward through aliases and `with_columns`.
-  Move filters earlier only when their inputs and observable results are
-  unchanged. Apply safe rewrites to in-memory plans too.
-
-**Acceptance** — Compare against eager results and schemas on both runtimes
-and add Polars comparisons for shared behavior. Benchmark wide computed
-frames with small and large inputs before enabling rewrites.
+Move filters earlier only when their inputs and observable results are
+unchanged. Check nulls, overwrites, partial expressions and aggregation
+boundaries against Polars on both CPython and Monty.
 
 ## 4. Expand coverage based on workloads
 

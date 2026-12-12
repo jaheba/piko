@@ -1,8 +1,8 @@
 """Deferred dataframe operations and bounded-memory CSV grouping."""
 
-from piko._eval import _column_reduction
+from piko._eval import _column_reduction, _compile
 from piko._execution import _expressions, _projection_inputs, execute
-from piko._expr import Expr, _output_name
+from piko._expr import Expr, _column, _output_name
 from piko._frame import DataFrame, _frame
 from piko._io import _read_csv
 from piko._schema import Int64, _check_int, _group_indices, _valid_dtype
@@ -86,11 +86,31 @@ class LazyFrame:
             )
         )
 
+    def _optimized_steps(self):
+        end = 0
+        seen_projection = False
+        for i, (op, _, _) in enumerate(self._steps):
+            if op in ("select", "with_columns"):
+                if op == "select" and seen_projection:
+                    end = i + 1
+                seen_projection = True
+            elif op != "filter":
+                break
+        if not end:
+            return self._steps
+        if self._options is None:
+            schema = self._source._schema
+        else:
+            schema = dict(self._options["schema"] or {})
+            schema.update(self._options["schema_overrides"])
+        return _prune_projections(self._steps, end, schema)
+
     def explain(self) -> str:
         """Describe the execution strategy without opening the source."""
+        steps = self._optimized_steps()
         lines = ["DATAFRAME"]
         if self._options is not None:
-            columns, end, limit = _plan(self._steps, self._options)
+            columns, end, limit = _plan(steps, self._options)
             lines = ["CSV SCAN " + (", ".join(columns) if columns else "*")]
             if limit is not None:
                 kind = "MATCH LIMIT" if end else "ROW LIMIT"
@@ -102,7 +122,7 @@ class LazyFrame:
                 lines.append(f"{kind} {limit}{condition}")
             elif end:
                 lines.append("STREAM THROUGH AGG")
-        for op, args, _ in self._steps:
+        for op, args, _ in steps:
             lines.append(
                 f"TOP_K {args[0]}" if op == "_sort_prefix" else op.upper()
             )
@@ -110,7 +130,7 @@ class LazyFrame:
 
     def collect(self) -> DataFrame:
         """Execute the plan with fresh state on every call."""
-        steps = self._steps
+        steps = self._optimized_steps()
         frame = self._source
         if self._options is not None:
             columns, end, limit = _plan(steps, self._options)
@@ -174,6 +194,78 @@ def _inputs(expr, names):
     return all(_inputs(arg, names) for arg in expr._args)
 
 
+def _filter_inputs(args, kwargs, names):
+    if not all(_inputs(expr, names) for expr in args):
+        return False
+    if any(
+        isinstance(v, Expr) and not _inputs(v, names) for v in kwargs.values()
+    ):
+        return False
+    names.update(kwargs)
+    return True
+
+
+def _prune_projections(steps, end, schema):
+    """Trace a row-wise selection back through aliases and sibling expressions."""
+    # Resolve each expression against its input, even when its output will
+    # be pruned. A missing column or duplicate alias must still fail.
+    projections = {}
+    for i, (op, args, kwargs) in enumerate(steps[:end]):
+        if op == "filter":
+            continue
+        outputs = {}
+        types = {}
+        for expr in _projection_inputs(args, kwargs):
+            deps = {}
+            if not _inputs(expr, deps) or any(
+                name not in schema or not _valid_dtype(schema[name])
+                for name in deps
+            ):
+                return steps
+            name = _output_name(expr)
+            if name in outputs:
+                raise ValueError(f"duplicate output column {name!r}")
+            outputs[name] = (expr, deps)
+            types[name] = _compile(expr, schema)[0]
+        if not outputs:
+            return steps
+        projections[i] = outputs
+        schema = {**schema, **types} if op == "with_columns" else types
+
+    needed = dict.fromkeys(schema)
+    result = list(steps)
+    for i in reversed(range(end)):
+        op, args, kwargs = steps[i]
+        if op == "filter":
+            if not _filter_inputs(args, kwargs, needed):
+                return steps
+            continue
+        outputs = projections[i]
+        keep = []
+        inputs = {}
+        for name in needed:
+            if name in outputs:
+                expr, deps = outputs[name]
+                keep.append(expr)
+                inputs.update(deps)
+            elif op == "with_columns":
+                keep.append(_column(name))
+                inputs[name] = None
+            else:
+                return steps
+        # A scalar-only select would collapse the original row count.
+        if not inputs:
+            return steps
+        result[i] = ("select", tuple(keep), {})
+        needed = inputs
+    # The preceding projection already emits the columns in requested order.
+    if result[end - 2][0] == "select" and all(
+        expr._op == "col" for expr in result[end - 1][1]
+    ):
+        result.pop(end - 1)
+    return tuple(result)
+
+
 def _reductions(args, kwargs):
     result = []
     for expr in _expressions(args, kwargs):
@@ -201,14 +293,8 @@ def _plan(steps, options):
     types.update(options["schema_overrides"])
     for i, (op, args, kwargs) in enumerate(steps):
         if op == "filter":
-            if not all(_inputs(expr, names) for expr in args):
+            if not _filter_inputs(args, kwargs, names):
                 break
-            if any(
-                isinstance(v, Expr) and not _inputs(v, names)
-                for v in kwargs.values()
-            ):
-                break
-            names.update(kwargs)
             filtered = True
         elif op == "select":
             selected = {}

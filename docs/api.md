@@ -599,6 +599,30 @@ eager arguments. Groups keep first-seen order. A CSV scan can skip storing
 and converting unused columns when a simple selection or aggregation
 identifies the inputs. CSV syntax and row width are checked on parsed records.
 
+A final `select` can prune unused expressions from earlier row-wise
+`with_columns` and `select` calls, including across simple filters.
+For example, the following query returns both the new price and the price
+that existed before the update.
+
+```python
+items = pk.DataFrame({"price": [4, 7], "qty": [2, 1]})
+result = (
+    items.lazy()
+    .with_columns(price=pk.col("price") + 1, old=pk.col("price"),
+                  total=pk.col("price") * pk.col("qty"))
+    .select("old", "price")
+    .collect()
+)
+assert result.rows() == [(4, 5), (7, 8)]
+```
+
+As in Polars, siblings read the same input schema. Piko skips the unused
+`total` calculation but still rejects missing input names and duplicate
+outputs. Piko reports both cases with `ValueError`. Polars uses
+`ColumnNotFoundError` and `ComputeError` for these cases. The rewrite requires known input types. Unresolved CSV types,
+selectors and operations that might change row counts use the original
+plan when the optimizer cannot establish the dependencies.
+
 For a typed CSV scan, `head(n)` can stop parsing after the first `n` rows
 (`ROW LIMIT`) or the first `n` matches after simple row-wise filters
 (`MATCH LIMIT`). Simple selections can precede the limit. The source

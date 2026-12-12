@@ -30,7 +30,13 @@ def measure(size):
     expected = pipeline(frame)
     value = pk.col("n")
     totals = {"total":value.sum(), "avg":value.mean(), "valid":value.count(), "rows":pk.len()}
+    derived = {f"x{i}": value+i for i in range(12)}
+    wide = frame.lazy().with_columns(**derived).select("k","x3")
+    tuned = derived["x3"].alias("x3")
     operations = {
+        "wide eager": lambda: frame.with_columns(**derived).select("k","x3"),
+        "wide tuned": lambda: frame.select("k",tuned),
+        "wide lazy": lambda: wide.collect(),
         "group sum": lambda: frame.group_by("k").agg(total=totals["total"]),
         "group mixed": lambda: frame.group_by("k").agg(**totals),
         "filter": lambda: frame.filter(keep),
@@ -45,6 +51,8 @@ def measure(size):
     results = {}
     for name, run in operations.items():
         result = run()
+        if name.startswith("wide"):
+            assert result.equals(frame.select("k",tuned))
         if name in ("collect", "build+collect"):
             assert result.rows() == expected.rows() and result.schema == expected.schema
         check = [result.shape, result.schema, result.head(10).rows()]

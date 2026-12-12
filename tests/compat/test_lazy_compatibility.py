@@ -42,3 +42,62 @@ def test_lazy_sort_prefix(pk):
     }
     result = frame.lazy().sort(["x", "y"], **options).head(3).collect()
     assert result.rows() == [(1, None, 1), (4, None, 2), (0, 2, 3)]
+
+
+def test_projection_through_aliases(pk):
+    data = b"n,x,unused\n1,2,100\n3,4,200\n5,6,300\n"
+    types = {name: pk.Int64 for name in ("n", "x", "unused")}
+    for query in (
+        pk.read_csv(data, schema=types).lazy(),
+        pk.scan_csv(data, schema=types),
+    ):
+        # Sibling expressions read the input x. The next step reads its replacement.
+        plan = (
+            query.with_columns(
+                x=pk.col("n") + 10,
+                old_x=pk.col("x"),
+                extra=pk.col("unused") + 1,
+            )
+            .filter(pk.col("old_x").ge(4))
+            .with_columns(total=pk.col("x") + pk.col("old_x"))
+            .select("total", original=pk.col("old_x"))
+        )
+        result = plan.collect()
+        assert result.columns == ["total", "original"]
+        assert result.dtypes == [pk.Int64, pk.Int64]
+        assert result.rows() == [(17, 4), (21, 6)]
+        assert plan.head(1).collect().rows() == [(17, 4)]
+
+
+def test_lazy_scalar_projection_keeps_height(pk):
+    query = pk.DataFrame({"n": [1, 2]}).lazy()
+    assert query.with_columns(a=pk.lit(2)).select("a").collect().rows() == [
+        (2,),
+        (2,),
+    ]
+    assert query.select(a=pk.lit(2), n=pk.col("n")).select(
+        "a"
+    ).collect().rows() == [(2,), (2,)]
+
+
+def test_pruned_projection_errors(piko):
+    import polars
+    import pytest
+
+    for api, missing, duplicate in (
+        (piko, ValueError, ValueError),
+        (
+            polars,
+            polars.exceptions.ColumnNotFoundError,
+            polars.exceptions.ComputeError,
+        ),
+    ):
+        plan = api.DataFrame({"n": [1, 2]}).lazy()
+        with pytest.raises(missing):
+            plan.with_columns(x=api.col("n") + 1, y=api.col("x")).select(
+                "n"
+            ).collect()
+        with pytest.raises(duplicate):
+            plan.with_columns(api.col("n").alias("x"), x=api.col("n")).select(
+                "n"
+            ).collect()

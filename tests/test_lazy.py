@@ -338,3 +338,23 @@ def test_lazy_sort_prefix_nan_and_ties(monkeypatch):
     )
     assert result["id"].to_list() == expected["id"].to_list()
     assert taken == [12]
+
+
+def test_projection_prunes_unused_inputs():
+    schema = {"n": pk.Int64, "x": pk.Int64, "unused": pk.Int64}
+    plan = (
+        pk.scan_csv(b"n,x,unused\n1,2,bad\n3,4,bad\n", schema=schema)
+        .with_columns(
+            x=pk.col("n") + 10, old=pk.col("x"), drop=pk.col("unused") + 1
+        )
+        .filter(pk.col("old").ge(2))
+        .with_columns(total=pk.col("x") + pk.col("old"))
+        .select("total")
+    )
+    assert plan.explain().splitlines()[0] == "CSV SCAN n, x"
+    assert plan.collect().rows() == [(13,), (17,)]
+    assert plan.head(1).collect().rows() == [(13,)]
+    frame = pk.DataFrame({"n": [1, 2], "unused": [2**63 - 1, 2]})
+    assert frame.lazy().with_columns(drop=pk.col("unused") + 1).select(
+        "n"
+    ).collect().rows() == [(1,), (2,)]
