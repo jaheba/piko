@@ -237,7 +237,12 @@ class DataFrame:
                     )
                 else:
                     schema[name], columns[name] = _eager_column(
-                        op, column, left_type, operand, right_type
+                        op,
+                        column,
+                        left_type,
+                        operand,
+                        right_type,
+                        scalar=None if isinstance(other, Series) else other,
                     )
             return _frame(columns, schema, self._height)
 

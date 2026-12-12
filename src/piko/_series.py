@@ -427,7 +427,12 @@ class Series:
             )
         else:
             dtype, values = _eager_column(
-                op, left, self.dtype, right, right_type
+                op,
+                left,
+                self.dtype,
+                right,
+                right_type,
+                scalar=None if isinstance(other, Series) else other,
             )
         return _series(self.name, dtype, values)
 

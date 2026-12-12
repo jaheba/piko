@@ -40,6 +40,8 @@ from piko._schema import (
     _number,
     _numeric_supertype,
     _order_key,
+    _signed_target,
+    _signed_values,
     _sum_type,
     _validate_filter_dtype,
 )
@@ -118,7 +120,8 @@ def _comparison(
             left_nan, right_nan = isnan(left), isnan(right)
             if left_nan or right_nan:
                 return compare(left_nan, right_nan)
-            return compare(left, right)
+            # Numeric expressions compare in the common float type.
+            return compare(float(left), float(right))
 
         return cast("Callable[[Cell, Cell], bool]", compare_numbers)
     if any(
@@ -249,7 +252,22 @@ def _float_quotient(left, right):
     return copysign(float("inf"), copysign(1.0, left) * copysign(1.0, right))
 
 
-def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
+def _reciprocal(op, dtype, divisor):
+    # Polars multiplies by a rounded reciprocal when broadcasting a divisor.
+    # This can change the integer part of the quotient near a boundary.
+    if (
+        op in ("div", "floordiv", "mod")
+        and dtype in _FLOATS
+        and divisor is not None
+    ):
+        divisor = _float_value(divisor, dtype)
+        return _float_value(_float_quotient(1.0, divisor), dtype)
+    return None
+
+
+def _eager_arithmetic(
+    op: str, left: Cell, right: Cell, dtype: str, reciprocal=None
+) -> Cell:
     if left is None or right is None:
         return None
     if isinstance(left, tuple) and isinstance(right, tuple):
@@ -266,19 +284,25 @@ def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
     if dtype in ("Float16", "Float32"):
         # Round scalar operands before the operation as well as the result.
         left, right = _float_value(left, dtype), _float_value(right, dtype)
-    if op == "div":
-        return _float_value(_float_quotient(left, right), dtype)
-    if op in ("floordiv", "mod"):
+    if op in ("div", "floordiv", "mod"):
         if dtype in _FLOATS:
-            # Polars floors the floating-point quotient. Keep IEEE signed
-            # zero and nonfinite results, which math.floor cannot represent.
-            quotient = _float_quotient(left, right)
+            quotient = (
+                _float_quotient(float(left), float(right))
+                if reciprocal is None
+                else left * reciprocal
+            )
+            quotient = _float_value(quotient, dtype)
+            if op == "div":
+                return quotient
+
+            # Keep IEEE signed zero and nonfinite results, which math.floor
+            # cannot represent. Round the product before subtracting it.
             if quotient != 0 and isfinite(quotient):
                 quotient = float(floor(quotient))
-            return _float_value(
-                quotient if op == "floordiv" else left - quotient * right,
-                dtype,
-            )
+            if op == "floordiv":
+                return quotient
+            product = _float_value(quotient * right, dtype)
+            return _float_value(left - product, dtype)
         if right == 0:
             return None
         result = left // right if op == "floordiv" else left % right
@@ -286,7 +310,26 @@ def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
     return _binary(op, cast("Scalar", left), cast("Scalar", right), dtype)
 
 
-def _eager_column(op, left, left_type, right, right_type):
+def _signed_reader(read, target):
+    # Polars nulls an unrepresentable operand during implicit conversion.
+    # Overflow of the arithmetic result itself is still checked separately.
+    limit = _BOUNDS[target][1]
+
+    def read_signed(columns, row):
+        value = read(columns, row)
+        return None if value is not None and value > limit else value
+
+    return read_signed
+
+
+def _eager_column(op, left, left_type, right, right_type, *, scalar=None):
+    if op != "div" and "UInt128" in (left_type, right_type):
+        # Eager Series division converts directly to floats.
+        if _signed_target(left_type, right_type):
+            left = _signed_values(left, "Int128")
+        elif _signed_target(right_type, left_type):
+            right = _signed_values(right, "Int128")
+
     dtype = _binary_type(op, left_type, right_type, eager=True)
     if op in _NULL_EQUALITY:
         compare = _comparison(op, left_type, right_type)
@@ -299,7 +342,9 @@ def _eager_column(op, left, left_type, right, right_type):
         ]
     if op in ("and", "or"):
         return dtype, [_binary(op, a, b) for a, b in zip(left, right)]
-    return dtype, _arithmetic_column(op, left, right, dtype)
+    return dtype, _arithmetic_column(
+        op, left, right, dtype, _reciprocal(op, dtype, scalar)
+    )
 
 
 def _reduce(
@@ -825,6 +870,27 @@ def _compile(
         else:
             right_type, right = _compile(b, schema, grouped)
 
+    if left_type in ("UInt64", "UInt128") or right_type in (
+        "UInt64",
+        "UInt128",
+    ):
+        # Only arithmetic narrows UInt64 for an untyped negative literal.
+        # Comparisons preserve its full range by promoting to Int128.
+        target = _signed_target(
+            left_type,
+            right_type,
+            literal=op in _ARITHMETIC and b._op == "lit" and len(b._args) == 1,
+        )
+        if target:
+            left_type, left = target, _signed_reader(left, target)
+        target = _signed_target(
+            right_type,
+            left_type,
+            literal=op in _ARITHMETIC and a._op == "lit" and len(a._args) == 1,
+        )
+        if target:
+            right_type, right = target, _signed_reader(right, target)
+
     dtype = _binary_type(op, left_type, right_type)
     if op in _COMPARISONS or op in _NULL_EQUALITY:
         comparison = _comparison(op, left_type, right_type)
@@ -844,8 +910,11 @@ def _compile(
         op in _ARITHMETIC
         and (dtype in ("String", "Float16", "Float32") or _is_list(dtype))
     ):
+        reciprocal = None
+        if not grouped and b._op == "lit" and a._op != "lit":
+            reciprocal = _reciprocal(op, dtype, b._args[0])
         return dtype, lambda columns, row: _eager_arithmetic(
-            op, left(columns, row), right(columns, row), dtype
+            op, left(columns, row), right(columns, row), dtype, reciprocal
         )
 
     return dtype, lambda columns, row: _binary(
@@ -883,6 +952,26 @@ def _filter_int_column(
     return [i for i, value in rows if value is not None and value >= target]
 
 
+def _needs_signed_reader(left, right, schema):
+    # Use the compiled readers when an implicit conversion can insert nulls.
+    for expr, other in ((left, right), (right, left)):
+        if expr._op == "col":
+            dtype = schema[expr._args[0]]
+            if dtype == "UInt128" or (
+                dtype == "UInt64"
+                and other._op == "lit"
+                and len(other._args) == 1
+                and type(other._args[0]) is int
+                and other._args[0] < 0
+            ):
+                return True
+        elif expr._op == "lit":
+            value = expr._args[0]
+            if type(value) is int and value > _BOUNDS["Int128"][1]:
+                return True
+    return False
+
+
 def _filter_indices(
     predicate: Expr, columns: Columns, schema: dict[str, str], height: int
 ) -> list[int]:
@@ -894,6 +983,8 @@ def _filter_indices(
 
     if predicate._op in _COMPARISONS:
         left, right = cast("tuple[Expr, Expr]", predicate._args)
+        if _needs_signed_reader(left, right, schema):
+            return [i for i in range(height) if read(columns, i) is True]
         if left._op == right._op == "col":
             a, b = left._args[0], right._args[0]
             compare = _comparison(predicate._op, schema[a], schema[b])
@@ -957,6 +1048,7 @@ def _arithmetic_column(
     left: Iterable[Cell],
     right: Iterable[Cell],
     dtype: str,
+    reciprocal=None,
 ) -> list[Cell]:
     # Monty materializes zip. Unequal frame heights already require null padding.
     pairs = zip_longest(left, right)
@@ -965,7 +1057,9 @@ def _arithmetic_column(
         or _is_list(dtype)
         or op in ("floordiv", "mod")
     ):
-        return [_eager_arithmetic(op, a, b, dtype) for a, b in pairs]
+        return [
+            _eager_arithmetic(op, a, b, dtype, reciprocal) for a, b in pairs
+        ]
 
     if dtype == "Datetime" or (op == "sub" and dtype in ("Date", "Duration")):
         # Column projections and grouped reads share the temporal arithmetic rules.
@@ -987,11 +1081,13 @@ def _arithmetic_column(
             a * b if a is not None and b is not None else None
             for a, b in pairs
         ]
+    elif reciprocal is not None:
+        return [None if a is None else a * reciprocal for a, _ in pairs]
     else:
         return [
             None
             if a is None or b is None
-            else a / b
+            else float(a) / float(b)
             if b
             else _float_quotient(a, b)
             for a, b in pairs
@@ -1014,7 +1110,14 @@ def _compile_column(expr: Expr, schema: dict[str, str]):
         return dtype, lambda columns, height: [expr._args[0]] * height
     if op in _ARITHMETIC:
         left, right = cast("tuple[Expr, Expr]", expr._args)
-        if left._op in ("col", "lit") and right._op in ("col", "lit"):
+        if (
+            left._op in ("col", "lit")
+            and right._op in ("col", "lit")
+            and not _needs_signed_reader(left, right, schema)
+        ):
+            reciprocal = None
+            if right._op == "lit" and left._op == "col":
+                reciprocal = _reciprocal(op, dtype, right._args[0])
 
             def project(columns, height):
                 return _arithmetic_column(
@@ -1022,6 +1125,7 @@ def _compile_column(expr: Expr, schema: dict[str, str]):
                     _column_operand(left, columns, height),
                     _column_operand(right, columns, height),
                     dtype,
+                    reciprocal,
                 )
 
             return dtype, project
@@ -1145,6 +1249,12 @@ def _extra_reduce(op, dtype, values, by=None):
     if op == "product":
         if dtype not in ("Null", *_NUMERIC_TYPES):
             raise TypeError("product requires numeric values")
+        if dtype in ("Float16", "Float32"):
+            # Polars accumulates products at the input precision.
+            result = 1.0
+            for value in present:
+                result = _float_value(result * value, dtype)
+            return dtype, result
         result = 1.0 if dtype in _FLOATS else 1
         for value in present:
             result *= value

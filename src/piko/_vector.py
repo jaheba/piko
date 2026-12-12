@@ -42,6 +42,8 @@ from piko._schema import (
     _is_list,
     _list_contains,
     _literal_operand,
+    _signed_target,
+    _signed_values,
     _validate_filter_dtype,
 )
 from piko._stats import _column_distinct_mask, _value_counts
@@ -492,6 +494,9 @@ def evaluate(
             ):
                 fill_type, fill = _literal_operand(fills[0], dtype)
                 fills = [fill]
+                signed = _signed_target(dtype, fill_type, literal=True)
+                if signed:
+                    dtype, values = signed, _signed_values(values, signed)
             history = {} if shift_history is None else shift_history
             return (
                 *_grouped_lag(
@@ -565,6 +570,7 @@ def evaluate(
         for i in range(start, len(children)):
             if children[i]._op != "lit" and operands[i][0] in _NUMBERS:
                 target = operands[i][0]
+                column = i
                 break
         else:
             target = None
@@ -581,6 +587,16 @@ def evaluate(
                     inferred, value = _literal_operand(value, target)
                     values = [] if schema_only else [value]
                     operands[i] = (inferred, values, True)
+
+                    # A shift can introduce nulls on conversion. Branches
+                    # and fills require the original values to fit.
+                    signed = _signed_target(target, inferred, literal=True)
+                    if signed and len(children) - start == 2:
+                        _, source, scalar = operands[column]
+                        converted = _signed_values(
+                            source, signed, strict=op != "shift"
+                        )
+                        operands[column] = (signed, converted, scalar)
 
     if op in ("drop_nulls", "drop_nans"):
         dtype, values, _ = operands[0]

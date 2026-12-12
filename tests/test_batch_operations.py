@@ -1189,6 +1189,141 @@ def test_slicing_outside_the_frame_and_reversing(piko):
     assert frame.drop("n").gather_every(2).shape == (2, 0)
 
 
+def test_narrow_float_quotient_and_remainder(pk):
+    for dtype in (pk.Float16, pk.Float32):
+        frame = pk.DataFrame(
+            {"x": [0.5, 1.0, None], "d": [0.1, 0.1, 0.1]},
+            schema={"x": dtype, "d": dtype},
+        )
+        x, d = pk.col("x"), pk.col("d")
+        result = frame.select(q=x // d, r=x % d, scalar=x // 0.1)
+        assert result.dtypes == [dtype] * 3
+        assert result.rows() == [
+            (5.0, 0.0, 5.0),
+            (10.0, 0.0, 10.0),
+            (None, None, None),
+        ]
+
+    # A broadcast divisor uses a rounded reciprocal, unlike a column.
+    x = pk.Series("x", [-2.80078125, None], dtype=pk.Float16)
+    assert (x // 0.1).to_list() == [-28.0, None]
+    assert (x % 0.1).to_list() == [-0.001953125, None]
+    assert x.to_frame().select(pk.col("x") // 0.1).rows() == [
+        (-28.0,),
+        (None,),
+    ]
+
+
+def test_float_fill_and_cumulative_precision(pk):
+    frame = pk.DataFrame({"n": [None, 1.25]})
+    n = pk.col("n")
+    result = frame.select(
+        filled=n.fill_null(1), chosen=pk.coalesce(n, pk.lit(2))
+    )
+    assert result.dtypes == [pk.Float64, pk.Float64]
+    assert all(type(v) is float for v in result.rows()[0])
+
+    for dtype, big in ((pk.Float16, 2048.0), (pk.Float32, 16777216.0)):
+        values = pk.Series("n", [big, 1.0, None, -big], dtype=dtype)
+        assert values.to_frame().select(n.cum_sum())["n"].to_list() == [
+            big,
+            big,
+            None,
+            1.0,
+        ]
+
+
+def test_narrow_float_product_rounds_each_step(pk):
+    for dtype, factor, expected in (
+        (pk.Float16, 1.1, 0.010986328125),
+        (pk.Float32, 0.9, 0.009000000543892384),
+    ):
+        values = pk.Series("n", [0.1, None, 0.1, factor], dtype=dtype)
+        result = values.to_frame().select(pk.col("n").product())
+        assert result.dtypes == [dtype]
+        assert result.item() == expected
+
+
+def test_mixed_float_comparison_uses_common_precision(pk):
+    frame = pk.DataFrame(
+        {"n": [2**53 + 1, 2**53 + 2], "f": [float(2**53)] * 2}
+    )
+    same = pk.col("n").eq(pk.col("f"))
+    assert frame.select(same).rows() == [(True,), (False,)]
+    assert frame.filter(same)["n"].to_list() == [2**53 + 1]
+
+
+def test_wide_unsigned_operands_and_negative_literals(pk):
+    frame = pk.DataFrame({"x": [2**63, 3, None]}, schema={"x": pk.UInt64})
+    x = pk.col("x")
+    result = frame.select(
+        scalar=x + (-1),
+        typed=x + pk.lit(-1, dtype=pk.Int64),
+        comparison=x.gt(-1),
+        shifted=x.shift(fill_value=-1),
+    )
+    assert result.dtypes == [pk.Int64, pk.Int128, pk.Boolean, pk.Int64]
+    assert result.rows() == [
+        (None, 2**63 - 1, True, -1),
+        (2, 2, True, None),
+        (None, None, None, 3),
+    ]
+    assert frame.filter(x.gt(-1)).height == 2
+
+    small = frame.slice(1).select(x.fill_null(-1))
+    assert small.dtypes == [pk.Int64]
+    assert small.rows() == [(3,), (-1,)]
+
+
+def test_signed_promotion_of_uint128_columns(pk):
+    frame = pk.DataFrame(
+        {"u": [2**127, 2, None], "i": [0, 1, -1]},
+        schema={"u": pk.UInt128, "i": pk.Int8},
+    )
+    u, i = pk.col("u"), pk.col("i")
+    result = frame.select(
+        product=u * i,
+        larger=u.gt(i),
+        reversed=i.lt(u),
+        missing=u.eq_missing(i),
+    )
+    assert result.rows() == [
+        (None, None, None, False),
+        (2, True, True, False),
+        (None, None, None, False),
+    ]
+    assert frame.filter(u.gt(i)).rows() == [(2, 1)]
+    assert (frame["u"] * frame["i"]).to_list() == [None, 2, None]
+    assert frame.select((u * i).sum()).item() == 2
+
+
+def test_large_unsigned_literal_uses_same_cast_in_filters(piko):
+    frame = piko.DataFrame({"n": [0, 1]})
+    n = piko.col("n")
+    # Piko also allows an untyped integer literal above the Int128 limit.
+    for value in (2**127, piko.lit(2**127, dtype=piko.UInt128)):
+        assert frame.select(n + value).rows() == [(None,), (None,)]
+        assert frame.select(n.lt(value)).rows() == [(None,), (None,)]
+        assert frame.filter(n.lt(value)).height == 0
+
+
+def test_numeric_string_tokens(pk):
+    raw = pk.Series([" 1", "1_0", "１２", "1\n", "+1", "-0", "2.5", None])
+    for dtype in (pk.Int16, pk.UInt64, pk.Float32):
+        zero = None if dtype == pk.UInt64 else 0
+        fraction = 2.5 if dtype == pk.Float32 else None
+        assert raw.cast(dtype, strict=False).to_list() == [
+            None,
+            None,
+            None,
+            None,
+            1,
+            zero,
+            fraction,
+            None,
+        ]
+
+
 def test_float_floor_division_uses_rounded_ieee_quotient(pk):
     from math import copysign, isnan
 
