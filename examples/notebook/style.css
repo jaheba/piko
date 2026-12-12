@@ -229,11 +229,23 @@ kbd { display: inline-block; padding: 2px 4px; border: 1px solid var(--line); bo
 .file-viewer-header p { margin: 4px 0 0; color: var(--muted); font-size: .88rem; }
 .file-browser { min-width: 0; }
 .file-root { display: block; padding: 0 9px 7px; color: var(--muted); font: 650 .8rem var(--mono); }
-#file-list { overflow: auto; max-height: 58dvh; }
+#file-list {
+  overflow: auto;
+  max-height: max(12rem, 100dvh - 13rem);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  /* The first and last rows cover the scroll cues at each end of the tree. */
+  background:
+    linear-gradient(var(--sidebar), var(--sidebar)) top / 100% 10px local no-repeat,
+    linear-gradient(var(--sidebar), var(--sidebar)) bottom / 100% 10px local no-repeat,
+    linear-gradient(var(--subtle-line), transparent) top / 100% 10px no-repeat,
+    linear-gradient(transparent, var(--subtle-line)) bottom / 100% 10px no-repeat;
+}
 .file-browser ul { list-style: none; margin: 0; padding: 0; }
-.file-browser details ul { padding-inline-start: 13px; }
+.file-browser details ul { margin-inline-start: 13px; padding-inline-start: 6px; border-inline-start: 1px solid var(--subtle-line); }
 .file-entry, .file-browser summary { display: block; width: 100%; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: .82rem var(--mono); text-align: left; overflow-wrap: anywhere; }
 .file-browser summary { display: list-item; cursor: pointer; font-weight: 650; }
+.file-browser summary small { float: right; color: var(--muted); font: 400 .75rem var(--mono); }
 .file-entry:hover, .file-browser summary:hover { background: var(--hover); }
 .file-entry[aria-current='page'] { background: var(--accent-surface); color: var(--accent-text); box-shadow: inset 3px 0 var(--accent-text); }
 .file-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -273,7 +285,7 @@ kbd { display: inline-block; padding: 2px 4px; border: 1px solid var(--line); bo
   .file-browser:has(#toggle-files[aria-expanded='false']) #file-tree { display: none; }
   #file-tree { padding-top: 12px; }
   .sidebar { padding: 15px 14px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
-  #file-list { max-height: 25dvh; }
+  #file-list { max-height: 40dvh; }
   .sidebar-foot { display: none; }
   .notebook { padding: 23px 14px 30px; }
 }

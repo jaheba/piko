@@ -48,7 +48,9 @@ export function mountFiles(list, dialog, files, openNotebook, openDataFile) {
 
   function renderEntries(entries, parent) {
     const items = document.createElement('ul')
-    for (const [name, entry] of entries) {
+    // Keep subfolders together above files without changing their relative order.
+    const foldersFirst = [...entries].sort(([, a], [, b]) => (b instanceof Map) - (a instanceof Map))
+    for (const [name, entry] of foldersFirst) {
       const item = document.createElement('li')
       if (typeof entry === 'string') {
         const button = document.createElement('button')
@@ -65,13 +67,31 @@ export function mountFiles(list, dialog, files, openNotebook, openDataFile) {
         const directory = document.createElement('details')
         const summary = document.createElement('summary')
         const path = `${parent}/${name}`
+        const children = renderEntries(entry, path)
+        const count = document.createElement('small')
+        const total = children.querySelectorAll('button').length
+        count.textContent = total
+        count.setAttribute('aria-label', `${total} ${total === 1 ? 'file' : 'files'}`)
         summary.textContent = name + '/'
+        summary.append(count)
         directory.open = expanded.has(path)
         directory.addEventListener('toggle', () => {
-          if (directory.open) expanded.add(path)
-          else expanded.delete(path)
+          if (!directory.open) {
+            expanded.delete(path)
+            return
+          }
+          // Restoring open folders during render also fires toggle.
+          if (expanded.has(path)) return
+          expanded.add(path)
+
+          // Reveal the contents without scrolling the notebook or hiding the folder name.
+          const folder = directory.getBoundingClientRect()
+          const viewport = list.getBoundingClientRect()
+          if (folder.bottom > viewport.bottom) {
+            list.scrollTop += Math.min(folder.bottom - viewport.bottom, folder.top - viewport.top)
+          }
         })
-        directory.append(summary, renderEntries(entry, path))
+        directory.append(summary, children)
         item.append(directory)
       }
       items.append(item)
