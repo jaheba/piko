@@ -1,5 +1,7 @@
 """Generate small typed frames and compare public operations with Polars."""
 
+import operator
+
 import polars
 import pytest
 from hypothesis import given, settings
@@ -221,5 +223,117 @@ def test_generated_join_projections(left, right, how, coalesce, nulls_equal):
         )
         assert query.collect().rows() == expected.rows()
         return expected.rows()
+
+    assert compute(piko) == compute(polars)
+
+
+def _integer_bounds(dtype):
+    bits = int(dtype.split("Int")[1])
+    if dtype.startswith("U"):
+        return 0, (1 << bits) - 1
+    half = 1 << (bits - 1)
+    return -half, half - 1
+
+
+_integer_names = tuple(
+    f"{kind}{bits}"
+    for kind in ("Int", "UInt")
+    for bits in (8, 16, 32, 64, 128)
+)
+_float_names = ("Float16", "Float32", "Float64")
+_numeric_names = _integer_names + _float_names
+
+
+def _numbers(dtype):
+    if dtype in _float_names:
+        return st.floats(width=int(dtype[5:]))
+    low, high = _integer_bounds(dtype)
+    edges = [low, low + 1, high - 1, high, 0, 1]
+    return st.sampled_from(edges) | st.integers(low, high)
+
+
+def _numeric_result(series):
+    # Compare NaNs and the sign of zero without losing integer precision.
+    return str(series.dtype), [
+        v.hex() if type(v) is float else v for v in series.to_list()
+    ]
+
+
+@given(st.sampled_from(_numeric_names), st.data())
+@settings(deadline=None, derandomize=True, max_examples=150)
+def test_generated_numeric_casts(source, data):
+    values = data.draw(st.lists(st.none() | _numbers(source), max_size=10))
+
+    def convert(api):
+        column = api.Series("x", values, dtype=getattr(api, source))
+        return {
+            name: _numeric_result(
+                column.cast(getattr(api, name), strict=False)
+            )
+            for name in _numeric_names
+        }
+
+    assert convert(piko) == convert(polars)
+
+
+@given(
+    st.sampled_from(_integer_names),
+    st.sampled_from(_integer_names),
+    st.sampled_from(["add", "sub", "mul", "floordiv", "mod"]),
+    st.data(),
+)
+@settings(deadline=None, derandomize=True, max_examples=250)
+def test_generated_integer_promotion(left, right, op, data):
+    apply = getattr(operator, op)
+    a = data.draw(_numbers(left), label="a")
+    b = data.draw(_numbers(right), label="b")
+
+    def calculate(api):
+        frame = api.DataFrame(
+            {"a": [a, None], "b": [b, b]},
+            schema={"a": getattr(api, left), "b": getattr(api, right)},
+        )
+        return frame.select(apply(api.col("a"), api.col("b"))).to_series()
+
+    expected = calculate(polars)
+    low, high = _integer_bounds(str(expected.dtype))
+    # Polars wraps overflow, while Piko checks the exact result. Inputs
+    # outside the common signed dtype become null before arithmetic.
+    if (
+        low <= a <= high
+        and low <= b <= high
+        and (b or op not in ("floordiv", "mod"))
+        and not low <= apply(a, b) <= high
+    ):
+        with pytest.raises(OverflowError):
+            calculate(piko)
+        return
+    assert _numeric_result(calculate(piko)) == _numeric_result(expected)
+
+
+@given(
+    st.sampled_from(_float_names),
+    st.lists(
+        st.none() | st.floats(-100, 100, width=32), min_size=2, max_size=12
+    ),
+    st.sampled_from([-1.3, 0.1, 0.3, 1.5, 3.0, -0.0]),
+)
+@settings(deadline=None, derandomize=True)
+def test_generated_float_division(dtype, values, divisor):
+    def compute(api):
+        frame = api.DataFrame(
+            {"a": values, "b": [divisor] * len(values)},
+            schema={"a": getattr(api, dtype), "b": getattr(api, dtype)},
+        )
+        a, b = api.col("a"), api.col("b")
+        result = frame.select(
+            ratio=a / b,
+            quotient=a // b,
+            remainder=a % b,
+            scalar_ratio=a / divisor,
+            scalar_quotient=a // divisor,
+            scalar_remainder=a % divisor,
+        )
+        return [_numeric_result(result[name]) for name in result.columns]
 
     assert compute(piko) == compute(polars)

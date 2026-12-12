@@ -348,9 +348,33 @@ def _literal_type(value, other=None):
 def _literal_operand(value, other):
     """Adapt an untyped scalar to the column, including float comparisons."""
     dtype = _literal_type(value, other)
-    if dtype in (Float16, Float32):
+    if dtype in _FLOATS:
         value = _float_value(value, dtype)
     return dtype, value
+
+
+def _signed_target(dtype, other, *, literal=False):
+    """Return the signed cast needed when the common type loses a sign bit."""
+    if dtype == UInt128 and other in _SIGNED:
+        return Int128
+    # A negative scalar fitting i64 promotes UInt64 to Int64 in Polars.
+    # An explicitly typed signed column instead promotes the pair to Int128.
+    if literal and dtype == UInt64 and other in (Int8, Int16, Int32, Int64):
+        return Int64
+    return None
+
+
+def _signed_values(values, target, *, strict=False):
+    """Apply a potentially lossy unsigned-to-signed conversion."""
+    upper = _BOUNDS[target][1]
+    result = []
+    for value in values:
+        if value is not None and value > upper:
+            if strict:
+                _check_int(value, target)
+            value = None
+        result.append(value)
+    return result
 
 
 def _numeric_supertype(left, right):

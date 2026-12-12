@@ -50,9 +50,14 @@ Widths govern valid values and result types. Piko uses ordinary Python
 lists, so choosing a smaller dtype does not guarantee a smaller allocation.
 Integer overflow raises `OverflowError`, including in arithmetic where
 Polars can wrap. With `strict=False`, out-of-range casts produce null.
+String-to-number casts reject surrounding whitespace, underscores and
+non-ASCII digits. Unsigned casts also reject a leading minus sign, even in
+`"-0"`.
+
 Floating-point arithmetic uses Python floats and rounds results to the
-output precision. Reductions can differ from Polars in their last digits
-because of intermediate rounding and summation order.
+output precision. Float16 and Float32 products round after each multiplication.
+Sums, variances and standard deviations can differ from Polars because of
+intermediate rounding and summation order.
 
 ## DataFrame
 
@@ -983,6 +988,8 @@ Compatible input and fill types promote to a shared type, so an integer
 column can retain a fractional fill value. Piko applies this rule to
 compatible list element types as well.
 `cum_sum(reverse=False)` skips nulls while preserving their positions.
+For Float16 and Float32, Piko keeps a Float64 running total and rounds
+each output to the column's width.
 `rank(method="average", descending=False)` supports average, dense, min,
 max, and ordinal ranks. `sort_by(by, *more, descending=False, nulls_last=False)`
 reorders expression values by keys. `expr.filter(predicate)` filters the
@@ -1153,9 +1160,23 @@ compatible scalar.
 
 Mixing signed and unsigned integer columns selects a signed type wide
 enough for both, up to Int128. UInt128 values above the Int128 limit
-cannot be represented by that signed type. Mixing floats and integers uses
+become null when an arithmetic or comparison expression converts them to
+Int128. In arithmetic expressions, a UInt64 column and an untyped negative
+integer that fits Int64 use Int64, so values above its limit become null.
+Use `pk.lit(-1, dtype=pk.Int64)` to promote the pair to Int128 instead.
+A shift with a negative fill also allows nulls on conversion, while
+`fill_null` raises if the original values do not fit.
+
+Mixing floats and integers uses
 at least Float16 for 8-bit integers, Float32 for 16-bit integers and
-Float64 for larger integers. Adding two Booleans yields UInt32. Numeric list
+Float64 for larger integers. Mixed numeric comparisons use the common
+float precision, so large integers can compare equal after rounding.
+Float `//` and `%` round the quotient before flooring it. Remainder also
+rounds the product before subtraction. For a scalar divisor, Piko multiplies
+by its rounded reciprocal even on a single row, where Polars can divide
+directly. The two methods can yield different floors near an integer.
+
+Adding two Booleans yields UInt32. Numeric list
 columns pair equal-length lists element by element. An entire null list produces null.
 
 Scalar comparisons accept matching operand types, mixed numeric

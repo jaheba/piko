@@ -681,6 +681,8 @@ def _ordered(expr, operands, arrays):
     result = [None] * len(values)
     for i in reversed(range(len(values))) if args[1] else range(len(values)):
         if values[i] is not None:
-            total = _number(total + values[i], output)
-            result[i] = total
+            # Round each emitted prefix without feeding that rounding error
+            # into the next prefix for narrow floats.
+            total += values[i]
+            result[i] = _number(total, output)
     return output, result

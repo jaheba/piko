@@ -13,6 +13,7 @@ from piko._schema import (
     _NUMBERS,
     _NUMERIC_TYPES,
     _TEXT_TYPES,
+    _UNSIGNED,
     Struct,
     _cell_key,
     _check_int,
@@ -79,6 +80,15 @@ def _cast_value(value, dtype, *, strict):
     if dtype == "String":
         return str(value).lower() if isinstance(value, bool) else str(value)
     if dtype in _NUMBERS:
+        # Python accepts digit separators, whitespace and Unicode decimal
+        # digits. Polars numeric string casts use plain ASCII tokens.
+        if isinstance(value, str) and (
+            value.strip() != value
+            or "_" in value
+            or not value.isascii()
+            or (dtype in _UNSIGNED and value.startswith("-"))
+        ):
+            raise ValueError(f"cannot cast {value!r} to {dtype}")
         return _number(value, dtype)
     if dtype == "Boolean":
         if isinstance(value, str):
