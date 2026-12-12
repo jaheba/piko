@@ -113,6 +113,15 @@ to test them together.
 Use `uv build --all-packages` to build all distributions or
 `uv build --package piko-piko` to build only core.
 
+Both ty and Pyright need all three packages under the same `piko/` directory.
+To check the stubs from a checkout without changing your editable environment,
+run the following command. The fresh build picks up edits to `.pyi` files.
+
+```sh
+uv run --locked --isolated --no-editable --no-cache --no-dev --with ty ty check \
+  piko/src/piko/*.pyi piko-*/src/piko/*/*.pyi tests/test_typing.py examples/*.py
+```
+
 ## Preview the documentation
 
 Run the same theme and MkDocs versions as GitHub Pages from the repository root.

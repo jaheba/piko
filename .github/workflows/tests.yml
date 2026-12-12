@@ -25,6 +25,16 @@ jobs:
       - name: Run tests with Polars comparisons
         run: uv run --locked pytest
 
+      - name: Check public types in the installed wheels
+        run: |
+          uv build --all-packages --wheel --out-dir "$RUNNER_TEMP/wheels"
+          uv venv --python 3.14 "$RUNNER_TEMP/types"
+          python="$RUNNER_TEMP/types/bin/python"
+          uv pip install --python "$python" mypy==2.4.1 ty==1.4.0 "$RUNNER_TEMP"/wheels/*.whl
+          "$python" -m mypy.stubtest --mypy-config-file tests/stubtest.ini piko
+          "$RUNNER_TEMP/types/bin/ty" check --python "$python" \
+            piko/src/piko/*.pyi piko-*/src/piko/*/*.pyi tests/test_typing.py examples/*.py
+
       - name: Check join and window scaling and NDJSON memory
         run: uv run --locked python benchmarks/check_regressions.py
 
