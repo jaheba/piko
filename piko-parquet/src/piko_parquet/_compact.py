@@ -16,6 +16,21 @@ _INT_BYTES = hasattr(int, "to_bytes") and hasattr(int, "from_bytes")
 def little(value, size):
     if _INT_BYTES:
         return value.to_bytes(size, "little", signed=value < 0)
+    if size == 2:
+        return bytes([value & 255, (value >> 8) & 255])
+    if size == 8 and 0 <= value < 1 << 32:
+        return bytes(
+            [
+                value & 255,
+                (value >> 8) & 255,
+                (value >> 16) & 255,
+                value >> 24,
+                0,
+                0,
+                0,
+                0,
+            ]
+        )
     return bytes([(value >> (8 * i)) & 255 for i in range(size)])
 
 

@@ -376,7 +376,7 @@ def test_parquet_unannotated_repeated_field(piko):
     levels.definitions = [1, 1, 0, 1]
     levels.repetitions = [0, 1, 0, 0]
     levels.values = [1, 2, 3]
-    assert assemble(node, 3) == [[1, 2], [], [3]]
+    assert assemble(node, 3) == [(1, 2), (), (3,)]
 
 
 def test_parquet_byte_array_decimals_and_bit_packed_levels(piko):
@@ -408,3 +408,64 @@ def test_parquet_gzip_blocks():
         with pytest.raises(ValueError, match="checksum"):
             _gzip.decompress(member[:-1] + b"\x01", len(raw))
     assert gzip.decompress(_gzip.compress(raw)) == raw
+
+
+def test_parquet_physical_decode_validates_narrow_types(piko):
+    from piko_parquet._nested import Levels, assemble, for_read
+
+    # An INT32 physical value can overflow an INT8 logical annotation.
+    node = for_read([{5: 1}, {1: 1, 3: 1, 4: b"x", 6: 15}], (1, 0))
+    node.levels = Levels()
+    node.levels.definitions = [1]
+    node.levels.values = [128]
+    with pytest.raises(OverflowError):
+        assemble(node, 1)
+
+
+def test_parquet_plain_runtime_paths_agree(piko, monkeypatch):
+    from piko_parquet import _encoding
+    from piko_parquet._compact import Reader
+    from piko_parquet._types import INT32, INT96, physical_type
+
+    cases = [
+        (piko.Int32, [-(2**31), 0, 2**31 - 1]),
+        (piko.UInt64, [0, 2**63, 2**64 - 1]),
+        (piko.Float16, [2**-24, -0.0, 65504.0]),
+        (piko.Float32, [2**-149, 1.25, float("inf")]),
+        (piko.Float64, [5e-324, -0.0, 1.5]),
+        (piko.DatetimeNs, [-1, 0, 1]),
+    ]
+    for dtype, values in cases:
+        physical, size = physical_type(dtype)
+        if dtype == piko.DatetimeNs:
+            physical = INT96
+        data = _encoding.encode_plain(values, dtype, physical)
+        for runtime in (_encoding.struct, None):
+            with monkeypatch.context() as patch:
+                patch.setattr(_encoding, "struct", runtime)
+                assert _encoding.encode_plain(values, dtype, physical) == data
+                assert (
+                    _encoding.decode_plain(
+                        Reader(data), len(values), physical, dtype, size
+                    )
+                    == values
+                )
+                with pytest.raises(ValueError, match="truncated"):
+                    _encoding.decode_plain(
+                        Reader(data[:-1]), len(values), physical, dtype, size
+                    )
+    # TIME_MILLIS has a narrower physical width than Piko's time representation.
+    assert _encoding.decode_plain(
+        Reader(b"\x01\0\0\0"), 1, INT32, piko.TimeNs
+    ) == [1]
+
+
+def test_parquet_snappy_overlapping_and_truncated_copies():
+    from piko_parquet import _snappy
+
+    # One literal followed by an overlapping match of length four.
+    for copy in (b"\x01\x01", b"\x0e\x01\0", b"\x0f\x01\0\0\0"):
+        block = b"\x05\0a" + copy
+        assert _snappy.decompress(block, 5) == b"aaaaa"
+        with pytest.raises(ValueError):
+            _snappy.decompress(block[:-1], 5)

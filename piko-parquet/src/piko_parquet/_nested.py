@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import piko as pk
 from piko._decimal import _decimal_spec
-from piko._schema import _struct_fields
+from piko._schema import _input_column, _name, _nanoseconds, _struct_fields
 from piko_parquet._compact import BINARY, I32, STRUCT, record
 from piko_parquet._types import INT96, annotation, physical_type, read_type
 
@@ -282,7 +282,7 @@ def schema_roots(fields):
     for _ in range(fields[0][5]):
         if index >= len(fields):
             raise ValueError("truncated Parquet schema")
-        name = fields[index][4].decode("utf-8")
+        name = _name(fields[index][4].decode("utf-8"))
         if name in roots:
             raise ValueError("duplicate Parquet column")
         roots[name] = (index, leaves)
@@ -363,6 +363,18 @@ def _shred(node, value, repetition):
 def shred(node, values):
     for leaf in node.leaves:
         leaf.levels = Levels()
+    # Flat columns have one marker per row and never repeat. Leave the
+    # unused repetition stream empty, and reuse dense physical values.
+    if not node.children and node.dtype not in (pk.Datetime, pk.Duration):
+        levels = node.levels
+        if None in values:
+            levels.definitions = [int(v is not None) for v in values]
+            levels.values = [v for v in values if v is not None]
+        else:
+            levels.definitions = [1] * len(values)
+            levels.values = values
+        return
+
     for value in values:
         _shred(node, value, 0)
 
@@ -385,7 +397,7 @@ def _assemble(node, repetition):
             ):
                 raise ValueError("inconsistent Parquet definition levels")
             column.pos += 1
-        return None if level < node.definition else []
+        return None if level < node.definition else ()
 
     if node.is_list:
         items = [_assemble(node.children[0], repetition)]
@@ -397,7 +409,7 @@ def _assemble(node, repetition):
         if node.is_map and len(node.children[0].children) == 1:
             for item in items:
                 item["value"] = None
-        return items
+        return tuple(items)
     if node.children:
         return {
             child.name: _assemble(child, repetition) for child in node.children
@@ -411,11 +423,112 @@ def _assemble(node, repetition):
     if node.dtype == pk.Duration:
         return timedelta(microseconds=value)
     if node.dtype == pk.TimeNs:
-        return value * (
-            1_000_000 if node.unit == 1 else 1000 if node.unit == 2 else 1
-        )
+        factor = 1_000_000 if node.unit == 1 else 1000 if node.unit == 2 else 1
+        return _nanoseconds(value * factor, pk.TimeNs)
     return value
 
 
+def _aligned(leaf, rows):
+    """Expand a physical column to one slot per definition marker."""
+    levels = leaf.levels
+    if len(levels.values) == len(levels.definitions):
+        return (
+            levels.values
+            if rows == len(levels.values)
+            else levels.values[:rows]
+        )
+    if not levels.values:
+        return [None] * rows
+    present = iter(levels.values)
+    maximum = leaf.definition
+    return [
+        next(present) if level == maximum else None
+        for level in levels.definitions[:rows]
+    ]
+
+
+def _repeated(node, rows):
+    # A single repeated layer has one marker per element or absent
+    # container. Repetition zero is exactly the start of a new row.
+    first = node.leaves[0].levels
+    definitions = first.definitions
+    repetitions = first.repetitions
+    count = len(definitions)
+    # Different page sizes can leave keys and values with different
+    # amounts of lookahead after a limited read. Stop at the same row.
+    if repetitions.count(0) > rows:
+        count = 0
+        for _ in range(rows):
+            count = repetitions.index(0, count + 1)
+    items = _aligned(node.leaves[0], count)
+    if node.is_map:
+        value = node.leaves[1]
+        other = value.levels
+        if other.repetitions[:count] != repetitions[:count]:
+            raise ValueError("inconsistent Parquet map repetition levels")
+        values = _aligned(value, count)
+        # Both leaves must agree on which map entries exist. Only the
+        # value leaf may carry an additional level for a nullable value.
+        for i in range(count):
+            if (
+                min(other.definitions[i], node.definition + 1)
+                != definitions[i]
+            ):
+                raise ValueError("inconsistent Parquet map definition levels")
+
+    result = []
+    pos = 0
+    for _ in range(rows):
+        if pos >= count or repetitions[pos] != 0:
+            raise ValueError("inconsistent Parquet repetition levels")
+        start = pos
+        pos += 1
+        if definitions[start] <= node.definition:
+            result.append(None if definitions[start] < node.definition else ())
+        else:
+            while pos < count and repetitions[pos]:
+                if definitions[pos] <= node.definition:
+                    raise ValueError("invalid Parquet repeated element")
+                pos += 1
+            if node.is_map:
+                result.append(
+                    tuple(
+                        {"key": items[i], "value": values[i]}
+                        for i in range(start, pos)
+                    )
+                )
+            else:
+                result.append(tuple(items[start:pos]))
+    return result
+
+
 def assemble(node, rows):
+    # The physical decoder already produces typed scalars. Validate the
+    # annotations whose domain is narrower than their physical storage
+    # before building tuples and structs in Piko's internal representation.
+    for leaf in node.leaves:
+        dtype = leaf.dtype
+        if (
+            dtype in (pk.Int8, pk.Int16, pk.UInt8, pk.UInt16)
+            or dtype.startswith("Decimal(")
+            or (leaf.physical == INT96 and dtype == pk.DatetimeNs)
+        ):
+            _, leaf.levels.values = _input_column(
+                leaf.name, leaf.levels.values, dtype
+            )
+
+    if not any(
+        leaf.dtype in (pk.Datetime, pk.Duration, pk.TimeNs)
+        for leaf in node.leaves
+    ):
+        if not node.children:
+            return _aligned(node, rows)
+        if node.is_list and not node.children[0].children:
+            return _repeated(node, rows)
+        if (
+            node.is_map
+            and len(node.children[0].children) == 2
+            and all(not child.children for child in node.children[0].children)
+        ):
+            return _repeated(node, rows)
     return [_assemble(node, 0) for _ in range(rows)]

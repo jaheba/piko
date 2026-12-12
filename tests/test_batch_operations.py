@@ -3453,3 +3453,39 @@ def test_parquet_legacy_lists_and_int96(piko):
     query = piko.scan_parquet(payload, int96_as_ns=True)
     assert query.collect_schema() == ns.schema
     assert query.collect().rows() == ns.rows()
+
+
+def test_parquet_flat_runs_and_partial_map_pages(piko):
+    schema = {
+        "id": piko.Int32,
+        "flag": piko.Boolean,
+        "missing": piko.Int64,
+        "m": piko.Map(piko.String, piko.Int32),
+        "xs": piko.List(piko.UInt16),
+    }
+    frame = piko.DataFrame(
+        {
+            "id": [None, 0, -1, None, 2, 3, None],
+            "flag": [True, None, True, False, None, True, False],
+            "missing": [None] * 7,
+            "m": [
+                None,
+                {},
+                [("a", None), ("a", 1), ("b", 2)],
+                {},
+                None,
+                {"c": 42},
+                {},
+            ],
+            "xs": [[1, None, 2], None, [], [None], [3, 4], None, []],
+        },
+        schema=schema,
+    )
+    data = frame.write_parquet(page_entries=2, row_group_size=5)
+    for count in range(8):
+        result = piko.read_parquet(data, n_rows=count)
+        assert result.schema == schema
+        assert result.rows() == frame.head(count).rows()
+    # Exporting maps must still return fresh Python containers.
+    result["m"].to_list()[2][0]["key"] = "changed"
+    assert result.rows() == frame.rows()

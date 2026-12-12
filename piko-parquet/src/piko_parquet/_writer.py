@@ -174,10 +174,12 @@ def write_parquet(
         for_write(
             name, dtype, use_deprecated_int96_timestamps, use_legacy_lists
         )
-        for name, dtype in frame.schema.items()
+        for name, dtype in frame._schema.items()
     ]
 
-    columns = frame.to_dict(as_series=False)
+    # Shredding only reads cells. Export would copy every nested field
+    # into lists and dictionaries before the first row group is written.
+    columns = frame._columns
     parts = [b"PAR1"]
     offset = 4
     groups = []

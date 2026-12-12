@@ -132,7 +132,11 @@ def read_type(field, node, int96_ns):
                 raise ValueError("unknown Parquet time unit")
             node.unit = next(iter(stamp[2]))
         if clock:
+            if (node.unit == 1) != (physical == INT32):
+                raise ValueError("invalid Parquet time width")
             return pk.TimeNs
+        if physical != INT64:
+            raise ValueError("invalid Parquet timestamp width")
         if node.unit == 3:
             return pk.DatetimeNsUTC if node.utc else pk.DatetimeNs
         return pk.Datetime
@@ -145,7 +149,10 @@ def read_type(field, node, int96_ns):
                 raise ValueError("invalid Parquet integer annotation")
             return ("Int" if signed else "UInt") + str(width)
         if not logical and converted in range(11, 19):
-            return _INTEGERS[converted - 11]
+            dtype = _INTEGERS[converted - 11]
+            if physical_type(dtype)[0] != physical:
+                raise ValueError("invalid Parquet integer annotation")
+            return dtype
     if physical == FIXED and 15 in logical and node.size == 2:
         return pk.Float16
     if physical in (BYTE_ARRAY, FIXED):

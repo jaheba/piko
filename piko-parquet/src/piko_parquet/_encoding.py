@@ -18,6 +18,32 @@ from piko_parquet._types import (
     physical_type,
 )
 
+# The standard library can pack a whole run of fixed-width scalars at
+# once. Monty lacks struct, so keep the bytewise paths for that runtime.
+try:
+    import struct
+except ModuleNotFoundError:
+    struct = None
+
+_FORMAT = {
+    pk.Int8: "i",
+    pk.Int16: "i",
+    pk.Int32: "i",
+    pk.Int64: "q",
+    pk.UInt8: "I",
+    pk.UInt16: "I",
+    pk.UInt32: "I",
+    pk.UInt64: "Q",
+    pk.Float16: "e",
+    pk.Float32: "f",
+    pk.Float64: "d",
+    pk.TimeNs: "q",
+    pk.DatetimeNs: "q",
+    pk.DatetimeNsUTC: "q",
+    pk.Datetime: "q",
+    pk.Duration: "q",
+}
+
 PLAIN, PLAIN_DICTIONARY, RLE, RLE_DICTIONARY = 0, 2, 3, 8
 (
     BIT_PACKED,
@@ -81,18 +107,42 @@ def pack(values, width):
     return bytes(out)
 
 
+# Common level and dictionary widths divide a byte evenly.
+_OCTETS = {
+    w: [
+        tuple((byte >> shift) & ((1 << w) - 1) for shift in range(0, 8, w))
+        for byte in range(256)
+    ]
+    for w in (1, 2, 4)
+}
+
+
 def _unpack(source, count, width):
+    if width == 0:
+        return [0] * count
+    if width == 8:
+        return list(source.take(count))
     values = []
+    if width in _OCTETS:
+        table = _OCTETS[width]
+        for byte in source.take((count * width + 7) // 8):
+            values.extend(table[byte])
+        return values if len(values) == count else values[:count]
+
     bits = 0
     available = 0
     mask = (1 << width) - 1
-    for _ in range(count):
-        while available < width:
-            bits |= source.byte() << available
-            available += 8
-        values.append(bits & mask)
-        bits >>= width
-        available -= width
+    # Widths here exceed two bits, so padding may contain at most two
+    # further values. Read only the bytes belonging to this run.
+    for byte in source.take((count * width + 7) // 8):
+        bits |= byte << available
+        available += 8
+        while available >= width:
+            values.append(bits & mask)
+            bits >>= width
+            available -= width
+    if len(values) > count:
+        return values[:count]
     return values
 
 
@@ -147,8 +197,13 @@ def encode_plain(values, dtype, physical=None):
         parts = []
         for value in values:
             day, nanos = divmod(value, _DAY_NS)
-            parts.append(little(nanos, 8) + little(day + _JULIAN_EPOCH, 4))
+            if struct is not None:
+                parts.append(struct.pack("<qI", nanos, day + _JULIAN_EPOCH))
+            else:
+                parts.append(little(nanos, 8) + little(day + _JULIAN_EPOCH, 4))
         return b"".join(parts)
+    if struct is not None and dtype in _FORMAT:
+        return struct.pack(f"<{len(values)}{_FORMAT[dtype]}", *values)
     if dtype == pk.Boolean:
         return pack(values, 1)
     if dtype in (pk.String, pk.Binary):
@@ -194,10 +249,39 @@ def _bytes_values(values, dtype):
         for v in values:
             if not v:
                 raise ValueError("empty Parquet decimal")
-            number = _signed(Reader(v[::-1]).uint(len(v)), len(v))
+            if hasattr(int, "from_bytes"):
+                number = int.from_bytes(v, "big", signed=True)
+            else:
+                number = -1 if v[0] & 128 else 0
+                for byte in v:
+                    number = (number << 8) | byte
             result.append(_decimal_value(number, scale))
         return result
     return values
+
+
+def _words(source, count, size):
+    # Monty 1.7 has neither struct nor int.from_bytes. Bounds-check the
+    # run once, then read the common 32- and 64-bit widths directly.
+    if size not in (4, 8) or hasattr(int, "from_bytes"):
+        return [source.uint(size) for _ in range(count)]
+    data = source.take(count * size)
+    if size == 4:
+        return [
+            data[i] | data[i + 1] << 8 | data[i + 2] << 16 | data[i + 3] << 24
+            for i in range(0, len(data), 4)
+        ]
+    return [
+        data[i]
+        | data[i + 1] << 8
+        | data[i + 2] << 16
+        | data[i + 3] << 24
+        | data[i + 4] << 32
+        | data[i + 5] << 40
+        | data[i + 6] << 48
+        | data[i + 7] << 56
+        for i in range(0, len(data), 8)
+    ]
 
 
 def decode_plain(source, count, physical, dtype, size=None):
@@ -209,23 +293,36 @@ def decode_plain(source, count, physical, dtype, size=None):
         )
     if physical == INT96:
         # Some writers use a negative time-of-day for pre-epoch values.
+        if struct is not None:
+            pairs = struct.iter_unpack("<qI", source.take(count * 12))
+            return [ns + (day - _JULIAN_EPOCH) * _DAY_NS for ns, day in pairs]
         return [
             _signed(source.uint(8), 8)
             + (source.uint(4) - _JULIAN_EPOCH) * _DAY_NS
             for _ in range(count)
         ]
+    if struct is not None and dtype in _FORMAT:
+        # TIME_MILLIS uses INT32 even though Piko writes TimeNs as INT64.
+        code = (
+            "i" if physical == INT32 and dtype == pk.TimeNs else _FORMAT[dtype]
+        )
+        fmt = f"<{count}{code}"
+        return list(struct.unpack(fmt, source.take(struct.calcsize(fmt))))
     if physical in (FLOAT, DOUBLE) or dtype == pk.Float16:
         size, width, bias = _FLOATS[dtype]
-        return [_float(source.uint(size), width, bias) for _ in range(count)]
+        return [
+            _float(word, width, bias) for word in _words(source, count, size)
+        ]
     if physical == FIXED and dtype not in (pk.Int128, pk.UInt128):
         return _bytes_values([source.take(size) for _ in range(count)], dtype)
 
     if physical != FIXED:
         size = 4 if physical == INT32 else 8
+    words = _words(source, count, size)
     if dtype.startswith("UInt"):
-        return [source.uint(size) for _ in range(count)]
+        return words
     sign = 1 << (size * 8 - 1)
-    values = [(source.uint(size) ^ sign) - sign for _ in range(count)]
+    values = [(word ^ sign) - sign for word in words]
     if dtype == pk.Date:
         return [EPOCH + timedelta(days=v) for v in values]
     if dtype.startswith("Decimal("):
@@ -249,8 +346,10 @@ def _delta(source, count, bits):
     if not count:
         return []
     size = block // groups
-    values = [current]
     sign = 1 << (bits - 1)
+    if not -sign <= current < sign:
+        raise ValueError("invalid Parquet delta initial value")
+    values = [current]
     mask = 2 * sign - 1
     while len(values) < count:
         minimum = source.integer()
@@ -319,7 +418,7 @@ def decode_values(
             raise ValueError("missing Parquet dictionary")
         width = source.byte() if data else 0
         indices = decode_runs(source, count, width)
-        if any(i >= len(dictionary) for i in indices):
+        if indices and max(indices) >= len(dictionary):
             raise ValueError("invalid Parquet dictionary index")
         values = [dictionary[i] for i in indices]
     elif encoding == DELTA_BINARY_PACKED and physical in (INT32, INT64):

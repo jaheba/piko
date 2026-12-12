@@ -36,8 +36,12 @@ def copy_match(out, distance, length, size):
     if not 0 < distance <= len(out) or len(out) + length > size:
         raise ValueError("invalid compressed match")
     start = len(out) - distance
-    span = out[start : start + min(distance, length)]
-    out.extend((span * ((length + distance - 1) // distance))[:length])
+    if length <= distance:
+        out.extend(out[start : start + length])
+    else:
+        out.extend(
+            (out[start:] * ((length + distance - 1) // distance))[:length]
+        )
 
 
 def _length(source, n):

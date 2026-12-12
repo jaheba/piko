@@ -96,31 +96,47 @@ def _sequences(source, literals, tables, offsets, out, end):
         return
     _tables(source, tables)
     stream = ReverseBits(source.data[source.pos :])
-    states = [stream.read(log) for log, _ in tables]
+    ll_table, of_table, ml_table = [table for _, table in tables]
+    ls, os, ms = [stream.read(log) for log, _ in tables]
     pos = 0
     for i in range(count):
-        ll = tables[0][1][states[0]][0]
-        of = tables[1][1][states[1]][0]
-        ml = tables[2][1][states[2]][0]
-        code = (1 << of) + stream.read(of)
-        match = _ML[ml] + stream.read(_ML_BITS[ml])
-        length = _LL[ll] + stream.read(_LL_BITS[ll])
+        ll, lw, lb = ll_table[ls]
+        of, ow, ob = of_table[os]
+        ml, mw, mb = ml_table[ms]
+
+        # Each sequence stores the three variable-width extra fields
+        # contiguously, followed by the three entropy state transitions.
+        lbits = _LL_BITS[ll]
+        mbits = _ML_BITS[ml]
+        extra = stream.read(of + mbits + lbits)
+        length = _LL[ll] + (extra & ((1 << lbits) - 1))
+        extra >>= lbits
+        match = _ML[ml] + (extra & ((1 << mbits) - 1))
+        code = (1 << of) + (extra >> mbits)
         distance = _offset(code, length, offsets)
         if pos + length > len(literals) or len(out) + length + match > end:
             raise ValueError("invalid Zstandard sequence length")
-        out.extend(literals[pos : pos + length])
-        pos += length
-        if not 0 < distance <= len(out):
-            raise ValueError("invalid Zstandard match distance")
-        # A match may overlap its own output. Repeat the initial span.
+        if length:
+            out.extend(literals[pos : pos + length])
+            pos += length
+
         start = len(out) - distance
-        span = out[start : start + min(distance, match)]
-        out.extend((span * ((match + len(span) - 1) // len(span)))[:match])
+        if start < 0 or distance <= 0:
+            raise ValueError("invalid Zstandard match distance")
+        if match <= distance:
+            out.extend(out[start : start + match])
+        else:
+            # A match may overlap its own output. Repeat the initial span.
+            out.extend(
+                (out[start:] * ((match + distance - 1) // distance))[:match]
+            )
 
         if i + 1 < count:
-            for j in (0, 2, 1):
-                _, width, base = tables[j][1][states[j]]
-                states[j] = base + stream.read(width)
+            states = stream.read(lw + mw + ow)
+            os = ob + (states & ((1 << ow) - 1))
+            states >>= ow
+            ms = mb + (states & ((1 << mw) - 1))
+            ls = lb + (states >> mw)
     if stream.left:
         raise ValueError("trailing Zstandard sequence bits")
     out.extend(literals[pos:])
@@ -211,15 +227,18 @@ def decompress(data, size, dictionary=None):
 
 
 def _inverse(table):
-    # For each symbol, the decoder rows partition the possible next states.
-    # Traversing sequences backwards makes the next state known to the writer.
+    # Each symbol partitions the possible next states. Tabulate the
+    # inverse once so encoding needs a single lookup per transition.
     rows = {}
     for state, (symbol, width, base) in enumerate(table):
-        rows.setdefault(symbol, []).append((state, width, base))
+        if symbol not in rows:
+            rows[symbol] = [None] * len(table)
+        for extra in range(1 << width):
+            rows[symbol][base + extra] = (state, width, extra)
     return rows
 
 
-_INVERSE = [_inverse(table) for _, table in DEFAULTS]
+_LL_STATES, _OF_STATES, _ML_STATES = [_inverse(table) for _, table in DEFAULTS]
 
 
 class _Bits:
@@ -253,30 +272,36 @@ def _code(bases, value):
     return low
 
 
+# Most matches and literal runs are short. Above 64, the length
+# codes are logarithmic apart from a few irregular match boundaries.
+_LL_CODES = [_code(_LL, n) for n in range(64)]
+_ML_CODES = [_code(_ML, n) for n in range(128)]
+
+
 def _encode_sequences(sequences):
-    states = [0, 0, 0]
+    ls = os = ms = 0
     bits = _Bits()
     for i in range(len(sequences) - 1, -1, -1):
         length, offset, match = sequences[i]
-        codes = (
-            _code(_LL, length),
-            offset.bit_length() - 1,
-            _code(_ML, match),
+        ll = _LL_CODES[length] if length < 64 else _code(_LL, length)
+        of = offset.bit_length() - 1
+        ml = _ML_CODES[match] if match < 128 else _code(_ML, match)
+        ls, lw, le = _LL_STATES[ll][ls]
+        os, ow, oe = _OF_STATES[of][os]
+        ms, mw, me = _ML_STATES[ml][ms]
+
+        # Zstandard decodes the stream backwards. The last sequence has
+        # no state transitions, only its literal, match and distance bits.
+        if i != len(sequences) - 1:
+            bits.write(((le << mw) | me) << ow | oe, lw + mw + ow)
+        extra = ((offset - (1 << of)) << _ML_BITS[ml]) | (match - _ML[ml])
+        bits.write(
+            (extra << _LL_BITS[ll]) | (length - _LL[ll]),
+            of + _ML_BITS[ml] + _LL_BITS[ll],
         )
-        for j in (1, 2, 0):
-            for state, width, base in _INVERSE[j][codes[j]]:
-                extra = states[j] - base
-                if 0 <= extra < (1 << width):
-                    if i != len(sequences) - 1:
-                        bits.write(extra, width)
-                    states[j] = state
-                    break
-        ll, of, ml = codes
-        bits.write(length - _LL[ll], _LL_BITS[ll])
-        bits.write(match - _ML[ml], _ML_BITS[ml])
-        bits.write(offset - (1 << of), of)
-    for j in (2, 1, 0):
-        bits.write(states[j], DEFAULTS[j][0])
+    bits.write(ms, DEFAULTS[2][0])
+    bits.write(os, DEFAULTS[1][0])
+    bits.write(ls, DEFAULTS[0][0])
     return bits.finish()
 
 

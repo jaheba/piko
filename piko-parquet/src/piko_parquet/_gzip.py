@@ -38,13 +38,36 @@ class _Bits:
         return value
 
     def symbol(self, tree):
+        levels, width, lookup = tree
+        while self.count < width:
+            self.bits |= self.source.byte() << self.count
+            self.count += 8
+        entry = lookup[self.bits & (len(lookup) - 1)]
+        if entry is not None:
+            value, n = entry
+            self.bits >>= n
+            self.count -= n
+            return value
+
+        # Longer codes and invalid prefixes fall back to a bitwise walk.
         value = 0
-        # Huffman codes alone are transmitted most significant bit first.
-        for level in tree:
+        for level in levels:
             value = (value << 1) | self.read(1)
             if value in level:
                 return level[value]
         raise ValueError("invalid DEFLATE code")
+
+
+def _codes(tree):
+    codes = {}
+    for width, level in enumerate(tree, 1):
+        for code, symbol in level.items():
+            reverse = 0
+            for _ in range(width):
+                reverse = (reverse << 1) | (code & 1)
+                code >>= 1
+            codes[symbol] = (reverse, width)
+    return codes
 
 
 def _tree(widths):
@@ -60,7 +83,15 @@ def _tree(widths):
             raise ValueError("oversubscribed DEFLATE table")
         code <<= 1
         result.append(level)
-    return result
+    # Nine bits cover every fixed code. Cap the table at 512 entries
+    # even when a dynamic block uses the maximum code length of 15.
+    width = min(len(result), 9)
+    lookup = [None] * (1 << width)
+    for symbol, (prefix, n) in _codes(result[:width]).items():
+        entry = (symbol, n)
+        for i in range(prefix, len(lookup), 1 << n):
+            lookup[i] = entry
+    return result, width, lookup
 
 
 _FIXED = _tree([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8)
@@ -135,6 +166,8 @@ def _inflate(source, out, size):
         final = bits.read(1)
         kind = bits.read(2)
         if kind == 0:
+            # Drop partial-byte padding, preserving whole prefetched bytes.
+            source.pos -= bits.count // 8
             bits = _Bits(source)
             n = source.uint(2)
             if n ^ source.uint(2) != 65535 or len(out) + n > size:
@@ -166,6 +199,9 @@ def _inflate(source, out, size):
                 width = distance // 2 - 1
                 distance = ((2 + (distance & 1)) << width) + bits.read(width)
             copy_match(out, distance + 1, length, size)
+
+    # The last lookup may have read ahead into the gzip trailer.
+    source.pos -= bits.count // 8
 
 
 def decompress(data, size):
@@ -200,20 +236,8 @@ def decompress(data, size):
     return b"".join(parts)
 
 
-def _codes(tree):
-    codes = {}
-    for width, level in enumerate(tree, 1):
-        for code, symbol in level.items():
-            reverse = 0
-            for _ in range(width):
-                reverse = (reverse << 1) | (code & 1)
-                code >>= 1
-            codes[symbol] = (reverse, width)
-    return codes
-
-
-_LITERAL_CODES = _codes(_FIXED)
-_DISTANCE_CODES = _codes(_DISTANCE)
+_LITERAL_CODES = _codes(_FIXED[0])
+_DISTANCE_CODES = _codes(_DISTANCE[0])
 
 
 class _Writer:
@@ -231,22 +255,37 @@ class _Writer:
             self.count -= 8
 
 
+def _length_codes():
+    # Precombine the fixed Huffman code and its extra bits for every
+    # possible match length so the hot loop only writes one bit field.
+    result = {}
+    code = 0
+    for length in range(3, 259):
+        if code < 28 and length == _LENGTHS[code + 1]:
+            code += 1
+        prefix, n = _LITERAL_CODES[257 + code]
+        result[length] = (
+            prefix | ((length - _LENGTHS[code]) << n),
+            n + _length_bits(code),
+        )
+    return result
+
+
+_LENGTH_CODES = _length_codes()
+
+
 def compress(data):
     out = _Writer()
     for literals, distance, length in matches(data, 32768, 258, 0):
         for byte in literals:
             out.write(*_LITERAL_CODES[byte])
         if length:
-            code = 28
-            while _LENGTHS[code] > length:
-                code -= 1
-            out.write(*_LITERAL_CODES[257 + code])
-            out.write(length - _LENGTHS[code], _length_bits(code))
+            out.write(*_LENGTH_CODES[length])
             value = distance - 1
             width = max(0, value.bit_length() - 2)
             code = (value >> width) + 2 * width
-            out.write(*_DISTANCE_CODES[code])
-            out.write(value & ((1 << width) - 1), width)
+            prefix, n = _DISTANCE_CODES[code]
+            out.write(prefix | ((value & ((1 << width) - 1)) << n), n + width)
     out.write(*_LITERAL_CODES[256])
     if out.count:
         out.data.append(out.bits)

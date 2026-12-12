@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import piko as pk
+from piko._frame import _frame
 from piko_parquet import _gzip, _lz, _snappy, _zstd
 from piko_parquet._compact import Reader
 from piko_parquet._encoding import (
@@ -315,16 +316,16 @@ class ParquetFile:
                 for leaf in root.leaves:
                     leaf.levels = None
             if sink is not None:
-                sink.consume(pk.DataFrame(values, schema=schema))
+                sink.consume(_frame(values, schema, count))
                 consumed = True
                 values = {name: [] for name in schema}
                 left = getattr(sink, "remaining", None)
                 if left is not None and left <= 0:
                     break
         if sink is None:
-            return pk.DataFrame(values, schema=schema)
+            return _frame(values, schema, len(values[roots[0].name]))
         if not consumed:
-            sink.consume(pk.DataFrame(values, schema=schema))
+            sink.consume(_frame(values, schema, 0))
         return schema, self.height
 
 
