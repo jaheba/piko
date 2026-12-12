@@ -131,7 +131,13 @@ def test_generated_time_window_reductions(records, width, offset, closed):
             frame.rolling(
                 "t", period=f"{width}i", offset=f"{offset}i", closed=closed
             )
-            .agg(lo=x.min(), hi=x.max(), avg=x.mean())
+            .agg(
+                lo=x.min(),
+                hi=x.max(),
+                avg=x.mean(),
+                middle=x.median(),
+                upper=x.quantile(0.75, interpolation="higher"),
+            )
             .rows()
         )
 
