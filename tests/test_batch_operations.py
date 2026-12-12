@@ -2181,6 +2181,16 @@ def test_iso_temporal_parsing_does_not_infer_epoch_units(piko):
     )
 
 
+def test_repeated_iso_text_preserves_requested_temporal_dtype(pk):
+    from datetime import date, datetime
+
+    f = pk.DataFrame({"s": ["2024-02-29", None, "2024-02-29"]})
+    x = pk.col("s").str
+    result = f.select(day=x.to_date(), instant=x.to_datetime())
+    value = (date(2024, 2, 29), datetime(2024, 2, 29))
+    assert result.rows() == [value, (None, None), value]
+
+
 def test_iso_week_dates_and_basic_timestamps(piko):
     from datetime import date, datetime, timedelta, timezone
 

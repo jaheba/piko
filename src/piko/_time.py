@@ -2,6 +2,7 @@
 
 import re
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 
 _DAY = 86_400_000_000
 _EPOCH = date(1970, 1, 1)
@@ -98,6 +99,7 @@ def _iso_clock(text):
     )
 
 
+@lru_cache(maxsize=256)
 def _parse_iso_temporal(text, dtype):
     # A common grammar keeps calendar dates, week dates and basic timestamps
     # portable. A string of digits may be a compact date, never an epoch.

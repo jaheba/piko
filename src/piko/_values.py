@@ -532,7 +532,7 @@ def _namespace(op, args, dtype, values):
         elif op in ("str_to_date", "str_to_datetime"):
             try:
                 if args[0] is None:
-                    item = _cast(value, output)
+                    item = _parse_iso_temporal(value, output)
                 else:
                     parsed = datetime.strptime(value, args[0])
                     item = parsed.date() if output == "Date" else parsed
