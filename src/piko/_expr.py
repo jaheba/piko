@@ -133,7 +133,7 @@ class Expr:
         return self._binary("mul", other)
 
     def __truediv__(self, other: Expr | Scalar) -> Expr:
-        """Build a division expression with a Float64 result type."""
+        """Build a division expression with a floating-point result type."""
         return self._binary("div", other)
 
     def __floordiv__(self, other: Expr | Scalar) -> Expr:

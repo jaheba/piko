@@ -16,10 +16,12 @@ from piko._expr import (
 )
 from piko._interpolate import _linear_step
 from piko._schema import (
+    _BOUNDS,
     _DIRECT_KEY_TYPES,
     _DTYPES,
-    _INT64_MAX,
-    _INT64_MIN,
+    _FLOATS,
+    _INTEGERS,
+    _NUMBERS,
     _NUMERIC_TYPES,
     Cell,
     Columns,
@@ -29,11 +31,16 @@ from piko._schema import (
     _datetime_key,
     _direct_datetime_order,
     _enumerate_rows,
+    _float_type,
+    _float_value,
     _is_list,
     _is_struct,
     _ListOrderKey,
+    _literal_operand,
+    _number,
+    _numeric_supertype,
     _order_key,
-    _scalar_type,
+    _sum_type,
     _validate_filter_dtype,
 )
 from piko._values import _cast
@@ -56,7 +63,7 @@ _REVERSED_ORDER = {"lt": "gt", "le": "ge", "gt": "lt", "ge": "le"}
 _ARITHMETIC = ("add", "sub", "mul", "div", "floordiv", "mod")
 
 # All-null columns can participate in arithmetic and numeric reductions.
-_NUMERIC = ("Int64", "Float64", "Null")
+_NUMERIC = (*_NUMBERS, "Null")
 
 
 def _binary_type(op: str, left: str, right: str, *, eager=False) -> str:
@@ -104,7 +111,7 @@ def _comparison(
             _datetime_key(cast(datetime, left)),
             _datetime_key(cast(datetime, right)),
         )
-    if "Float64" in (left_type, right_type):
+    if left_type in _FLOATS or right_type in _FLOATS:
 
         def compare_numbers(left: float, right: float) -> bool:
             # NaNs tie with each other and sort above every ordinary number.
@@ -133,7 +140,9 @@ def _shift_datetime(value: datetime, delta: timedelta, op: str) -> datetime:
     return result if instant is value else result.astimezone(value.tzinfo)
 
 
-def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
+def _binary(
+    op: str, left: Scalar, right: Scalar, dtype: str = "Int64"
+) -> Scalar:
     """Apply a validated arithmetic or logical operation to two scalar values."""
     # A decisive Boolean operand takes precedence over null propagation.
     if op == "and" and (left is False or right is False):
@@ -167,8 +176,10 @@ def _binary(op: str, left: Scalar, right: Scalar) -> Scalar:
     else:
         return left or right
 
+    if dtype in _FLOATS:
+        return _float_value(result, dtype)
     if type(result) is int:
-        return _check_int(result)
+        return _check_int(result, dtype)
     return result
 
 
@@ -185,8 +196,8 @@ def _arithmetic_type(
             return f"List({inner})"
         if dtype in _NUMERIC_TYPES or op == "add":
             if op == "div" and dtype in _NUMERIC_TYPES:
-                return "Float64"
-            return "Int64" if dtype == "Boolean" else dtype
+                return _float_type(dtype)
+            return "UInt32" if dtype == "Boolean" else dtype
 
     if _is_list(left) and _is_list(right):
         # Lists pair numeric elements within each row.
@@ -197,9 +208,10 @@ def _arithmetic_type(
     if left in _NUMERIC_TYPES and right in _NUMERIC_TYPES:
         if op not in ("add", "div") and left == right == "Boolean":
             raise TypeError(f"cannot apply {op} to two Boolean columns")
-        return (
-            "Float64" if op == "div" or "Float64" in (left, right) else "Int64"
-        )
+        common = _numeric_supertype(left, right)
+        if op == "div":
+            return _float_type(common)
+        return "UInt32" if common == "Boolean" else common
     if (
         op == "add"
         and "String" in (left, right)
@@ -251,21 +263,27 @@ def _eager_arithmetic(op: str, left: Cell, right: Cell, dtype: str) -> Cell:
     if dtype == "String":
         return _cast(left, dtype) + _cast(right, dtype)
 
+    if dtype in ("Float16", "Float32"):
+        # Round scalar operands before the operation as well as the result.
+        left, right = _float_value(left, dtype), _float_value(right, dtype)
     if op == "div":
-        return _float_quotient(left, right)
+        return _float_value(_float_quotient(left, right), dtype)
     if op in ("floordiv", "mod"):
-        if dtype == "Float64":
+        if dtype in _FLOATS:
             # Polars floors the floating-point quotient. Keep IEEE signed
             # zero and nonfinite results, which math.floor cannot represent.
             quotient = _float_quotient(left, right)
             if quotient != 0 and isfinite(quotient):
                 quotient = float(floor(quotient))
-            return quotient if op == "floordiv" else left - quotient * right
+            return _float_value(
+                quotient if op == "floordiv" else left - quotient * right,
+                dtype,
+            )
         if right == 0:
             return None
         result = left // right if op == "floordiv" else left % right
-        return _check_int(result) if dtype == "Int64" else result
-    return _binary(op, cast("Scalar", left), cast("Scalar", right))
+        return _check_int(result, dtype)
+    return _binary(op, cast("Scalar", left), cast("Scalar", right), dtype)
 
 
 def _eager_column(op, left, left_type, right, right_type):
@@ -293,7 +311,7 @@ def _reduce(
 ) -> int | float | None:
     """Reduce the non-null values read from the rows in a group."""
     # Keep integer totals exact until the final division for a mean.
-    total = 0.0 if dtype == "Float64" else 0
+    total = 0.0 if dtype in _FLOATS else 0
     count = 0
     for row in rows:
         value = read(columns, row)
@@ -301,8 +319,16 @@ def _reduce(
             total += value
             count += 1
     if op == "mean":
-        return total / count if count else None
-    return _check_int(total) if type(total) is int else total
+        return (
+            _float_value(total / count, _float_type(dtype)) if count else None
+        )
+    return _number(total, _sum_type(dtype))
+
+
+def _reduction_type(op, dtype):
+    if op == "count":
+        return "UInt32"
+    return _float_type(dtype) if op == "mean" else _sum_type(dtype)
 
 
 def _column_reduction(op, name, dtype, *, partial=False):
@@ -321,7 +347,7 @@ def _column_reduction(op, name, dtype, *, partial=False):
 
         return count_values
 
-    initial = 0.0 if dtype == "Float64" else 0
+    initial = 0.0 if dtype in _FLOATS else 0
     if op == "sum":
 
         def sum_values(columns, rows, total=initial):
@@ -330,10 +356,8 @@ def _column_reduction(op, name, dtype, *, partial=False):
                 value = values[row]
                 if value is not None:
                     total += value
-            # A later batch can bring a running sum back into Int64 range.
-            return (
-                total if partial or dtype == "Float64" else _check_int(total)
-            )
+            # Later batches can bring a running sum back into range.
+            return total if partial else _number(total, _sum_type(dtype))
 
         return sum_values
 
@@ -347,7 +371,9 @@ def _column_reduction(op, name, dtype, *, partial=False):
                 count += 1
         if partial:
             return total, count
-        return total / count if count else None
+        return (
+            _float_value(total / count, _float_type(dtype)) if count else None
+        )
 
     return mean_values
 
@@ -360,7 +386,7 @@ def _batch_reduction(expr, name, schema):
 
     dtype, read = _compile(expr._args[0], schema)
     if op in ("min", "max"):
-        if dtype == "Int64":
+        if dtype in _INTEGERS:
             return _int_column_extremum(op, name)
         return lambda columns, rows, best=None: _extremum(
             op, read, columns, rows, best
@@ -571,7 +597,7 @@ def _compile_quantile(
         raise TypeError(
             f"{expr._op}() requires a numeric or Boolean expression"
         )
-    result_type = "Null" if dtype == "Null" else "Float64"
+    result_type = "Null" if dtype == "Null" else _float_type(dtype)
     scalar = not _contains_op(operand, ("col",))
 
     read_number = cast("_NumericReader", read)
@@ -596,13 +622,17 @@ def _compile_quantile(
     if window_columns is not None and operand._op == "col":
         source = window_columns[cast(str, operand._args[0])]
         # Bisect needs an ordering. The general reader puts NaNs last.
-        if dtype != "Float64" or not any(
+        if dtype not in _FLOATS or not any(
             v is not None and isnan(v) for v in source
         ):
             sorted_values = _sorted_window_values(source)
 
+    def quantile_at(values, q, interpolation):
+        result = _quantile_at(values, q, interpolation)
+        return None if result is None else _float_value(result, result_type)
+
     if expr._op == "median":
-        return result_type, lambda columns, rows: _quantile_at(
+        return result_type, lambda columns, rows: quantile_at(
             sorted_values(columns, rows), 0.5, "linear"
         )
 
@@ -614,7 +644,7 @@ def _compile_quantile(
         def read_quantiles(columns: Columns, rows: int | _Rows) -> Cell:
             values = sorted_values(columns, rows)
             return tuple(
-                _quantile_at(values, q, interpolation) for q in fractions
+                quantile_at(values, q, interpolation) for q in fractions
             )
 
         return f"List({result_type})", read_quantiles
@@ -627,11 +657,19 @@ def _compile_quantile(
         quantile = _quantile_fraction(read_fraction(columns, rows))
         if quantile is None:
             return None
-        return _quantile_at(
+        return quantile_at(
             sorted_values(columns, rows), quantile, interpolation
         )
 
     return result_type, read_quantile
+
+
+def _compile_literal(expr, other=None):
+    if len(expr._args) == 1:
+        dtype, value = _literal_operand(expr._args[0], other)
+    else:
+        value, dtype = expr._args
+    return dtype, lambda columns, row: value
 
 
 def _compile(
@@ -659,33 +697,27 @@ def _compile(
         # A column reference can only be evaluated in row mode.
         return schema[name], cast("_Reader", read_column)
     if op == "lit":
-        value = cast("Cell", args[0])
-        dtype = cast(str, args[1]) if args[1:] else _scalar_type(value)
-        return dtype, lambda columns, row: value
+        return _compile_literal(expr)
     if op == "alias":
         return _compile(cast(Expr, args[0]), schema, grouped)
     if op in _REDUCTIONS:
         if not grouped:
             raise ValueError(f"{op}() requires select() or group_by().agg()")
         if op == "len":
-            return "Int64", _column_reduction(op, None, None)
+            return "UInt32", _column_reduction(op, None, None)
         if op in ("median", "quantile"):
             return _compile_quantile(expr, schema)
         operand = cast(Expr, args[0])
         dtype, read = _compile(operand, schema)
         if operand._op == "col":
             name = cast(str, operand._args[0])
-            if dtype == "Int64" and op in ("min", "max"):
+            if dtype in _INTEGERS and op in ("min", "max"):
                 return dtype, _int_column_extremum(op, name)
             if op == "count" or (
                 op in ("sum", "mean")
                 and (dtype in _NUMERIC or dtype == "Boolean")
             ):
-                result_type = (
-                    "Float64"
-                    if op == "mean" or (op == "sum" and dtype == "Float64")
-                    else "Int64"
-                )
+                result_type = _reduction_type(op, dtype)
                 return result_type, _column_reduction(op, name, dtype)
         scalar = not _contains_op(operand, ("col",))
 
@@ -694,7 +726,7 @@ def _compile(
             return range(1) if scalar else cast("_Rows", rows)
 
         if op == "count":
-            return "Int64", lambda columns, rows: sum(
+            return "UInt32", lambda columns, rows: sum(
                 read(columns, row) is not None for row in operand_rows(rows)
             )
         if op in ("all", "any"):
@@ -721,13 +753,13 @@ def _compile(
                     values = columns[name]
                     return len({values[i] for i in rows})
 
-                return "Int64", count_column
+                return "UInt32", count_column
 
             def count_distinct(columns: Columns, rows: int | _Rows) -> int:
                 indices = operand_rows(rows)
                 return len({_cell_key(read(columns, row)) for row in indices})
 
-            return "Int64", count_distinct
+            return "UInt32", count_distinct
         if op in ("min", "max"):
             return dtype, lambda columns, rows: _extremum(
                 op, read, columns, operand_rows(rows)
@@ -752,15 +784,18 @@ def _compile(
                     read_number, columns, operand_rows(rows), ddof
                 )
                 if op == "std" and variance is not None:
-                    return sqrt(variance)
-                return variance
+                    variance = sqrt(variance)
+                return (
+                    None
+                    if variance is None
+                    else _float_value(variance, _float_type(dtype))
+                )
 
-            return "Null" if dtype == "Null" else "Float64", read_variance
+            output = "Null" if dtype == "Null" else _float_type(dtype)
+            return output, read_variance
         if dtype not in _NUMERIC and dtype != "Boolean":
             raise TypeError(f"{op}() requires a numeric expression")
-        result_type = (
-            "Float64" if op == "mean" or dtype == "Float64" else "Int64"
-        )
+        result_type = _reduction_type(op, dtype)
         read_number = cast("_NumericReader", read)
 
         def read_group(columns: Columns, rows: int | _Rows) -> Scalar:
@@ -777,8 +812,19 @@ def _compile(
     if op == "is_null":
         _, read = _compile(cast(Expr, args[0]), schema, grouped)
         return "Boolean", lambda columns, row: read(columns, row) is None
-    left_type, left = _compile(cast(Expr, args[0]), schema, grouped)
-    right_type, right = _compile(cast(Expr, args[1]), schema, grouped)
+
+    # Resolve the column first so an untyped scalar can adopt its width.
+    a, b = cast("tuple[Expr, Expr]", args)
+    if a._op == "lit" and b._op != "lit":
+        right_type, right = _compile(b, schema, grouped)
+        left_type, left = _compile_literal(a, right_type)
+    else:
+        left_type, left = _compile(a, schema, grouped)
+        if b._op == "lit" and a._op != "lit":
+            right_type, right = _compile_literal(b, left_type)
+        else:
+            right_type, right = _compile(b, schema, grouped)
+
     dtype = _binary_type(op, left_type, right_type)
     if op in _COMPARISONS or op in _NULL_EQUALITY:
         comparison = _comparison(op, left_type, right_type)
@@ -795,7 +841,8 @@ def _compile(
         return dtype, compare
 
     if op in ("div", "floordiv", "mod") or (
-        op in _ARITHMETIC and (dtype == "String" or _is_list(dtype))
+        op in _ARITHMETIC
+        and (dtype in ("String", "Float16", "Float32") or _is_list(dtype))
     ):
         return dtype, lambda columns, row: _eager_arithmetic(
             op, left(columns, row), right(columns, row), dtype
@@ -805,6 +852,7 @@ def _compile(
         op,
         cast("Scalar", left(columns, row)),
         cast("Scalar", right(columns, row)),
+        dtype,
     )
 
 
@@ -867,10 +915,11 @@ def _filter_indices(
             name = cast(str, column._args[0])
             values = columns[name]
             op = predicate._op
-            target_type = (
-                literal._args[1] if literal._args[1:] else _scalar_type(target)
-            )
-            if schema[name] == target_type == "Int64":
+            if literal._args[1:]:
+                target_type = literal._args[1]
+            else:
+                target_type, target = _literal_operand(target, schema[name])
+            if schema[name] in _INTEGERS and target_type in _INTEGERS:
                 if literal_first:
                     op = _REVERSED_ORDER.get(op, op)
                 return _filter_int_column(
@@ -912,7 +961,7 @@ def _arithmetic_column(
     # Monty materializes zip. Unequal frame heights already require null padding.
     pairs = zip_longest(left, right)
     if (
-        dtype in ("String", "Null")
+        dtype in ("String", "Null", "Float16", "Float32")
         or _is_list(dtype)
         or op in ("floordiv", "mod")
     ):
@@ -948,12 +997,12 @@ def _arithmetic_column(
             for a, b in pairs
         ]
 
-    if dtype == "Int64":
+    if dtype in _INTEGERS:
         # With no nested operands, check overflow without a function call per row.
-        lower, upper = _INT64_MIN, _INT64_MAX
+        lower, upper = _BOUNDS[dtype]
         for value in cast("list[int | None]", values):
             if value is not None and not lower <= value <= upper:
-                _check_int(value)
+                _check_int(value, dtype)
     return values
 
 
@@ -1016,7 +1065,7 @@ def _compile_group(
             name = expr._args[0]._args[0]
             dtype = schema.get(name)
             if dtype is not None and (
-                op == "count" or dtype in ("Int64", "Boolean")
+                op == "count" or dtype in (*_INTEGERS, "Boolean")
             ):
                 # Differences between prefix totals stay exact for integer inputs.
                 prefix = [0]
@@ -1039,9 +1088,10 @@ def _compile_group(
                     if op == "mean":
                         n = present[stop] - present[start]
                         return value / n if n else None
-                    return _check_int(value)
+                    return _check_int(value, output)
 
-                return "Float64" if op == "mean" else "Int64", read_window
+                output = _reduction_type(op, dtype)
+                return output, read_window
 
     if _contains_op(expr, _REDUCTIONS) or not _contains_op(expr, ("col",)):
         return _compile(expr, schema, grouped=True)
@@ -1057,15 +1107,15 @@ def _compile_group(
 def _extra_reduce(op, dtype, values, by=None):
     if op in ("expr_len", "is_empty", "has_nulls", "null_count"):
         if op == "expr_len":
-            return "Int64", len(values)
+            return "UInt32", len(values)
         if op == "null_count":
-            return "Int64", values.count(None)
+            return "UInt32", values.count(None)
         return "Boolean", (not values if op == "is_empty" else None in values)
     if op == "implode":
         return f"List({dtype})", tuple(values)
     if op == "approx_n_unique":
         # Exact counting is economical for the small tables Piko targets.
-        return "Int64", len({_cell_key(v) for v in values})
+        return "UInt32", len({_cell_key(v) for v in values})
     if op in ("arg_min", "arg_max", "min_by", "max_by"):
         keys = values if by is None else by
         indices = [i for i, v in enumerate(keys) if v is not None]
@@ -1083,7 +1133,7 @@ def _extra_reduce(op, dtype, values, by=None):
             else None
         )
         if by is None:
-            return "Int64", index
+            return "UInt32", index
         return dtype, values[index] if index is not None else None
     present = [v for v in values if v is not None]
     if op in ("nan_min", "nan_max"):
@@ -1093,18 +1143,19 @@ def _extra_reduce(op, dtype, values, by=None):
         choose = min if op == "nan_min" else max
         return dtype, choose(present, key=_order_key) if present else None
     if op == "product":
-        if dtype not in ("Null", "Int64", "Boolean", "Float64"):
+        if dtype not in ("Null", *_NUMERIC_TYPES):
             raise TypeError("product requires numeric values")
-        result = 1.0 if dtype == "Float64" else 1
+        result = 1.0 if dtype in _FLOATS else 1
         for value in present:
             result *= value
-        return (
-            ("Float64", result)
-            if dtype == "Float64"
-            else ("Int64", _check_int(result))
+        output = (
+            dtype
+            if dtype in (*_FLOATS, "UInt64", "Int128", "UInt128")
+            else "Int64"
         )
-    if dtype not in ("Null", "Boolean", "Int64"):
-        raise TypeError(f"{op} requires Boolean or Int64 values")
+        return output, _number(result, output)
+    if dtype not in ("Null", "Boolean", *_INTEGERS):
+        raise TypeError(f"{op} requires Boolean or integer values")
     if not present:
         return dtype, None
     result = present[0]

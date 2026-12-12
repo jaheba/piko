@@ -23,9 +23,9 @@ from piko._expr import (
 from piko._frame import DataFrame, _frame
 from piko._schema import (
     _DIRECT_KEY_TYPES,
-    Int64,
     Null,
     Scalar,
+    UInt32,
     _enumerate_rows,
     _group_rows,
     _name,
@@ -318,5 +318,5 @@ class GroupBy:
         schema = {
             key: dtype for key, (dtype, _) in zip(self._keys, self._key_data)
         }
-        data[name], schema[name] = list(counts.values()), Int64
+        data[name], schema[name] = list(counts.values()), UInt32
         return _frame(data, schema, len(counts))

@@ -13,6 +13,7 @@ from piko._positions import (
     _stride,
 )
 from piko._schema import (
+    _INTEGERS,
     Boolean,
     Cell,
     Scalar,
@@ -20,8 +21,8 @@ from piko._schema import (
     _export_cell,
     _export_values,
     _input_column,
+    _literal_operand,
     _name,
-    _scalar_type,
     _valid_dtype,
 )
 from piko._stats import _column_distinct_mask, _value_counts
@@ -95,7 +96,7 @@ class Series:
         return self.gather(key)
 
     def _gather_indices(self):
-        if self.dtype != "Int64":
+        if self.dtype not in _INTEGERS:
             raise TypeError("gather requires integer indices")
         return self._values
 
@@ -415,7 +416,7 @@ class Series:
             right_type = other.dtype
         else:
             try:
-                right_type = _scalar_type(other)
+                right_type, other = _literal_operand(other, self.dtype)
             except TypeError:
                 return NotImplemented
             left, right = self._values, repeat(other, self.len())

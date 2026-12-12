@@ -13,8 +13,9 @@ The examples use `import piko as pk`. See
 | Type name | Python values |
 | --- | --- |
 | `Boolean` | `bool` |
-| `Int64` | `int` from −2⁶³ through 2⁶³ − 1 |
-| `Float64` | `float` |
+| `Int8`, `Int16`, `Int32`, `Int64`, `Int128` | Signed integers with the indicated bit width |
+| `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128` | Nonnegative integers with the indicated bit width |
+| `Float16`, `Float32`, `Float64` | Python `float` values rounded to the declared precision |
 | `String` | `str` |
 | `Null` | `None` |
 | `Date`, `Datetime`, `Duration` | Python `datetime.date`, `datetime.datetime`, and `datetime.timedelta` |
@@ -26,6 +27,32 @@ type names are string constants exported by Piko, such as `pk.Int64`. Piko
 infers `Null` for empty and all-null columns and `List(Null)` for list columns
 with no non-null elements. Operations that produce an empty frame retain
 their output schema. Grouped collection also produces list columns.
+
+### Numeric widths
+
+Python integer columns default to `Int64`. For larger values, Piko uses
+the first of `UInt64`, `Int128`, and `UInt128` that covers the entire column.
+Piko checks the full range regardless of input order. Polars can reject some
+mixed ranges depending on which value appears first. Python floating-point
+columns default to `Float64`. CSV inference has separate rules described below.
+
+```python
+frame = pk.DataFrame(
+    {"id": [2**63, 2**63 + 1], "score": [255, None]},
+    schema_overrides={"score": pk.UInt8},
+)
+assert frame.dtypes == [pk.UInt64, pk.UInt8]
+assert frame.select(pk.col("score").sum()).dtypes == [pk.Int64]
+assert frame["score"].cast(pk.Int8, strict=False).to_list() == [None, None]
+```
+
+Widths govern valid values and result types. Piko uses ordinary Python
+lists, so choosing a smaller dtype does not guarantee a smaller allocation.
+Integer overflow raises `OverflowError`, including in arithmetic where
+Polars can wrap. With `strict=False`, out-of-range casts produce null.
+Floating-point arithmetic uses Python floats and rounds results to the
+output precision. Reductions can differ from Polars in their last digits
+because of intermediate rounding and summation order.
 
 ## DataFrame
 
@@ -41,8 +68,8 @@ frame and `DataFrame(schema={"id": pk.Int64})` creates a typed empty column.
 sequence of `(name, dtype)` pairs. Use `None` to infer a dtype.
 `schema_overrides` declares types for individual columns and takes precedence
 over `schema` without changing the order. Plain Python values must match the
-declared dtype, with widening from Boolean to Int64 or from Boolean and Int64
-to Float64. An existing Series uses its regular cast when a different dtype
+declared dtype, with widening from Boolean to integers or from Boolean and integers
+to floating-point types. An existing Series uses its regular cast when a different dtype
 is requested. Inferred columns still require one non-null type.
 
 Use `orient="row"` for positional rows, such as
@@ -73,7 +100,7 @@ order, and `iter_columns()` yields them in the same order. Use
 Negative indices count from the end. In two-axis indexing, column selectors
 also accept positions, slices, and Boolean masks. Use an integer Series
 as a row index sequence or a string Series as a column selector. An empty
-String Series selects zero columns. An empty Int64 Series selects zero rows
+String Series selects zero columns. An empty integer Series selects zero rows
 and retains the frame schema. A Boolean Series selects columns, with null
 entries treated as false. On CPython,
 named column slices include the end column in either direction, as in
@@ -83,8 +110,8 @@ Monty requires integer or omitted slice boundaries.
 `gather(indices, *, null_on_oob=False)` gathers rows in request order and
 preserves duplicates. Supply an integer, a sequence, an integer Series, or
 an expression that produces integer positions. A null index produces a
-row of nulls. Index Series must have dtype Int64 even when empty or entirely
-null. Set `null_on_oob=True` to do the same for out-of-bounds indices.
+row of nulls. Index Series must have an integer dtype even when empty or
+entirely null. Set `null_on_oob=True` to do the same for out-of-bounds indices.
 `gather_every(n, offset=0)` takes every nth row starting at a non-negative
 offset.
 `row(index, named=False)` returns one tuple or, with `named=True`, a
@@ -111,7 +138,7 @@ height and width for two-frame operations. An unpaired column keeps its
 original name and dtype. Duplicate output names raise an error. Polars
 can reject some unequal frame shapes.
 
-Boolean sums use Int64, and integer overflow raises `OverflowError`.
+Boolean sums use UInt32, and integer overflow raises `OverflowError`.
 Numeric list columns pair equal-length lists element by element. Temporal
 columns follow Piko's expression arithmetic rules. Eager division by zero
 follows floating-point rules. Integer floor division and remainder by
@@ -194,9 +221,9 @@ totals = orders.with_columns(
 With `ignore_nulls=True`, numeric sums are zero for an all-null row and means
 are null. A sum of only Null-typed inputs keeps the Null dtype. With
 `ignore_nulls=False`, any null operand produces a null result. Numeric and
-Boolean values can be combined. Piko sums Booleans into Int64 and returns
-Float64 means. `sum_horizontal()` also concatenates strings and can sum
-Duration values. Supply at least one selected column or expression.
+Boolean values can be combined. Boolean sums use UInt32. Means preserve floating-point
+widths and yield Float64 for integer and Boolean inputs. `sum_horizontal()`
+also concatenates strings and can sum Duration values. Supply at least one selected column or expression.
 
 ### `min_horizontal()` and `max_horizontal()`
 
@@ -433,7 +460,7 @@ Dropping the last column preserves the row count.
 
 `slice(offset, length=None)` accepts a negative offset from the end.
 `tail(n=5)` returns the last rows, and a negative `n` skips the first
-`abs(n)` rows. `with_row_index(name="index", offset=0)` prepends an Int64
+`abs(n)` rows. `with_row_index(name="index", offset=0)` prepends a UInt32
 row number. `iter_rows(named=False)` exports one row at a time as a tuple, or
 as a dictionary with `named=True`. Exported list cells are copied.
 
@@ -521,7 +548,7 @@ trailing = balances.rolling("timestamp", period="7d", group_by="account").agg(
 ```
 
 Both methods require ascending, non-null indices within each group. They
-accept Date and Datetime values or Int64 indices. Use `"2i"` for two integer
+accept Date and Datetime values or integer indices. Use `"2i"` for two integer
 index units. Durations may be strings such as `"3h"`, `"1d"`, `"2w"`, and
 `"1mo"`, or Python timedeltas. Date windows require whole-day intervals.
 Month intervals use calendar arithmetic. Datetime groups require naive
@@ -792,7 +819,8 @@ such as shifts, require materialization.
 `pk.read_csv(source, *, has_header=True, separator=",", schema=None,
 schema_overrides=None, columns=None, null_values=None, n_rows=None)`
 accepts a path, UTF-8 bytes, or a readable stream. CSV infers Boolean, Int64, Float64,
-String and Null columns. Integer fields outside the Int64 range stay text.
+String and Null columns. Integer fields outside the Int64 range stay text
+unless you declare a numeric dtype, for example `schema_overrides={"id": pk.UInt64}`.
 A mixed numeric column stays text if promoting an integer to Float64 would
 lose precision. Numeric-looking fields with surrounding whitespace,
 underscores, or a leading plus on an integer also stay text. Use
@@ -874,7 +902,7 @@ order, including `10 - x` and `100 / x`.
 | `expr.cast(dtype, strict=True)` | Convert values, preserving nulls. With `strict=False` failed conversions yield null at the affected list element or struct field. Struct casts in this mode keep the target fields. |
 | `expr.is_in(values, nulls_equal=False)` | Check membership in a compatible collection or Series. A column name or expression can supply a list per row. |
 | `expr.is_between(lower, upper, closed="both")` | Check a range. String bounds refer to columns. Wrap literal text bounds with `lit()`. Other boundary modes are `left`, `right`, and `none`. |
-| `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. Negative decimal places round to tens, hundreds, and so on. An Int64 result outside its range raises `OverflowError`. |
+| `expr.abs()`, `round(decimals=0)`, `clip(lower_bound=None, upper_bound=None)` | Compute absolute values, round, or bound numeric values. Negative decimal places round to tens, hundreds, and so on. An integer result outside its dtype range raises `OverflowError`. |
 
 Piko also accepts `when(predicate=expr)` as a single predicate for
 compatibility with earlier releases. Use a positional equality expression
@@ -937,14 +965,16 @@ result = frame.with_columns(
 ```
 
 `diff(n=1, null_behavior="ignore")` subtracts the value `n` rows earlier.
-Negative offsets look ahead. With `null_behavior="drop"`, the result drops
+UInt8, UInt16, UInt32 and UInt64 inputs produce Int16, Int32, Int64 and
+Int64 differences respectively. UInt128 retains its width and a negative
+result raises `OverflowError`. Negative offsets look ahead. With `null_behavior="drop"`, the result drops
 the leading or trailing rows that have no partner. A null at either paired
 position gives a null difference. In Piko, an offset that trims every row
 returns an empty result.
 
 `pct_change(n=1)` computes `(current - previous) / previous` at the same
-positional offset and returns Float64. Nulls at either position produce
-nulls. Division by zero yields infinity or NaN. Use a fill strategy before
+positional offset. It preserves float widths and otherwise returns Float64.
+Nulls at either position produce nulls. Division by zero yields infinity or NaN. Use a fill strategy before
 computing changes when missing observations should carry the last value.
 Both operations are also available on Series.
 
@@ -971,8 +1001,8 @@ The rolling methods accept numeric and Boolean values. Rolling min and max
 also accept temporal values and propagate NaN. Rolling standard deviation
 uses `ddof=1` by default and returns null when the number of observations is
 at most `ddof`. A numeric window sum is zero for an empty window when
-`min_samples=0`. An untyped Null input yields nulls. Integer sums preserve
-Int64 and raise on overflow. These methods are also available on Series.
+`min_samples=0`. An untyped Null input yields nulls. Integer sums use the same widening rules as
+`sum()` and raise on overflow. These methods are also available on Series.
 
 ### String, temporal, and list expressions
 
@@ -981,6 +1011,9 @@ Int64 and raise on overflow. These methods are also available on Series.
 | `expr.str` | `to_lowercase`, `to_uppercase`, `strip_chars`, `len_chars`, `starts_with`, `ends_with`, `contains`, `replace_all`, `split`, `to_date`, `to_datetime`. Matching and replacement use Python regular expressions or literal text with `literal=True`. |
 | `expr.dt` | `year`, `month`, `day`, `weekday` (Monday is 1), `hour`, `minute`, `second`, `date`, and `truncate(every)`. Time components require a Datetime. |
 | `expr.list` | `len`, `contains`, `get`, `first`, `last`, `slice`, `head`, `tail`, `concat`, `sum`, `min`, `max`, `eval`, and `filter`. |
+
+String character counts and list lengths use UInt32. The year uses Int32,
+and month, day, weekday, hour, minute, and second use Int8.
 
 Date parsing accepts ISO input or an explicit Python format string.
 The ISO parser accepts calendar and week dates, including `2024-W09-4`,
@@ -1055,7 +1088,7 @@ grouped gather, where Polars can infer `List(Null)`.
 
 `expr.sort(descending=False, nulls_last=False)` sorts values.
 `expr.arg_sort(descending=False, nulls_last=False)` returns the positions
-that would sort them as Int64. To rank a subset, use `expr.top_k(k=5)` or
+that would sort them as UInt32. To rank a subset, use `expr.top_k(k=5)` or
 `expr.bottom_k(k=5)`. `top_k_by(by, k=5, reverse=False)` and
 `bottom_k_by(by, k=5, reverse=False)` select the expression's values by
 separate sort keys. In expressions, `k` can be a non-negative integer
@@ -1070,7 +1103,7 @@ accepts one direction flag per expanded key.
 `is_last_distinct()` give Boolean masks on expressions and Series.
 `value_counts(sort=False, name=None, normalize=False)` returns one Struct
 per distinct value in an expression, or a two-column frame on Series.
-Null is a distinct value. Piko counts with Int64, preserves first-seen
+Null is a distinct value. Piko counts with UInt32, preserves first-seen
 order by default, and uses that order for ties in descending count order.
 With `normalize=True`, the result shows shares instead of counts.
 
@@ -1084,7 +1117,7 @@ return a position within that input, so positions are group-relative in
 `bitwise_or()`, and `bitwise_xor()` reduce compatible values.
 `implode()` collects values into a list, including Struct and List values. Piko implements
 `approx_n_unique()` with an exact distinct count for small tables. Counts,
-indices, and integer ranks use Int64.
+indices, and integer ranks use UInt32.
 
 
 ### `col(name, *more_names) → Expr`
@@ -1100,6 +1133,9 @@ Create an expression from a scalar, list, struct, or Series. A Series supplies
 a vector of values. Supply `dtype`
 to cast the value or to type a null or empty list. In `with_columns()`, the
 value broadcasts to every row. The default column name is `literal`.
+An integer literal uses Int32 when it fits, then Int64, UInt64, Int128,
+or UInt128. In arithmetic with a column, an untyped scalar can adopt the
+column width. Pass an explicit dtype to control promotion.
 
 ### Arithmetic and comparisons
 
@@ -1108,24 +1144,27 @@ compatible scalar.
 
 | Operation | Operand types and result |
 | --- | --- |
-| `+`, `-`, `*` | Accept numeric or Null operands. A Float64 operand produces Float64, two Null operands produce Null, and other numeric results use Int64. Adding two strings concatenates them. |
-| `/` | Divides and produces Float64. Division by zero follows IEEE floating-point rules. |
+| `+`, `-`, `*` | Accept numeric or Null operands. Two Null operands produce Null. Numeric columns use their common dtype. Adding two strings concatenates them. |
+| `/` | Divides using the common floating-point width or Float64 for integer inputs. Division by zero follows IEEE floating-point rules. |
 | `//`, `%` | Floor the quotient or return the corresponding remainder. Integer divisors of zero produce null. Float operands use the IEEE quotient. |
 | `eq(other)`, `ne(other)` | Compare for equality or inequality and propagate nulls. |
 | `eq_missing(other)`, `ne_missing(other)` | Compare for equality or inequality with two nulls treated as equal. Both return Boolean for every pair of values. |
 | `lt(other)`, `le(other)`, `gt(other)`, `ge(other)` | Compare order and produce Boolean. |
 
-Boolean operands work with numeric values. Adding two Booleans yields
-Int64 in Piko and UInt32 in Polars. Numeric list columns pair equal-length
-lists element by element. An entire null list produces null.
+Mixing signed and unsigned integer columns selects a signed type wide
+enough for both, up to Int128. UInt128 values above the Int128 limit
+cannot be represented by that signed type. Mixing floats and integers uses
+at least Float16 for 8-bit integers, Float32 for 16-bit integers and
+Float64 for larger integers. Adding two Booleans yields UInt32. Numeric list
+columns pair equal-length lists element by element. An entire null list produces null.
 
-Scalar comparisons accept matching operand types, mixed Int64 and Float64
+Scalar comparisons accept matching operand types, mixed numeric
 operands, or a Null operand. NaNs compare equal to each other and greater
 than every other number. Equality and inequality also accept matching list
 types, comparing elements in order with equal null elements and equal NaNs.
 Arithmetic propagates nulls. On CPython, the operators `==`, `!=`, `<`, `<=`, `>`, and
 `>=` also build expressions. Use a named method such as `pk.col("score").ge(80)`
-for queries that run in Monty. Integer results outside the Int64 range raise
+for queries that run in Monty. Integer results outside the output dtype range raise
 `OverflowError`.
 
 ### Boolean operations
@@ -1166,11 +1205,12 @@ and there is no decisive value, the result is null.
 ### `Expr.sum() → Expr`, `Expr.mean() → Expr`, and `Expr.count() → Expr`
 
 Build a reduction for `group_by(...).agg(...)` or `select()`. Reductions skip
-null values. `sum()` returns zero for empty and all-null inputs and has type
-Float64 for Float64 inputs or Int64 for Int64 and Null inputs. `mean()` accepts
-numeric and Boolean expressions, returns Float64, and yields null when there
-are no non-null values. `count()` counts non-null values and returns Int64.
-Piko sums Int64 values exactly before dividing for the mean. Large integers
+null values. `sum()` returns zero for empty and all-null inputs. It widens
+8- and 16-bit integers to Int64, sums Boolean values into UInt32, uses Int64
+for Null, and otherwise retains the input width. `mean()` preserves floating-point
+widths, uses Float64 for integers and Booleans, and yields null when there
+are no non-null values. `count()` counts non-null values and returns UInt32.
+Piko sums integer values exactly before dividing for the mean. Large integers
 that nearly cancel can therefore give a different result from Polars.
 
 ### `Expr.min() → Expr` and `Expr.max() → Expr`
@@ -1185,8 +1225,8 @@ and NaN elements after numbers.
 
 ### `Expr.median() → Expr` and `Expr.quantile(quantile, interpolation="nearest") → Expr`
 
-Compute the median or quantile of numeric or Boolean values, returning a
-Float64 result. Nulls are skipped and empty or all-null inputs return null.
+Compute the median or quantile of numeric or Boolean values. Floating-point
+inputs retain their width. Integer and Boolean inputs produce Float64. Nulls are skipped and empty or all-null inputs return null.
 An expression with type Null retains that type. NaNs sort after numeric
 values and can be part of the result. The median uses linear interpolation
 at 0.5.
@@ -1209,7 +1249,7 @@ group or the entire frame. Both use a divisor of `N - ddof`, where `N` counts
 non-null values. Use `ddof=1` for the sample calculation or `ddof=0` for the
 population calculation. The accepted integer range is 0 through 255.
 
-The result is Float64, except that an input of type Null retains that type.
+Floating-point and Null inputs retain their type. Other inputs produce Float64.
 If `N <= ddof`, the result is null. Otherwise, a NaN or infinite input
 produces NaN.
 Piko subtracts the first Int64 observation before converting differences to
@@ -1228,12 +1268,12 @@ value. An empty column or a column with no eligible value returns null.
 Count distinct values in a group or the entire frame. Null counts as one
 distinct value, NaNs compare equal to one another, and positive and negative
 zero compare equal. Lists are compared element by element using the same
-rules. An empty column returns zero. The result has type Int64.
+rules. An empty column returns zero. The result has type UInt32.
 
 ### `len() → Expr`
 
 Count all rows in a group or the entire frame, including rows with nulls. The
-result has type Int64.
+result has type UInt32.
 
 ## Series
 

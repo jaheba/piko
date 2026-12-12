@@ -12,7 +12,7 @@ from piko._frame import DataFrame, _frame
 from piko._io import _read_csv
 from piko._join import JoinHow, JoinOrder, JoinValidation
 from piko._planner import _group_predicate, _plan, _reductions
-from piko._schema import Int64, _check_int, _group_indices
+from piko._schema import _group_indices, _number
 
 
 def scan_csv(
@@ -451,12 +451,12 @@ class _Groups:
     def finish(self):
         data = self.result._columns
         for name, expr, _ in self.reductions:
+            dtype = self.result.schema[name]
             if expr._op == "mean":
                 data[name] = [
-                    total / count if count else None
+                    _number(total / count, dtype) if count else None
                     for total, count in data[name]
                 ]
-            elif expr._op == "sum" and self.result.schema[name] == Int64:
-                for total in data[name]:
-                    _check_int(total)
+            elif expr._op == "sum":
+                data[name] = [_number(total, dtype) for total in data[name]]
         return _frame(data, self.result.schema, len(self.indices))

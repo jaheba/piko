@@ -61,15 +61,17 @@ from piko._positions import (
     _stride,
 )
 from piko._schema import (
+    _FLOATS,
+    _INTEGERS,
+    _NUMBERS,
     _NUMERIC_TYPES,
     Boolean,
     Cell,
     Columns,
     Datetime,
-    Float64,
-    Int64,
     Null,
     Scalar,
+    UInt32,
     Value,
     _check_int,
     _datetime_key,
@@ -80,6 +82,7 @@ from piko._schema import (
     _input_column,
     _is_struct,
     _iter_column_rows,
+    _literal_operand,
     _name,
     _row_keys,
     _scalar_type,
@@ -101,8 +104,12 @@ from piko.selectors import all as all_columns
 
 _DISPLAY_TYPES = {
     "Boolean": "bool",
-    "Int64": "i64",
-    "Float64": "f64",
+    **{
+        dtype: dtype.replace("UInt", "u")
+        .replace("Int", "i")
+        .replace("Float", "f")
+        for dtype in _NUMBERS
+    },
     "String": "str",
     "Null": "null",
 }
@@ -209,23 +216,21 @@ class DataFrame:
         if not isinstance(other, DataFrame):
             if isinstance(other, Series):
                 values = _broadcast_arithmetic(other, self._height)
-                right_type = other.dtype
             else:
-                try:
-                    right_type = _scalar_type(other)
-                except TypeError:
-                    return NotImplemented
                 values = None
             columns: Columns = {}
             schema: dict[str, str] = {}
             for name, column in self._columns.items():
-                # Scalar iterators are consumed separately by each column.
-                operand = (
-                    values
-                    if isinstance(other, Series)
-                    else repeat(other, self._height)
-                )
                 left_type = self._schema[name]
+                if isinstance(other, Series):
+                    right_type, operand = other.dtype, values
+                else:
+                    # Each column can give the same scalar a different width.
+                    try:
+                        right_type, value = _literal_operand(other, left_type)
+                    except TypeError:
+                        return NotImplemented
+                    operand = repeat(value, self._height)
                 if reverse:
                     schema[name], columns[name] = _eager_column(
                         op, operand, right_type, column, left_type
@@ -432,7 +437,7 @@ class DataFrame:
         return self._reduce_columns("max")
 
     def _numeric_summary(self, op: str, *args: Expr | Scalar) -> DataFrame:
-        types = (Int64, Float64) if op == "quantile" else _NUMERIC_TYPES
+        types = _NUMBERS if op == "quantile" else _NUMERIC_TYPES
         if op in ("sum", "mean"):
             types = (*types, Null)
         expressions = tuple(
@@ -671,13 +676,13 @@ class DataFrame:
             raise ValueError(f"duplicate output column {name!r}")
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a non-negative integer")
-        _check_int(offset + max(0, self._height - 1))
+        _check_int(offset + max(0, self._height - 1), UInt32)
         return _frame(
             {
                 name: list(range(offset, offset + self._height)),
                 **self._columns,
             },
-            {name: Int64, **self._schema},
+            {name: UInt32, **self._schema},
             self._height,
         )
 
@@ -715,13 +720,13 @@ class DataFrame:
         """Drop rows with a floating-point NaN in any selected column."""
         names = self._columns if subset is None else self._names((subset,))
         if subset is not None and any(
-            self._schema[name] not in (Int64, Float64, Null) for name in names
+            self._schema[name] not in (*_NUMBERS, Null) for name in names
         ):
             raise TypeError("drop_nans requires numeric or Null columns")
         columns = [
             self._columns[name]
             for name in names
-            if self._schema[name] == Float64
+            if self._schema[name] in _FLOATS
         ]
         return self._take(
             [
@@ -755,8 +760,8 @@ class DataFrame:
 
         value_type = _scalar_type(value)
         types = (value_type, Null)
-        if matches_supertype and value_type in (Int64, Float64):
-            types = (Int64, Float64, Null)
+        if matches_supertype and value_type in _NUMBERS:
+            types = (*_NUMBERS, Null)
         names = [
             name for name, dtype in self._schema.items() if dtype in types
         ]
@@ -768,13 +773,13 @@ class DataFrame:
 
     def fill_nan(self, value: Scalar | Expr) -> DataFrame:
         """Replace NaNs in floating-point columns and preserve nulls."""
-        if Float64 not in self._schema.values():
+        if not any(dtype in _FLOATS for dtype in self._schema.values()):
             return _frame(self._columns, self._schema, self._height)
         return self.with_columns(
             [
                 _column(name).fill_nan(value)
                 for name, dtype in self._schema.items()
-                if dtype == Float64
+                if dtype in _FLOATS
             ]
         )
 
@@ -1266,8 +1271,7 @@ class DataFrame:
             raise TypeError("as-of key types must match")
         if left_type not in (
             "Null",
-            "Int64",
-            "Float64",
+            *_NUMBERS,
             "Date",
             "Datetime",
             "Duration",
@@ -1351,9 +1355,9 @@ class DataFrame:
         if not isinstance(maintain_order, bool):
             raise TypeError("maintain_order must be a bool")
         dtype = self._schema[time_column]
-        if dtype not in ("Date", "Datetime", "Int64"):
+        if dtype not in ("Date", "Datetime", *_INTEGERS):
             raise TypeError(
-                "upsample requires a Date, Datetime, or Int64 index"
+                "upsample requires a Date, Datetime, or integer index"
             )
         interval = _time._window_interval(
             every, dtype, positive=True, stride=True
@@ -1445,9 +1449,9 @@ class DataFrame:
             raise ValueError("window index must select exactly one column")
         index_name = _output_name(index[0])
         dtype, axis = self._key_values(index[0])
-        if dtype not in ("Date", "Datetime", "Int64"):
+        if dtype not in ("Date", "Datetime", *_INTEGERS):
             raise TypeError(
-                "window index must have type Date, Datetime, or Int64"
+                "window index must have type Date, Datetime, or integer"
             )
         windows = plan(dtype)
         keys = (
@@ -1500,7 +1504,7 @@ class DataFrame:
                 for name, (_, column) in zip(names, key_data):
                     data[name].append(column[partition[0]])
                 data[index_name].append(
-                    _check_int(label) if dtype == "Int64" else label
+                    _check_int(label, dtype) if dtype in _INTEGERS else label
                 )
                 if include_boundaries:
                     if dtype == "Date":
@@ -1508,8 +1512,11 @@ class DataFrame:
                             _time._midnight(lower),
                             _time._midnight(upper),
                         )
-                    elif dtype == "Int64":
-                        lower, upper = _check_int(lower), _check_int(upper)
+                    elif dtype in _INTEGERS:
+                        lower, upper = (
+                            _check_int(lower, dtype),
+                            _check_int(upper, dtype),
+                        )
                     data[boundaries[0]].append(lower)
                     data[boundaries[1]].append(upper)
             offset += len(partition)
@@ -1554,7 +1561,7 @@ class DataFrame:
             dtype, indices, _ = evaluate(
                 keys[0], self._columns, self._schema, self._height
             )
-            if dtype != Int64:
+            if dtype not in _INTEGERS:
                 raise TypeError("gather requires integer indices")
         elif isinstance(indices, Series):
             indices = indices._gather_indices()
@@ -1661,7 +1668,7 @@ class DataFrame:
             return self.get_column(key)
         if isinstance(key, Series):
             # Only integer Series select rows, even for empty or all-null inputs.
-            if key.dtype == Int64:
+            if key.dtype in _INTEGERS:
                 return self.gather(key)
             return self._take_columns(self._column_names(key))
         if (

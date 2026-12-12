@@ -1191,3 +1191,54 @@ def test_concat_list_and_dynamic_list_access_match_polars(piko, polars):
         ).rows()
 
     assert collect(piko) == collect(polars)
+
+
+def test_numeric_promotion_matrix(piko, polars):
+    names = (
+        "Int8",
+        "Int16",
+        "Int32",
+        "Int64",
+        "Int128",
+        "UInt8",
+        "UInt16",
+        "UInt32",
+        "UInt64",
+        "UInt128",
+        "Float16",
+        "Float32",
+        "Float64",
+    )
+
+    def project(api):
+        frame = api.DataFrame(
+            {name: [1, None, 3] for name in names},
+            schema={name: getattr(api, name) for name in names},
+        )
+        result = frame.select(
+            [
+                (api.col(a) + api.col(b)).alias(a + b)
+                for a in names
+                for b in names
+            ]
+        )
+        return [str(dtype) for dtype in result.dtypes], result.rows()
+
+    assert project(piko) == project(polars)
+
+
+def test_numeric_relaxed_concat_and_casts(piko, polars):
+    def combine(api):
+        left = api.DataFrame(
+            {"n": [1], "f": [1.25]}, schema={"n": api.UInt32, "f": api.Float32}
+        )
+        right = api.DataFrame(
+            {"n": [-1], "f": [1]}, schema={"n": api.Int16, "f": api.Int16}
+        )
+        result = api.concat([left, right], how="vertical_relaxed")
+        result = result.with_columns(
+            u=api.col("n").cast(api.UInt64, strict=False)
+        )
+        return [str(t) for t in result.dtypes], result.rows()
+
+    assert combine(piko) == combine(polars)

@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from itertools import repeat, zip_longest
-from math import isnan
+from math import copysign, frexp, isfinite, isnan, ldexp
 from typing import cast
 
 # Monty supports assignment-style aliases.
@@ -17,7 +17,18 @@ _KeyScalar = Scalar | tuple[()]
 _CellKey = Scalar | tuple
 
 Boolean = "Boolean"
+Int8 = "Int8"
+Int16 = "Int16"
+Int32 = "Int32"
 Int64 = "Int64"
+Int128 = "Int128"
+UInt8 = "UInt8"
+UInt16 = "UInt16"
+UInt32 = "UInt32"
+UInt64 = "UInt64"
+UInt128 = "UInt128"
+Float16 = "Float16"
+Float32 = "Float32"
 Float64 = "Float64"
 String = "String"
 Null = "Null"
@@ -25,12 +36,24 @@ Date = "Date"
 Datetime = "Datetime"
 Duration = "Duration"
 
-_DIRECT_KEY_TYPES = (Boolean, Int64, String, Null, Date, Duration)
-_DTYPES = (Boolean, Int64, Float64, String, Null, Date, Datetime, Duration)
-_TEXT_TYPES = (Boolean, Int64, Float64, String, Date, Datetime, Null)
+_SIGNED = (Int8, Int16, Int32, Int64, Int128)
+_UNSIGNED = (UInt8, UInt16, UInt32, UInt64, UInt128)
+_INTEGERS = _SIGNED + _UNSIGNED
+_FLOATS = (Float16, Float32, Float64)
+_NUMBERS = _INTEGERS + _FLOATS
+_NUMERIC_TYPES = (Boolean, *_NUMBERS)
+_WIDTHS = (8, 16, 32, 64, 128)
+_BOUNDS = {}
+for _width, _signed, _unsigned in zip(_WIDTHS, _SIGNED, _UNSIGNED):
+    _half = 1 << (_width - 1)
+    _BOUNDS[_signed] = (-_half, _half - 1)
+    _BOUNDS[_unsigned] = (0, (1 << _width) - 1)
+
+_DIRECT_KEY_TYPES = (Boolean, *_INTEGERS, String, Null, Date, Duration)
+_DTYPES = (*_NUMERIC_TYPES, String, Null, Date, Datetime, Duration)
+_TEXT_TYPES = (*_NUMERIC_TYPES, String, Date, Datetime, Null)
 _ListOrderKey = tuple[tuple[int, Scalar | tuple], ...]
-_INT64_MIN = -(2**63)
-_INT64_MAX = 2**63 - 1
+_INT64_MIN, _INT64_MAX = _BOUNDS[Int64]
 
 
 def _is_list(dtype: str) -> bool:
@@ -246,11 +269,118 @@ def _name(value: object) -> str:
     return value
 
 
-def _check_int(value: int) -> int:
-    """Return an integer that fits in signed 64 bits or raise OverflowError."""
-    if not _INT64_MIN <= value <= _INT64_MAX:
-        raise OverflowError("Piko integers must fit in signed 64 bits")
+def _check_int(value: int, dtype: str = Int64) -> int:
+    lower, upper = _BOUNDS[dtype]
+    if not lower <= value <= upper:
+        sign = "unsigned" if lower == 0 else "signed"
+        width = dtype.split("Int")[1]
+        raise OverflowError(f"Piko integers must fit in {sign} {width} bits")
     return value
+
+
+def _float_value(value, dtype):
+    number = float(value)
+    if dtype == Float64 or not isfinite(number) or number == 0:
+        return number
+
+    # Monty lacks struct. Round in units of the target format's last bit,
+    # keeping the spacing fixed below the smallest normal exponent.
+    precision, limit = (11, 16) if dtype == Float16 else (24, 128)
+    exponent = frexp(number)[1]
+    if exponent > limit:
+        return copysign(float("inf"), number)
+    # frexp uses a mantissa in [0.5, 1), one exponent above IEEE.
+    shift = precision - max(exponent, 3 - limit)
+    rounded = round(ldexp(abs(number), shift))
+    if exponent == limit and rounded == 1 << precision:
+        return copysign(float("inf"), number)
+    return copysign(ldexp(float(rounded), -shift), number)
+
+
+def _number(value, dtype):
+    if dtype in _FLOATS:
+        return _float_value(value, dtype)
+    return _check_int(int(value), dtype)
+
+
+def _sum_type(dtype):
+    if dtype == Boolean:
+        return UInt32
+    if dtype in (Int8, Int16, UInt8, UInt16, Null):
+        return Int64
+    return dtype
+
+
+def _float_type(dtype):
+    return dtype if dtype in _FLOATS else Float64
+
+
+def _integer_literal(value):
+    # Polars uses Int32 for ordinary literal expressions, Int64 for columns.
+    for dtype in (Int32, Int64, UInt64, Int128, UInt128):
+        lower, upper = _BOUNDS[dtype]
+        if lower <= value <= upper:
+            return dtype
+    raise OverflowError("integer literal exceeds 128 bits")
+
+
+def _literal_type(value, other=None):
+    if type(value) is int:
+        if other in _INTEGERS:
+            # Prefer the same signedness so a small positive scalar does
+            # not force an unsigned column into a wider signed result.
+            candidates = (
+                _UNSIGNED if other in _UNSIGNED and value >= 0 else _SIGNED
+            )
+            for dtype in candidates:
+                lower, upper = _BOUNDS[dtype]
+                if lower <= value <= upper:
+                    return dtype
+            return _integer_literal(value)
+        if other in _FLOATS:
+            return other
+        return _integer_literal(value)
+    if type(value) is float and other in _FLOATS:
+        return other
+    return _scalar_type(value)
+
+
+def _literal_operand(value, other):
+    """Adapt an untyped scalar to the column, including float comparisons."""
+    dtype = _literal_type(value, other)
+    if dtype in (Float16, Float32):
+        value = _float_value(value, dtype)
+    return dtype, value
+
+
+def _numeric_supertype(left, right):
+    if left == right or right == Boolean:
+        return left
+    if left == Boolean:
+        return right
+    if left in _FLOATS or right in _FLOATS:
+        # Float16 and Float32 represent every 8- and 16-bit integer,
+        # respectively. Larger integer operands promote to Float64.
+        if right in _FLOATS:
+            left, right = right, left
+        if right in _FLOATS:
+            return _FLOATS[max(_FLOATS.index(left), _FLOATS.index(right))]
+        if right in (Int8, UInt8):
+            return left
+        if right in (Int16, UInt16) and left != Float64:
+            return Float32
+        return Float64
+
+    if left in _UNSIGNED and right in _UNSIGNED:
+        return _UNSIGNED[max(_UNSIGNED.index(left), _UNSIGNED.index(right))]
+    if left in _UNSIGNED:
+        left, right = right, left
+    if right in _SIGNED:
+        return _SIGNED[max(_SIGNED.index(left), _SIGNED.index(right))]
+    # Mixed signs need one more bit for the unsigned operand. Polars
+    # caps the common width at Int128 even when one side is UInt128.
+    index = max(_SIGNED.index(left), _UNSIGNED.index(right) + 1)
+    return _SIGNED[min(index, len(_SIGNED) - 1)]
 
 
 def _scalar_type(value: object) -> str:
@@ -260,8 +390,9 @@ def _scalar_type(value: object) -> str:
     if type(value) is bool:
         return Boolean
     if type(value) is int:
-        _check_int(value)
-        return Int64
+        if _INT64_MIN <= value <= _INT64_MAX:
+            return Int64
+        return _integer_literal(value)
     if type(value) is float:
         return Float64
     if type(value) is str:
@@ -275,6 +406,26 @@ def _scalar_type(value: object) -> str:
     raise TypeError(
         "expected a bool, int, float, str, or None, or a temporal value"
     )
+
+
+def _wide_integer_type(name, values):
+    # Revisit the column only when an integer exceeds Int64. Its sign can
+    # rule out an unsigned type even if the first wide value was positive.
+    low = high = 0
+    for value in values:
+        if value is None:
+            continue
+        if type(value) is not int:
+            _scalar_type(value)
+            raise ValueError(f"column {name!r} contains mixed types")
+        low = min(low, value)
+        high = max(high, value)
+
+    for dtype in (UInt64, Int128, UInt128):
+        lower, upper = _BOUNDS[dtype]
+        if lower <= low and high <= upper:
+            return dtype
+    raise OverflowError(f"column {name!r} has no common 128-bit integer type")
 
 
 def _column_type(
@@ -291,11 +442,13 @@ def _column_type(
     dtype = _scalar_type(first)
     expected_type = type(first)
     if expected_type is int:
+        if dtype != Int64:
+            return _wide_integer_type(name, values)
         # Only integer columns need a range check on each matching value.
         for value in remaining:
             if type(value) is int:
                 if not _INT64_MIN <= value <= _INT64_MAX:
-                    _check_int(value)
+                    return _wide_integer_type(name, values)
             elif value is not None:
                 break
         else:
@@ -307,7 +460,7 @@ def _column_type(
         else:
             return dtype
 
-    # Preserve unsupported-type and overflow errors before reporting mixed types.
+    # Preserve unsupported-type errors before reporting mixed types.
     _scalar_type(value)
     raise ValueError(f"column {name!r} contains mixed types")
 
@@ -320,11 +473,24 @@ def _input_column(
     promote_numeric: bool = False,
 ) -> tuple[str, list[Cell]]:
     """Infer or validate the dtype and copy the column into frame storage."""
-    if isinstance(values, range) and values and declared in (None, Int64):
-        # Every range element lies between the two endpoints, even for negative steps.
-        _check_int(values[0])
-        _check_int(values[-1])
-        return Int64, list(values)
+    if (
+        isinstance(values, range)
+        and values
+        and (declared is None or declared in _INTEGERS)
+    ):
+        # Both endpoints bound the range, including for descending steps.
+        first, last = values[0], values[-1]
+        if declared is not None:
+            _check_int(first, declared)
+            _check_int(last, declared)
+        elif (
+            _INT64_MIN <= first <= _INT64_MAX
+            and _INT64_MIN <= last <= _INT64_MAX
+        ):
+            declared = Int64
+        else:
+            declared = _wide_integer_type(name, (first, last))
+        return declared, list(values)
     first = None
     for value in values:
         if value is not None:
@@ -410,20 +576,20 @@ def _input_column(
             for i, value in enumerate(values)
         ]
 
-    if promote_numeric and declared in (Int64, Float64):
-        # A numeric schema can widen Python values without parsing strings
-        # or truncating floats to integers.
-        allowed = (bool, int, float) if declared == Float64 else (bool, int)
+    if declared in _NUMBERS:
+        # from_dicts requires exact Python types. Frame schemas also allow
+        # booleans as numbers and integer inputs for floating-point columns.
+        allowed = (float,) if declared in _FLOATS else (int,)
+        if promote_numeric:
+            allowed = (
+                (bool, int, float) if declared in _FLOATS else (bool, int)
+            )
         cells = []
         for value in values:
             if value is None:
                 cells.append(None)
             elif type(value) in allowed:
-                cells.append(
-                    float(value)
-                    if declared == Float64
-                    else _check_int(int(value))
-                )
+                cells.append(_number(value, declared))
             else:
                 raise TypeError(f"column {name!r} expected {declared}")
         return declared, cells
@@ -437,18 +603,13 @@ def _input_column(
     return declared if declared is not None else dtype, list(scalars)
 
 
-_NUMERIC_TYPES = (Boolean, Int64, Float64)
-
-
 def _relaxed_type(left: str, right: str, *, widen_scalars=False) -> str | None:
     if left == right or right == Null:
         return left
     if left == Null:
         return right
     if left in _NUMERIC_TYPES and right in _NUMERIC_TYPES:
-        return _NUMERIC_TYPES[
-            max(_NUMERIC_TYPES.index(left), _NUMERIC_TYPES.index(right))
-        ]
+        return _numeric_supertype(left, right)
     if widen_scalars:
         if (
             String in (left, right)
@@ -512,10 +673,8 @@ def _promote_cell(value: Cell, dtype: str) -> Cell:
             name: _promote_cell(value.get(name), field)
             for name, field in _struct_fields(dtype).items()
         }
-    if dtype == Float64:
-        return float(value)
-    if dtype == Int64:
-        return int(value)
+    if dtype in _NUMBERS:
+        return _number(value, dtype)
     if (
         dtype == Datetime
         and isinstance(value, date)

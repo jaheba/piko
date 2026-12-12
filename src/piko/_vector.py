@@ -33,11 +33,15 @@ from piko._order import (
 )
 from piko._positions import _gather_positions, _gather_values
 from piko._schema import (
+    _FLOATS,
+    _INTEGERS,
+    _NUMBERS,
     _check_int,
     _column_keys,
     _group_rows,
     _is_list,
     _list_contains,
+    _literal_operand,
     _validate_filter_dtype,
 )
 from piko._stats import _column_distinct_mask, _value_counts
@@ -309,7 +313,11 @@ def _list_eval(
 
 
 def _membership_types(value, other):
-    if value == other or "Null" in (value, other):
+    if (
+        value == other
+        or "Null" in (value, other)
+        or (value in _NUMBERS and other in _NUMBERS)
+    ):
         return True
     return (
         _is_list(value)
@@ -409,11 +417,11 @@ def evaluate(
                         [len(set(_column_keys(schema[name], values)))],
                         True,
                     )
-                if schema[name] in ("Int64", "Boolean"):
+                if schema[name] in (*_INTEGERS, "Boolean"):
                     # Zeros and nulls both contribute nothing to an integer total.
                     total = sum(filter(None, values))
                     if op == "sum":
-                        return dtype, [_check_int(total)], True
+                        return dtype, [_check_int(total, dtype)], True
                     count = height - values.count(None)
                     return dtype, [total / count if count else None], True
             return dtype, [read(columns, range(height))], True
@@ -477,6 +485,13 @@ def evaluate(
             column, lag, literal = source._args
             dtype, values, _ = evaluate(column, columns, schema, height)
             fill_type, fills, _ = evaluate(literal, columns, schema, height)
+            if (
+                len(literal._args) == 1
+                and fill_type in _NUMBERS
+                and dtype in _NUMBERS
+            ):
+                fill_type, fill = _literal_operand(fills[0], dtype)
+                fills = [fill]
             history = {} if shift_history is None else shift_history
             return (
                 *_grouped_lag(
@@ -544,11 +559,34 @@ def evaluate(
         )
         for child in children
     ]
+    if op in ("shift", "fill_null", "fill_nan", "when", "coalesce"):
+        # A scalar fill or branch can use the width of the data column.
+        start = 1 if op == "when" else 0
+        for i in range(start, len(children)):
+            if children[i]._op != "lit" and operands[i][0] in _NUMBERS:
+                target = operands[i][0]
+                break
+        else:
+            target = None
+
+        if target is not None:
+            for i in range(start, len(children)):
+                child = children[i]
+                if (
+                    child._op == "lit"
+                    and len(child._args) == 1
+                    and operands[i][0] in _NUMBERS
+                ):
+                    value = child._args[0]
+                    inferred, value = _literal_operand(value, target)
+                    values = [] if schema_only else [value]
+                    operands[i] = (inferred, values, True)
+
     if op in ("drop_nulls", "drop_nans"):
         dtype, values, _ = operands[0]
         if op == "drop_nulls":
             values = [value for value in values if value is not None]
-        elif dtype == "Float64":
+        elif dtype in _FLOATS:
             values = [
                 value for value in values if value is None or not isnan(value)
             ]
@@ -556,7 +594,7 @@ def evaluate(
     if op in _EXTREME:
         dtype, values, _ = operands[0]
         size_type, sizes, scalar = operands[1]
-        if size_type != "Int64" or not scalar:
+        if size_type not in _INTEGERS or not scalar:
             raise TypeError("top_k and bottom_k require a scalar integer k")
         if schema_only:
             return dtype, [], False
@@ -582,7 +620,7 @@ def evaluate(
         scalar = op == "get"
         if isinstance(indices, Expr):
             index_type, indices, one_index = operands[1]
-            if index_type != "Int64":
+            if index_type not in _INTEGERS:
                 raise TypeError("gather requires integer indices")
             if scalar and not one_index:
                 raise ValueError("get requires a scalar index expression")
@@ -702,6 +740,8 @@ def evaluate(
             if not operands[i][2]:
                 raise ValueError("quantile requires a scalar fraction")
             normalized.append(lit(None if schema_only else operands[i][1][0]))
+        elif arg._op == "lit" and op not in _REDUCTIONS:
+            normalized.append(arg)
         else:
             normalized.append(_column(name))
         i += 1

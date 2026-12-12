@@ -6,8 +6,8 @@ from itertools import zip_longest
 from piko._schema import (
     Boolean,
     Float64,
-    Int64,
     Struct,
+    UInt32,
     _column_keys,
 )
 
@@ -39,7 +39,9 @@ def _value_counts(name, dtype, values, sort, count_name, normalize):
         raise ValueError(
             f"value_counts would produce duplicate field {name!r}"
         )
-    output = Struct({name: dtype, count_name: Float64 if normalize else Int64})
+    output = Struct(
+        {name: dtype, count_name: Float64 if normalize else UInt32}
+    )
     keys = _column_keys(dtype, values)
     representatives = {}
     if keys is values:

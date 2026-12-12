@@ -4,6 +4,8 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 
+from piko._schema import _INTEGERS
+
 _DAY = 86_400_000_000
 _EPOCH = date(1970, 1, 1)
 _UTC = timezone.utc  # noqa: UP017 - Monty 1.7 lacks datetime.UTC.
@@ -217,7 +219,7 @@ class _Interval:
     def validate(self, dtype: str, *, positive=False, stride=False):
         if positive and max(self.months, self.micros, self.indices) <= 0:
             raise ValueError("window duration must be positive")
-        if dtype == "Int64":
+        if dtype in _INTEGERS:
             if self.units != {"index"}:
                 raise ValueError(
                     "integer window indices require an interval such as '2i'"
@@ -314,7 +316,7 @@ def _dynamic_plan(dtype, every, period, offset, closed, label, start_by):
         else _window_interval(period, dtype, positive=True)
     )
     offset = (
-        _window_interval("0i" if dtype == "Int64" else "0us", dtype)
+        _window_interval("0i" if dtype in _INTEGERS else "0us", dtype)
         if offset is None
         else _window_interval(offset, dtype)
     )

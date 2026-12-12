@@ -8,21 +8,27 @@ from typing import Callable, cast  # noqa: UP035
 
 from piko._expr import _ROLLING
 from piko._schema import (
+    _FLOATS,
+    _INTEGERS,
+    _NUMBERS,
     _NUMERIC_TYPES,
     Cell,
-    Float64,
     _check_int,
     _column_keys,
     _datetime_key,
     _direct_datetime_order,
     _enumerate_rows,
+    _float_type,
+    _float_value,
     _is_list,
     _is_struct,
     _ListOrderKey,
+    _number,
     _order_key,
     _promote_cell,
     _relaxed_type,
     _row_keys,
+    _sum_type,
 )
 from piko._time import _UTC, _temporal_number
 
@@ -67,7 +73,7 @@ def _sort_passes(sort_keys, descending, nulls_last):
     # Inspect nullability once even when many partitions share the sort keys.
     for i in reversed(range(len(sort_keys))):
         dtype, values = sort_keys[i]
-        floats = dtype == Float64
+        floats = dtype in _FLOATS
         partition_values = values if floats or None in values else None
         passes.append(
             (
@@ -183,7 +189,7 @@ def _fill_strategy(dtype, values, strategy, limit):
             )
     else:
         if (_is_list(dtype) or _is_struct(dtype)) or (
-            strategy == "mean" and dtype not in ("Int64", "Float64", "Null")
+            strategy == "mean" and dtype not in (*_NUMBERS, "Null")
         ):
             raise TypeError(
                 f"fill_null strategy {strategy!r} does not accept {dtype}"
@@ -193,13 +199,13 @@ def _fill_strategy(dtype, values, strategy, limit):
         fill = None
         if present:
             if strategy == "mean":
-                if dtype == "Int64":
+                if dtype in _INTEGERS:
                     total = sum(present)
                     fill = (abs(total) // len(present)) * (
                         -1 if total < 0 else 1
                     )
                 else:
-                    fill = sum(present) / len(present)
+                    fill = _float_value(sum(present) / len(present), dtype)
             else:
                 ordered = [
                     v
@@ -217,7 +223,14 @@ def _changes(expr, dtype, values, offsets, *, schema_only):
     op, args = expr._op, expr._args
     difference = op == "diff"
     if difference:
-        output = _binary_type("sub", dtype, dtype)
+        # Unsigned counter differences can be negative. Polars uses
+        # Int64 for both UInt32 and UInt64 and retains UInt128.
+        output = {
+            "UInt8": "Int16",
+            "UInt16": "Int32",
+            "UInt32": "Int64",
+            "UInt64": "Int64",
+        }.get(dtype, _binary_type("sub", dtype, dtype))
     else:
         if dtype not in (
             *_NUMERIC_TYPES,
@@ -227,7 +240,7 @@ def _changes(expr, dtype, values, offsets, *, schema_only):
             "Duration",
         ):
             raise TypeError(f"pct_change does not accept {dtype}")
-        output = "Float64"
+        output = _float_type(dtype)
     if schema_only:
         return output, []
     if len(offsets) != 1:
@@ -264,7 +277,7 @@ def _changes(expr, dtype, values, offsets, *, schema_only):
     return output, result
 
 
-def _rolling_integer_total(values, window, minimum, offset, mean):
+def _rolling_integer_total(values, window, minimum, offset, mean, output):
     # Exact integer totals allow values to leave the window without rounding.
     # Seed the right half of the first centered window before sliding.
     total = count = 0
@@ -289,7 +302,7 @@ def _rolling_integer_total(values, window, minimum, offset, mean):
         elif mean:
             result.append(total / count)
         else:
-            result.append(_check_int(total))
+            result.append(_check_int(total, output))
     return result
 
 
@@ -348,7 +361,7 @@ def _rolling_extremum(values, dtype, window, minimum, offset, smallest):
             value = values[added]
             if value is not None:
                 count += 1
-                if dtype == "Float64" and isnan(value):
+                if dtype in _FLOATS and isnan(value):
                     last_nan = added
                 else:
                     while candidates:
@@ -479,9 +492,11 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
         valid_types += ("Date", "Datetime", "Duration")
     if dtype not in valid_types:
         raise TypeError(f"{op} does not accept {dtype}")
-    output = "Float64" if op in ("rolling_mean", "rolling_std") else dtype
-    if op == "rolling_sum" and dtype == "Boolean":
-        output = "Int64"
+    output = (
+        _float_type(dtype) if op in ("rolling_mean", "rolling_std") else dtype
+    )
+    if op == "rolling_sum" and dtype != "Null":
+        output = _sum_type(dtype)
     if dtype == "Null":
         return output, [None] * len(values)
     # In a centered even window, the extra row is on the preceding side.
@@ -492,17 +507,27 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
         return output, _rolling_extremum(
             values, dtype, window, minimum, offset, op == "rolling_min"
         )
-    if dtype in ("Int64", "Boolean") and op in ("rolling_sum", "rolling_mean"):
+    if dtype in (*_INTEGERS, "Boolean") and op in (
+        "rolling_sum",
+        "rolling_mean",
+    ):
         return output, _rolling_integer_total(
-            values, window, minimum, offset, op == "rolling_mean"
+            values, window, minimum, offset, op == "rolling_mean", output
         )
 
     if op == "rolling_std":
-        return output, _rolling_std(values, window, minimum, offset, ddof)
-    if not extrema:
-        return output, _rolling_float_total(
+        totals = _rolling_std(values, window, minimum, offset, ddof)
+    elif not extrema:
+        totals = _rolling_float_total(
             values, window, minimum, offset, op == "rolling_mean"
         )
+
+    if not extrema:
+        if output in ("Float16", "Float32"):
+            totals = [
+                None if v is None else _float_value(v, output) for v in totals
+            ]
+        return output, totals
 
     choose = min if op == "rolling_min" else max
     result = []
@@ -586,7 +611,7 @@ def _ordered(expr, operands, arrays):
             list(range(len(values))), [(dtype, values)], args[1], args[2]
         )
         return (
-            ("Int64", rows)
+            ("UInt32", rows)
             if op == "arg_sort"
             else (
                 dtype,
@@ -623,7 +648,7 @@ def _ordered(expr, operands, arrays):
         if method not in ("average", "min", "max", "ordinal", "dense"):
             raise ValueError(f"unsupported rank method {method!r}")
         order = [i for i in range(len(values)) if values[i] is not None]
-        if dtype == Float64:
+        if dtype in _FLOATS:
             # Sort NaNs separately so they tie above every other number.
             order = _sort_indices(order, [(dtype, values)], descending)
         else:
@@ -632,7 +657,7 @@ def _ordered(expr, operands, arrays):
         if method == "ordinal":
             for i, row in _enumerate_rows(order, len(order)):
                 result[row] = i + 1
-            return "Int64", result
+            return "UInt32", result
 
         # Visit each normalized key once. Assign one rank to the whole tie.
         ordered_values = map(_row_value(values), order)
@@ -648,13 +673,14 @@ def _ordered(expr, operands, arrays):
                     result[order[i]] = rank
                 start = end
             previous = key
-        return ("Float64" if method == "average" else "Int64"), result
-    if dtype not in ("Int64", "Float64", "Null", "Boolean"):
+        return ("Float64" if method == "average" else "UInt32"), result
+    if dtype not in (*_NUMERIC_TYPES, "Null"):
         raise TypeError(f"{op} requires numeric values")
+    output = _sum_type(dtype) if dtype != "Null" else dtype
     total = 0
     result = [None] * len(values)
     for i in reversed(range(len(values))) if args[1] else range(len(values)):
         if values[i] is not None:
-            total += values[i]
-            result[i] = _check_int(total) if isinstance(total, int) else total
-    return ("Int64" if dtype == "Boolean" else dtype), result
+            total = _number(total + values[i], output)
+            result[i] = total
+    return output, result

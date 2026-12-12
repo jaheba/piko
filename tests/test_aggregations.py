@@ -393,10 +393,10 @@ def test_n_unique_counts_literal_on_empty_frame_and_zero_for_empty_column(pk):
     assert grouped.rows() == []
 
 
-def test_n_unique_uses_signed_count_dtype(piko):
-    frame = piko.DataFrame({"value": [1, 1, None]})
-    result = frame.select(piko.col("value").n_unique())
-    assert result.schema == {"value": piko.Int64}
+def test_n_unique_uses_index_dtype(pk):
+    frame = pk.DataFrame({"value": [1, 1, None]})
+    result = frame.select(pk.col("value").n_unique())
+    assert result.schema == {"value": pk.UInt32}
 
 
 def test_median_and_quantile_interpolations_skip_nulls(pk):
@@ -1265,3 +1265,32 @@ def test_duplicate_rolling_timestamps_share_scalar_and_list_results(pk):
         ("b", 1, 15.0, [10, 20]),
         ("b", 1, 15.0, [10, 20]),
     ]
+
+
+def test_numeric_reduction_widths(pk):
+    for dtype, total, mean in (
+        (pk.UInt8, pk.Int64, pk.Float64),
+        (pk.Int16, pk.Int64, pk.Float64),
+        (pk.UInt32, pk.UInt32, pk.Float64),
+        (pk.UInt64, pk.UInt64, pk.Float64),
+        (pk.Int128, pk.Int128, pk.Float64),
+        (pk.Float16, pk.Float16, pk.Float16),
+        (pk.Float32, pk.Float32, pk.Float32),
+    ):
+        frame = pk.DataFrame(
+            {"g": ["a"] * 3, "x": [1, None, 3]}, schema_overrides={"x": dtype}
+        )
+        x = pk.col("x")
+        expressions = [
+            x.sum(),
+            x.mean().alias("mean"),
+            x.count().alias("count"),
+            pk.len(),
+        ]
+        result = frame.select(expressions)
+        assert result.dtypes == [total, mean, pk.UInt32, pk.UInt32]
+        assert result.rows() == [(4, 2.0, 2, 3)]
+        assert frame.head(0).select(expressions).schema == result.schema
+        grouped = frame.group_by("g").agg(expressions)
+        assert grouped.dtypes == [pk.String, *result.dtypes]
+        assert grouped.rows() == [("a", 4, 2.0, 2, 3)]

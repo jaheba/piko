@@ -8,6 +8,9 @@ from math import isnan
 from piko._expr import _HORIZONTAL, _output_name
 from piko._schema import (
     _DTYPES,
+    _FLOATS,
+    _INTEGERS,
+    _NUMBERS,
     _NUMERIC_TYPES,
     _TEXT_TYPES,
     Struct,
@@ -15,13 +18,16 @@ from piko._schema import (
     _check_int,
     _common,
     _datetime_key,
+    _float_type,
     _is_list,
     _is_struct,
     _list_contains,
+    _number,
     _order_key,
     _promote_cell,
     _scalar_type,
     _struct_fields,
+    _sum_type,
     _text_value,
     _valid_dtype,
 )
@@ -65,17 +71,15 @@ def _cast_value(value, dtype, *, strict):
     if isinstance(value, (list, tuple, dict)):
         raise TypeError(f"cannot cast nested value to {dtype}")
     source = _scalar_type(value)
-    if source in _TEMPORAL and dtype in ("Int64", "Float64"):
+    if source in _TEMPORAL and dtype in _NUMBERS:
         number = _temporal_number(value, source)
-        return _check_int(number) if dtype == "Int64" else float(number)
+        return _number(number, dtype)
     if source in _NUMERIC_TYPES and dtype in _TEMPORAL:
         return _from_temporal_number(_check_int(int(value)), dtype)
     if dtype == "String":
         return str(value).lower() if isinstance(value, bool) else str(value)
-    if dtype == "Int64":
-        return _check_int(int(value))
-    if dtype == "Float64":
-        return float(value)
+    if dtype in _NUMBERS:
+        return _number(value, dtype)
     if dtype == "Boolean":
         if isinstance(value, str):
             raise ValueError("cannot cast String to Boolean")
@@ -192,7 +196,7 @@ def _horizontal_extreme(op, types, arrays):
     result = []
     for row in zip_longest(*arrays):
         observed = [value for value in row if value is not None]
-        if output == "Float64":
+        if output in _FLOATS:
             # Keep NaN only when no ordered value is available.
             observed = [
                 value for value in observed if not isnan(value)
@@ -229,7 +233,7 @@ def _horizontal_values(op, types, arrays, options):
             raise TypeError(
                 "mean_horizontal requires numeric or Boolean values"
             )
-        output = "Float64"
+        output = _float_type(_common(types))
     elif "String" in types and all(
         dtype in (*numeric, "String") for dtype in types
     ):
@@ -244,8 +248,8 @@ def _horizontal_values(op, types, arrays, options):
                 "sum_horizontal requires numeric, Boolean, String, or Duration values"
             )
         output = _common(types)
-        if output == "Boolean":
-            output = "Int64"
+        if output in _NUMERIC_TYPES:
+            output = _sum_type(output)
 
     result = []
     for row in zip_longest(*arrays):
@@ -254,7 +258,11 @@ def _horizontal_values(op, types, arrays, options):
         else:
             observed = [value for value in row if value is not None]
             if op == "mean_horizontal":
-                value = sum(observed) / len(observed) if observed else None
+                value = (
+                    _number(sum(observed) / len(observed), output)
+                    if observed
+                    else None
+                )
             elif output == "String":
                 value = "".join(_cast(value, output) for value in observed)
             elif output == "Duration":
@@ -317,7 +325,11 @@ def _list_transform(op, types, arrays, option):
     inner = dtype[5:-1]
     if op == "list_contains":
         operand = types[1]
-        if inner != operand and "Null" not in (inner, operand):
+        if (
+            inner != operand
+            and "Null" not in (inner, operand)
+            and not (inner in _NUMBERS and operand in _NUMBERS)
+        ):
             raise TypeError(
                 f"list.contains cannot check {operand} values in {dtype}"
             )
@@ -328,7 +340,7 @@ def _list_transform(op, types, arrays, option):
             else:
                 result.append(_list_contains(inner, value, item))
         return "Boolean", result
-    if any(operand not in ("Int64", "Null") for operand in types[1:]):
+    if any(operand not in (*_INTEGERS, "Null") for operand in types[1:]):
         raise TypeError(f"{op} requires integer positions and lengths")
     if op == "list_slice":
         return dtype, [
@@ -395,7 +407,7 @@ def _elementwise(expr, operands, arrays):
     if op in ("when", "coalesce", "fill_null", "fill_nan"):
         if op == "when" and dtype not in ("Boolean", "Null"):
             raise TypeError("when requires a Boolean predicate")
-        if op == "fill_nan" and dtype not in ("Float64", "Int64", "Null"):
+        if op == "fill_nan" and dtype not in (*_NUMBERS, "Null"):
             raise TypeError("fill_nan requires a numeric expression")
         outputs = types[1:] if op == "when" else types
         if "String" in outputs and all(
@@ -435,7 +447,7 @@ def _elementwise(expr, operands, arrays):
     if op == "is_between":
         return _between(types, arrays, args[3])
     if op in ("is_nan", "round", "abs", "clip"):
-        if dtype not in ("Null", "Int64", "Float64"):
+        if dtype not in (*_NUMBERS, "Null"):
             raise TypeError(f"{op} requires numeric values")
         if op == "is_nan":
             return "Boolean", [None if v is None else isnan(v) for v in values]
@@ -450,13 +462,9 @@ def _elementwise(expr, operands, arrays):
                 result.append(_cast(v, dtype))
             return dtype, result
         if op == "round":
-            if dtype == "Int64":
-                return dtype, [
-                    None if v is None else _check_int(round(v, args[1]))
-                    for v in values
-                ]
             return dtype, [
-                None if v is None else round(v, args[1]) for v in values
+                None if v is None else _number(round(v, args[1]), dtype)
+                for v in values
             ]
         return dtype, [
             None if v is None else _cast(abs(v), dtype) for v in values
@@ -475,7 +483,7 @@ def _namespace(op, args, dtype, values):
         if dtype not in ("String", "Null"):
             raise TypeError(f"{op} requires String values")
         output = {
-            "str_len_chars": "Int64",
+            "str_len_chars": "UInt32",
             "str_contains": "Boolean",
             "str_starts_with": "Boolean",
             "str_ends_with": "Boolean",
@@ -488,16 +496,16 @@ def _namespace(op, args, dtype, values):
             raise TypeError(f"{op} requires temporal values")
         if dtype == "Date" and op in ("dt_hour", "dt_minute", "dt_second"):
             raise TypeError(f"{op} requires Datetime values")
-        output = "Date" if op == "dt_date" else "Int64"
+        output = {"dt_date": "Date", "dt_year": "Int32"}.get(op, "Int8")
     else:
         if not _is_list(dtype):
             raise TypeError(f"{op} requires list values")
-        output = "Int64" if op == "list_len" else dtype[5:-1]
+        output = "UInt32" if op == "list_len" else dtype[5:-1]
     if op == "list_sum":
-        if output not in ("Int64", "Float64", "Null", "Boolean"):
+        if output not in (*_NUMERIC_TYPES, "Null"):
             raise TypeError("list.sum requires numeric or Boolean elements")
-        if output == "Boolean":
-            output = "Int64"
+        if output != "Null":
+            output = _sum_type(output)
     result = []
     for value in values:
         if value is None:
@@ -559,7 +567,7 @@ def _namespace(op, args, dtype, values):
                 )
             else:
                 choose = min if op == "list_min" else max
-                if output == "Float64" and present:
+                if output in _FLOATS and present:
                     # NaN is the fallback only when every observed value is NaN.
                     present = [v for v in present if not isnan(v)] or present
                 item = choose(present, key=_order_key, default=None)

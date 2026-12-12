@@ -25,13 +25,19 @@ def test_column_validation_checks_values_after_dtype_is_inferred(piko):
     ]
 
     assert "signed 64 bits" in error_message(
-        OverflowError, lambda: piko.DataFrame({"id": [1, None, maximum + 1]})
+        OverflowError,
+        lambda: piko.DataFrame(
+            {"id": [1, None, maximum + 1]}, schema={"id": piko.Int64}
+        ),
     )
     assert "signed 64 bits" in error_message(
-        OverflowError, lambda: piko.DataFrame({"ids": [[1, minimum - 1]]})
+        OverflowError,
+        lambda: piko.DataFrame(
+            {"ids": [[1, minimum - 1]]}, schema={"ids": piko.List(piko.Int64)}
+        ),
     )
-    assert "signed 64 bits" in error_message(
-        OverflowError, lambda: piko.DataFrame({"id": [1.0, maximum + 1]})
+    assert "mixed types" in error_message(
+        ValueError, lambda: piko.DataFrame({"id": [1.0, maximum + 1]})
     )
     assert "mixed types" in error_message(
         ValueError, lambda: piko.DataFrame({"id": [None, 1, None, True]})
@@ -219,7 +225,10 @@ def test_range_columns_check_both_endpoints_before_materializing(piko):
     ]
     for args in ((high, high + 3), (-high, -high - 3, -1)):
         error_message(
-            OverflowError, lambda args=args: piko.Series(range(*args))
+            OverflowError,
+            lambda args=args: piko.DataFrame(
+                {"n": range(*args)}, schema={"n": piko.Int64}
+            ),
         )
 
 
@@ -2855,3 +2864,221 @@ def test_ordered_windows_sort_nullable_secondary_keys_within_partitions(pk):
         .over("group", order_by=["a", "b"], nulls_last=True)
     )
     assert f.select(expr)["id"].to_list() == [4, 3, 4, 3, 4, 3]
+
+
+def test_integer_widths_and_nullable_casts(pk):
+    for signed, unsigned, bits in (
+        (pk.Int8, pk.UInt8, 8),
+        (pk.Int16, pk.UInt16, 16),
+        (pk.Int32, pk.UInt32, 32),
+        (pk.Int64, pk.UInt64, 64),
+        (pk.Int128, pk.UInt128, 128),
+    ):
+        half = 1 << (bits - 1)
+        for dtype, low, high in (
+            (signed, -half, half - 1),
+            (unsigned, 0, 2 * half - 1),
+        ):
+            values = [low, None, high]
+            frame = pk.DataFrame({"n": values}, schema={"n": dtype})
+            assert frame.dtypes == [dtype]
+            assert frame["n"].to_list() == values
+            assert frame.head(0).dtypes == [dtype]
+            assert frame.select(pk.col("n").cast(pk.String)).rows() == [
+                (str(low),),
+                (None,),
+                (str(high),),
+            ]
+            raw = pk.Series([str(low - 1), str(low), str(high), str(high + 1)])
+            assert raw.cast(dtype, strict=False).to_list() == [
+                None,
+                low,
+                high,
+                None,
+            ]
+
+
+def test_floating_precision_and_subnormals(pk):
+    from math import copysign
+
+    for dtype, precision, smallest in (
+        (pk.Float16, 11, 2.0**-24),
+        (pk.Float32, 24, 2.0**-149),
+        (pk.Float64, 53, 2.0**-1074),
+    ):
+        halfway = 2.0**-precision
+        values = [1.0 + halfway, smallest, -0.0, None]
+        column = pk.Series("x", values, dtype=dtype)
+        assert column.to_list() == [1.0, smallest, -0.0, None]
+        assert copysign(1.0, column[2]) == -1.0
+        frame = column.to_frame()
+        result = frame.select(pk.col("x") + halfway)
+        assert result.dtypes == [dtype]
+        assert result["x"][0] == 1.0
+
+
+def test_narrow_float_rounding_and_predicates(pk):
+    for dtype, unit in ((pk.Float16, 2.0**-24), (pk.Float32, 2.0**-149)):
+        tiny = pk.Series([unit / 2, 1.5 * unit], dtype=dtype)
+        assert tiny.to_list() == [0.0, 2 * unit]
+        frame = pk.DataFrame({"n": [0.1, 0.2]}, schema={"n": dtype})
+        n = pk.col("n")
+        assert frame.filter(n.eq(0.1)).height == 1
+        assert frame.select(n.eq(0.1)).rows() == [(True,), (False,)]
+        assert frame["n"].eq(0.1).to_list() == [True, False]
+
+
+def test_numeric_width_overflow_is_checked(piko):
+    for dtype, high in (
+        (piko.Int8, 127),
+        (piko.UInt32, 2**32 - 1),
+        (piko.UInt128, 2**128 - 1),
+    ):
+        assert error_message(
+            OverflowError,
+            lambda high=high, dtype=dtype: piko.Series(
+                [high + 1], dtype=dtype
+            ),
+        )
+        frame = piko.DataFrame({"x": [high]}, schema={"x": dtype})
+        assert error_message(
+            OverflowError, lambda frame=frame: frame.select(piko.col("x") + 1)
+        )
+        assert error_message(OverflowError, lambda frame=frame: frame["x"] + 1)
+    assert error_message(
+        OverflowError,
+        lambda: piko.DataFrame({"x": [1, 2]}).with_row_index(offset=2**32 - 1),
+    )
+
+
+def test_numeric_widths_in_nested_and_text_data(piko):
+    maximum = 2**64 - 1
+    dtype = piko.List(piko.Struct({"x": piko.UInt64}))
+    rows = [{"a": [{"x": maximum}, {"x": None}]}]
+    frame = piko.from_dicts(rows, schema={"a": dtype})
+    assert frame.to_dicts() == rows
+    assert frame.dtypes == [dtype]
+    assert (
+        piko.read_json(
+            frame.write_json().encode(), schema=frame.schema
+        ).to_dicts()
+        == rows
+    )
+
+    schema = {"id": piko.UInt64, "f": piko.Float32}
+    csv = b"id,f\n18446744073709551615,1.25\n1,0.5\n"
+    frame = piko.read_csv(csv, schema=schema)
+    assert frame.schema == schema
+    assert frame.rows() == [(maximum, 1.25), (1, 0.5)]
+    assert frame.select(piko.selectors.numeric()).dtypes == [
+        piko.UInt64,
+        piko.Float32,
+    ]
+    assert (
+        frame.gather(piko.Series([1, 0], dtype=piko.UInt8)).rows()
+        == frame.rows()[::-1]
+    )
+
+
+def test_wide_integer_inference(pk):
+    for value, dtype in (
+        (2**63 - 1, pk.Int64),
+        (2**63, pk.UInt64),
+        (2**64 - 1, pk.UInt64),
+        (2**64, pk.Int128),
+        (-(2**63) - 1, pk.Int128),
+        (2**127, pk.UInt128),
+    ):
+        column = pk.Series("x", [value, None, 1])
+        assert column.dtype == dtype
+        assert column.to_list() == [value, None, 1]
+
+
+def test_wide_column_inference_checks_every_sign(piko):
+    for values in ([-1, 2**63], [2**63, -1]):
+        assert piko.Series(values).dtype == piko.Int128
+    assert error_message(OverflowError, lambda: piko.Series([-1, 2**127]))
+    assert error_message(OverflowError, lambda: piko.Series([2**128]))
+    assert piko.Series([1, 2**127]).dtype == piko.UInt128
+
+
+def test_numeric_width_expressions_and_indices(pk):
+    from datetime import date
+
+    frame = pk.DataFrame(
+        {
+            "d": [date(2026, 1, 1), date(2026, 2, 2)],
+            "s": ["a", "abc"],
+            "n": [2, 1],
+        },
+        schema_overrides={"n": pk.UInt8},
+    ).with_row_index()
+    assert frame["index"].dtype == pk.UInt32
+    n = pk.col("n")
+    result = frame.select(
+        year=pk.col("d").dt.year(),
+        month=pk.col("d").dt.month(),
+        size=pk.col("s").str.len_chars(),
+        order=n.arg_sort(),
+        literal=pk.lit(1),
+        small=n + 1,
+        wider=n + 256,
+        signed=n - (-1),
+    )
+    assert result.dtypes == [
+        pk.Int32,
+        pk.Int8,
+        pk.UInt32,
+        pk.UInt32,
+        pk.Int32,
+        pk.UInt8,
+        pk.UInt16,
+        pk.Int16,
+    ]
+    assert result.rows() == [
+        (2026, 1, 1, 1, 1, 3, 258, 3),
+        (2026, 2, 3, 0, 1, 2, 257, 2),
+    ]
+    assert frame.gather(result["order"])["n"].to_list() == [1, 2]
+
+
+def test_unsigned_differences_can_be_negative(pk):
+    for dtype, output in (
+        (pk.UInt8, pk.Int16),
+        (pk.UInt16, pk.Int32),
+        (pk.UInt32, pk.Int64),
+        (pk.UInt64, pk.Int64),
+    ):
+        result = pk.Series("x", [8, 5, None], dtype=dtype).diff()
+        assert result.dtype == output
+        assert result.to_list() == [None, -3, None]
+
+
+def test_numeric_width_streaming_and_windows(piko):
+    data = b"g,n\na,255\n" + b"a,0\n" * 1024 + b"a,2\n"
+    n = piko.col("n")
+    query = (
+        piko.scan_csv(data, schema={"g": piko.String, "n": piko.UInt8})
+        .group_by("g")
+        .agg(n.sum(), piko.len())
+    )
+    assert query.collect_schema() == {
+        "g": piko.String,
+        "n": piko.Int64,
+        "len": piko.UInt32,
+    }
+    assert query.collect().rows() == [("a", 257, 1026)]
+
+    frame = piko.DataFrame({"n": [255, 1, None]}, schema={"n": piko.UInt8})
+    result = frame.select(
+        total=n.cum_sum(),
+        rolling=n.rolling_sum(2),
+        delta=n.diff(),
+        filled=n.fill_null(0),
+    )
+    assert result.dtypes == [piko.Int64, piko.Int64, piko.Int16, piko.UInt8]
+    assert result.rows() == [
+        (255, None, None, 255),
+        (256, 256, -254, 1),
+        (None, None, None, 0),
+    ]

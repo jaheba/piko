@@ -3,6 +3,7 @@
 import re
 
 from piko._expr import _HORIZONTAL, Expr, _column, _unpack
+from piko._schema import _NUMBERS
 
 
 class Selector(Expr):
@@ -51,7 +52,7 @@ def by_dtype(*dtypes) -> Selector:
 
 
 def numeric() -> Selector:
-    return by_dtype("Int64", "Float64")
+    return by_dtype(*_NUMBERS)
 
 
 def string() -> Selector:

@@ -8,6 +8,8 @@ from math import isfinite
 from pathlib import Path
 
 from piko._schema import (
+    _FLOATS,
+    _INTEGERS,
     Boolean,
     Float64,
     Int64,
@@ -19,6 +21,7 @@ from piko._schema import (
     _is_struct,
     _iter_column_rows,
     _name,
+    _number,
     _struct_fields,
     _valid_dtype,
 )
@@ -132,6 +135,8 @@ def _csv_column(values, dtype):
         return [None if v is None else _check_int(int(v)) for v in values]
     if dtype == Float64:
         return [None if v is None else float(v) for v in values]
+    if dtype in _INTEGERS or dtype in _FLOATS:
+        return [None if v is None else _number(v, dtype) for v in values]
     if dtype == Boolean:
         result = []
         for v in values:
@@ -700,7 +705,7 @@ def _json_input_value(value, dtype):
 
 
 def _json_input_column(name, values, dtype, declared):
-    if dtype not in (None, Int64, Boolean, Float64, Null):
+    if dtype not in (None, *_INTEGERS, Boolean, *_FLOATS, Null):
         values = [_json_input_value(value, dtype) for value in values]
     return _input_column(name, values, dtype, promote_numeric=declared)
 
@@ -784,7 +789,7 @@ def _json_records(frame):
         (
             name,
             values,
-            frame._schema[name] not in (Null, Boolean, String, Int64),
+            frame._schema[name] not in (Null, Boolean, String, *_INTEGERS),
         )
         for name, values in frame._columns.items()
     ]

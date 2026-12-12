@@ -6,6 +6,8 @@ from math import isfinite, isnan
 from typing import Literal
 
 from piko._schema import (
+    _FLOATS,
+    _NUMBERS,
     Cell,
     _direct_datetime_order,
     _enumerate_rows,
@@ -139,8 +141,7 @@ def _join_indices(
 _RANGE_COMPARISONS = ("gt", "ge", "lt", "le")
 _RANGE_TYPES = (
     "Boolean",
-    "Int64",
-    "Float64",
+    *_NUMBERS,
     "String",
     "Date",
     "Datetime",
@@ -306,7 +307,7 @@ def _range_join_indices(comparisons, left, right, schema):
         return None
 
     # Float ordering matches the comparison kernel, including NaNs.
-    key = _scalar_order_key if dtype == "Float64" else lambda value: value
+    key = _scalar_order_key if dtype in _FLOATS else lambda value: value
     return _range_pairs(
         *columns,
         left_closed,
@@ -370,7 +371,7 @@ def _asof_tolerance(dtype, tolerance):
             return timedelta(days=value)
         if temporal:
             return timedelta(microseconds=value)
-        if dtype in ("Int64", "Float64", "Null"):
+        if dtype in (*_NUMBERS, "Null"):
             return value
     raise TypeError(f"invalid as-of tolerance for {dtype} keys")
 

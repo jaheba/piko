@@ -3,10 +3,15 @@
 from datetime import timedelta
 from math import isfinite
 
-from piko._schema import _datetime_key
+from piko._schema import (
+    _FLOATS,
+    _NUMBERS,
+    _datetime_key,
+    _float_type,
+    _float_value,
+)
 from piko._time import _micros, _temporal_number
 
-_NUMBERS = ("Int64", "Float64")
 _TEMPORAL = ("Date", "Datetime", "Duration")
 
 
@@ -76,8 +81,12 @@ def _interpolate_values(
         order = range(len(values))
         coordinates = order
 
-    output = "Float64" if dtype in _NUMBERS and method == "linear" else dtype
-    numeric = output == "Float64"
+    output = (
+        _float_type(dtype)
+        if dtype in _NUMBERS and method == "linear"
+        else dtype
+    )
+    numeric = output in _FLOATS
     result = (
         [None if value is None else float(value) for value in values]
         if numeric
@@ -106,7 +115,9 @@ def _interpolate_values(
                 elif numeric and width == 0:
                     value = float("nan")
                 elif numeric:
-                    value = _linear_step(a, b, gap, width)
+                    value = _float_value(
+                        _linear_step(a, b, gap, width), output
+                    )
                 else:
                     value = _temporal_step(a, b, dtype, gap, width)
                 result[missing_row] = value

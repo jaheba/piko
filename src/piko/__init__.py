@@ -31,13 +31,24 @@ from piko._schema import Boolean as Boolean
 from piko._schema import Date as Date
 from piko._schema import Datetime as Datetime
 from piko._schema import Duration as Duration
+from piko._schema import Float16 as Float16
+from piko._schema import Float32 as Float32
 from piko._schema import Float64 as Float64
+from piko._schema import Int8 as Int8
+from piko._schema import Int16 as Int16
+from piko._schema import Int32 as Int32
 from piko._schema import Int64 as Int64
+from piko._schema import Int128 as Int128
 from piko._schema import List as List
 from piko._schema import Null as Null
 from piko._schema import Scalar as Scalar
 from piko._schema import String as String
 from piko._schema import Struct as Struct
+from piko._schema import UInt8 as UInt8
+from piko._schema import UInt16 as UInt16
+from piko._schema import UInt32 as UInt32
+from piko._schema import UInt64 as UInt64
+from piko._schema import UInt128 as UInt128
 from piko._series import Series as Series
 from piko.selectors import Selector as Selector
 from piko.selectors import all as all
@@ -50,9 +61,15 @@ __all__ = [
     "Datetime",
     "Duration",
     "Expr",
+    "Float16",
+    "Float32",
     "Float64",
     "GroupBy",
+    "Int8",
+    "Int16",
+    "Int32",
     "Int64",
+    "Int128",
     "LazyFrame",
     "List",
     "Null",
@@ -60,6 +77,11 @@ __all__ = [
     "Series",
     "String",
     "Struct",
+    "UInt8",
+    "UInt16",
+    "UInt32",
+    "UInt64",
+    "UInt128",
     "all",
     "all_horizontal",
     "any_horizontal",
