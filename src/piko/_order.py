@@ -116,7 +116,8 @@ def _extreme_indices(size, keys, k, top, reverse=False):
     # Once k earlier rows outrank a row, later batches cannot bring it back.
     # Place survivors first so ties retain their original order across batches.
     passes = _sort_passes(keys, descending, True)
-    batch = max(1024, 4 * k)
+    # Keep survivors a small fraction of each batch to limit repeated sorting.
+    batch = max(1024, 16 * k)
     winners = []
     for start in range(0, size, batch):
         winners.extend(range(start, min(start + batch, size)))
