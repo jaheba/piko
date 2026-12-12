@@ -3,7 +3,7 @@
 import math
 
 from piko._schema import Boolean, Null
-from piko.np._array import _view, asarray
+from piko.np._array import _asanyarray, _view
 from piko.np._dtype import _NAMES, _cast, _promote
 from piko.np._dtype import dtype as _dtype
 
@@ -43,7 +43,7 @@ def _export(columns, shape, dtype):
 
 
 def _series_input(values):
-    a = asarray(values)
+    a = _asanyarray(values)
     if a.ndim != 1:
         raise ValueError("Series requires a one-dimensional array")
     return _NAMES[a.dtype], a.tolist()
@@ -53,7 +53,7 @@ def _frame_input(data, names, orient):
     from piko._construct import _constructor_names
     from piko._series import _series
 
-    a = asarray(data)
+    a = _asanyarray(data)
     if a.ndim == 1:
         a = a.reshape(-1, 1)
     elif a.ndim != 2:

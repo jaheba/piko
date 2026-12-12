@@ -3,13 +3,17 @@
 import math
 import operator
 
-from piko.np._array import _shape, _view, asarray, ndarray
+from piko.np._array import _asanyarray, _shape, _view, asarray, ndarray
 from piko.np._dtype import _cast, _infer, _promote
 from piko.np._dtype import dtype as _dtype
 
 
 def full(shape, fill_value, dtype=None):
     shape = _shape(shape)
+    if hasattr(fill_value, "dtype") and hasattr(fill_value, "item"):
+        scalar = asarray(fill_value)
+        dtype = dtype or scalar.dtype
+        fill_value = scalar.item()
     target = _infer([fill_value]) if dtype is None else _dtype(dtype)
     return _view([_cast(target)(fill_value)] * math.prod(shape), shape, target)
 
@@ -34,7 +38,7 @@ def arange(start, stop=None, step=1, dtype=None):
         start, stop = 0, start
     if step == 0:
         raise ZeroDivisionError("step cannot be zero")
-    if _infer((start, stop, step)) == "float64":
+    if _infer((start, stop, step)).startswith("float"):
         size = max(0, math.ceil((stop - start) / step))
         values = (start + i * step for i in range(size))
         target = "float64"
@@ -43,7 +47,17 @@ def arange(start, stop=None, step=1, dtype=None):
         target = "int64"
     if dtype is not None:
         target = _dtype(dtype)
-    data = list(map(_cast(target, wrap=True), values))
+    if (
+        isinstance(values, range)
+        and target == "int64"
+        and values
+        and -(1 << 63) <= values[0] < (1 << 63)
+        and -(1 << 63) <= values[-1] < (1 << 63)
+    ):
+        # A monotonic range fits when its endpoints fit.
+        data = list(values)
+    else:
+        data = list(map(_cast(target, wrap=True), values))
     return _view(data, (len(data),), target)
 
 
@@ -62,20 +76,20 @@ def linspace(start, stop, num=50, endpoint=True, *, dtype=None):
 
 
 def reshape(a, shape):
-    return asarray(a).reshape(shape)
+    return _asanyarray(a).reshape(shape)
 
 
 def ravel(a):
-    return asarray(a).ravel()
+    return _asanyarray(a).ravel()
 
 
 def transpose(a, axes=None):
-    a = asarray(a)
+    a = _asanyarray(a)
     return a.T if axes is None else a.transpose(axes)
 
 
 def squeeze(a, axis=None):
-    return asarray(a).squeeze(axis)
+    return _asanyarray(a).squeeze(axis)
 
 
 def concatenate(arrays, axis=0):
@@ -130,3 +144,107 @@ def hstack(tup):
     arrays = [asarray(a) for a in tup]
     arrays = [a if a.ndim else a.reshape(1) for a in arrays]
     return concatenate(arrays, axis=1 if arrays and arrays[0].ndim > 1 else 0)
+
+
+def zeros_like(a, dtype=None):
+    a = asarray(a)
+    return full(a.shape, 0, dtype or a.dtype)
+
+
+def ones_like(a, dtype=None):
+    a = asarray(a)
+    return full(a.shape, 1, dtype or a.dtype)
+
+
+def expand_dims(a, axis):
+    a = _asanyarray(a)
+    ndim = a.ndim + 1
+    if not -ndim <= axis < ndim:
+        raise IndexError("axis out of bounds")
+    return a[(slice(None),) * (axis % ndim) + (None,)]
+
+
+def tile(A, reps):
+    a = asarray(A)
+    reps = _shape(reps)
+    ndim = max(len(reps), a.ndim)
+    reps = (1,) * (ndim - len(reps)) + reps
+    shape = (1,) * (ndim - a.ndim) + a.shape
+    result_shape = tuple(n * r for n, r in zip(shape, reps))
+    data = list(a._flat())
+    for i in reversed(range(ndim)):
+        if reps[i] != 1:
+            block = math.prod(shape[i:]) * math.prod(reps[i + 1 :])
+            if not block:
+                break
+            data = [
+                x
+                for j in range(0, len(data), block)
+                for x in data[j : j + block] * reps[i]
+            ]
+    return _view(data, result_shape, a.dtype)
+
+
+def pad(array, pad_width, mode="constant", *, constant_values=0):
+    a = asarray(array)
+    if mode != "constant":
+        raise NotImplementedError(mode)
+    if isinstance(pad_width, int):
+        pad_width = (pad_width, pad_width)
+    if len(pad_width) == 2 and isinstance(pad_width[0], int):
+        pad_width = [pad_width] * a.ndim
+    if any(l < 0 or r < 0 for l, r in pad_width):
+        raise ValueError("pad widths must be nonnegative")
+    dims = tuple(
+        n + l + r for n, (l, r) in zip(a.shape, pad_width, strict=True)
+    )
+    out = full(dims, constant_values, dtype=a.dtype)
+    out[tuple(slice(l, n - r) for n, (l, r) in zip(dims, pad_width))] = a
+    return out
+
+
+def empty(shape, dtype=float):
+    """List storage must initialize every element, so use zero fill."""
+    return zeros(shape, dtype)
+
+
+def repeat(a, repeats, axis=None):
+    from piko.np._indexing import take
+
+    a = asarray(a)
+    if axis is None:
+        a, axis = a.ravel(), 0
+    size = a.shape[a._axis(axis)]
+    counts = asarray(repeats)
+    if counts.dtype.kind not in ("i", "u"):
+        raise TypeError("repeat counts must be integers")
+
+    indices = []
+    for i, count in enumerate(counts._broadcast((size,))):
+        if count < 0:
+            raise ValueError("negative repeat count")
+        indices.extend([i] * count)
+    return take(a, indices, axis)
+
+
+def append(arr, values, axis=None):
+    return concatenate((arr, values), axis=axis)
+
+
+class _RowConcatenator:
+    def __getitem__(self, key):
+        # The numeric form of r_ joins vectors and promotes scalars to length one.
+        items = key if isinstance(key, tuple) else (key,)
+        arrays = []
+        for item in items:
+            if isinstance(item, slice):
+                if item.stop is None:
+                    raise ValueError("slice requires a stop")
+                step = 1 if item.step is None else item.step
+                item = arange(item.start or 0, item.stop, step)
+            a = asarray(item)
+            arrays.append(a if a.ndim else a.reshape(1))
+        return concatenate(arrays)
+
+
+r_ = _RowConcatenator()

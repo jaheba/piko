@@ -127,33 +127,68 @@ export. Requesting integer or Boolean output with nulls raises `ValueError`.
 
 | Purpose | Supported API |
 | --- | --- |
-| Create | `array`, `asarray`, `arange`, `linspace`, `zeros`, `ones`, scalar `full`, `eye` |
-| Inspect and convert | `shape`, `ndim`, `size`, `dtype`, `item()`, `tolist()`, `astype(dtype)`, `copy()` |
-| Reshape | `reshape` with one inferred dimension, `transpose`, `.T`, `squeeze`, `ravel`, `.flatten()` |
-| Combine | `concatenate`, `stack`, `hstack`, `vstack` |
-| Compute | Arithmetic, comparisons, `&`, `\|`, `~`, `greater`, `where(condition, x, y)`, `clip`, `round`, `abs`, `sqrt`, `exp`, `log`, `sin`, `cos` |
-| Reduce | `sum`, `mean`, `min`, `max`, `std`, `var`, `median`, scalar `percentile`, `argmin`, `argmax` |
-| Missing values | `nan`, `inf`, `isnan`, `isfinite`, `nanmean`, `nansum` |
-| Order | `sort`, `argsort`, flattened `unique` |
+| Create | `array`, `asarray`, `arange`, `linspace`, `zeros`, `ones`, `zeros_like`, `ones_like`, scalar `full`, `eye`, zero-initialized `empty` |
+| Inspect and convert | `shape`, `ndim`, `size`, `dtype`, `issubdtype`, `item()`, `tolist()`, `astype(dtype, copy=True)`, `copy`, `array_equal` |
+| Reshape | `reshape` with one inferred dimension, `transpose`, `.T`, `squeeze`, `expand_dims`, `ravel`, `.flatten()`, `tile`, `repeat`, constant `pad` |
+| Combine | `concatenate`, `append`, numeric `r_`, `stack`, `hstack`, `vstack` |
+| Select | `where` with one or three arguments, `nonzero`, `flatnonzero`, `argwhere`, `take`, `searchsorted`, vector `trim_zeros` |
+| Compute | Arithmetic, comparisons, `&`, `\|`, `~`, `greater`, `invert`, `clip`, `round`, `abs`, `sqrt`, `square`, `mod`, `exp`, `log`, `log10`, `sin`, `cos`, linear `interp` |
+| Cumulative and pairwise | `diff`, `cumsum`, `minimum`, `maximum`, `minimum.accumulate`, `maximum.accumulate` |
+| Reduce | `sum`, `mean`, `min`, `max`, `std`, `var`, `median`, scalar `percentile`, `argmin`, `argmax`, `all`, `any` |
+| Missing values | `nan`, `inf`, `isnan`, `isfinite`, `nan_to_num`, `nanmean`, `nansum`, `nanmin`, `nanmax`, `nanmedian`, `ma` |
+| Order | `sort`, in-place `.sort()`, `argsort`, flattened `unique` |
 | Linear algebra | `@`, `matmul` and `dot` for vectors and matrices, Euclidean or Frobenius `linalg.norm` |
-| Sample | `random.default_rng(seed)` with `uniform`, `normal` and `integers`. Python's random generator produces different sequences from NumPy. |
+| Sample | `random.default_rng(seed)` with `random`, `uniform`, `normal`, `standard_normal`, `integers`, `choice` and `dirichlet` |
 
-Dtypes are string constants such as `np.bool_`, `np.int32`, `np.uint64`
-and `np.float32`. Python `bool`, `int` and `float` select Boolean, int64 and
-float64 storage. Scalar results are ordinary Python values. Fixed-width
-integer array arithmetic wraps on overflow, unlike Piko Series arithmetic.
-Floating-point operations use Python intermediates and can differ in their
-last digits from NumPy. NumPy's warning and error configuration is unsupported.
+Dtypes compare equal to their names and to the corresponding scalar classes.
+For example, `np.dtype("float32") == np.float32`. Dtypes expose `name`, `kind`,
+`type` and `itemsize`. Python `bool`, `int` and `float` select Boolean, int64 and
+float64 storage. Numeric indexing and reductions return typed subclasses
+of Python integers and floats. Use `.item()` for a plain Python number.
+`np.bool_` is Python's `bool`. Fixed-width integer array arithmetic wraps on
+overflow. Floating-point operations use Python intermediates and can differ
+in their last digits from NumPy. NumPy's warning and error configuration
+is unsupported.
 
 Basic slices, transposes and contiguous reshapes share storage. Reshaping
-a strided view can copy. `flatten()`, Boolean masks and one-dimensional
-integer gathers on the first axis produce copies. `np.asarray(a)` reuses a
+a strided view can copy. `flatten()`, Boolean masks and integer gathers
+produce copies. Use a single index array alongside slices, or supply
+broadcastable integer coordinates for every axis. `np.asarray(a)` reuses a
 Piko array when the dtype matches. Use `np.array(a)` for a copy.
 
 Broadcasting aligns dimensions from the right. Matching lengths and axes
-of length one are compatible. Reductions accept one integer `axis` or
-`None` for the whole array. Use `keepdims=True` to retain reduced axes
-with length one. `std` and `var` default to `ddof=0`.
+of length one are compatible. Reductions accept an integer axis, a tuple of
+axes or `None` for the whole array. Use `keepdims=True` to retain reduced
+axes with length one. `std` and `var` default to `ddof=0`.
+
+`random.RandomState` and the module-level sampling functions also support
+`seed`, `rand`, `randn`, `randint` and `random_sample`. Python's random generator
+produces different sequences from NumPy. Weighted `choice` requires replacement.
+
+### Masked arrays
+
+Use `np.ma.array(data, mask=...)` to hide cells marked `True`, or
+`np.ma.masked_invalid(data)` to hide NaNs and infinities.
+
+```python
+from piko import np
+
+values = np.ma.masked_invalid([[2.0, np.nan], [4.0, 8.0]])
+assert values.mean(axis=0).tolist() == [3.0, 8.0]
+assert values.count(axis=0).tolist() == [2, 1]
+assert values[0, 1] is np.ma.masked
+assert values.filled(-1).tolist() == [[2.0, -1.0], [4.0, 8.0]]
+```
+
+Slices, array methods for reshaping, elementwise arithmetic and reductions
+respect the mask. A fully masked sum or mean is masked. Use `.compressed()`
+for a vector of visible values. `np.ma.getmaskarray`, `np.ma.count` and
+`np.ma.count_masked` work on ordinary and masked arrays.
+`np.ma.getdata(a)` and `np.asarray(a)` expose the underlying values without
+the mask. Other operations that convert inputs with `asarray` can also
+discard masks. Use `.filled(value)` to choose replacements explicitly.
+Series and DataFrame constructors and `pk.from_numpy` import masked
+cells as nulls and preserve numeric widths.
 
 ## DataFrame
 

@@ -1,60 +1,111 @@
-"""One-axis reductions in logical array order."""
+"""Reductions in logical array order."""
 
 import builtins
 import math
 
-from piko.np._array import _offsets, _result, _view, asarray
+from piko.np._array import _is_masked, _offsets, _result, _view, asarray
+from piko.np._dtype import dtype as _dtype
 
 
 def _groups(a, axis, keepdims):
+    """Walk a logical reduction group using only the selected axis strides."""
     if axis is None:
-        shape = (1,) * a.ndim if keepdims else ()
-        return shape, (list(a._flat()),)
+        return (1,) * a.ndim if keepdims else (), iter((list(a._flat()),))
 
-    axis = a._axis(axis)
-    shape = a.shape[:axis] + a.shape[axis + 1 :]
-    strides = a._strides[:axis] + a._strides[axis + 1 :]
-    starts = _offsets(shape, strides, a._offset)
-    groups = (
-        [a._data[start + i * a._strides[axis]] for i in range(a.shape[axis])]
-        for start in starts
-    )
+    axes = axis if isinstance(axis, tuple) else (axis,)
+    axes = tuple(a._axis(i) for i in axes)
+    if len(set(axes)) != len(axes):
+        raise ValueError("duplicate reduction axis")
+    outer = tuple(i for i in range(a.ndim) if i not in axes)
+    shape = tuple(a.shape[i] for i in outer)
+    starts = _offsets(shape, tuple(a._strides[i] for i in outer), a._offset)
+    inner = tuple(a.shape[i] for i in axes)
+    steps = tuple(a._strides[i] for i in axes)
+    if len(axes) == 1 and steps[0] > 0:
+        # A positive single stride maps directly to a Python list slice,
+        # including a column in row-major storage.
+        step = steps[0]
+        span = inner[0] * step
+        groups = (a._data[start : start + span : step] for start in starts)
+    else:
+        groups = (
+            [a._data[i] for i in _offsets(inner, steps, start)]
+            for start in starts
+        )
     if keepdims:
-        shape = shape[:axis] + (1,) + shape[axis:]
+        shape = tuple(1 if i in axes else n for i, n in enumerate(a.shape))
     return shape, groups
 
 
-def _reduce(a, op, axis, keepdims, *, skip_nan=False):
-    a = asarray(a)
-    shape, groups = _groups(a, axis, keepdims)
-    if skip_nan:
-        groups = ([x for x in group if not math.isnan(x)] for group in groups)
-
-    target = a.dtype
+def _reduction_dtype(op, dtype):
+    if op in (builtins.all, builtins.any):
+        return "bool"
+    if op in (_argmin, _argmax):
+        return "int64"
     if op is builtins.sum:
-        if target.startswith("uint"):
-            target = "uint64"
-        elif not target.startswith("float"):
-            target = "int64"
-    elif op in (builtins.min, builtins.max):
-        if a.dtype.startswith("float"):
-            extreme = op
+        if dtype.kind == "u":
+            return "uint64"
+        if dtype.kind != "f":
+            return "int64"
+    if op in (builtins.min, builtins.max, builtins.sum) or dtype.kind == "f":
+        return dtype
+    return "float64"
 
-            def op(values):
+
+def _reduce(a, op, axis, keepdims, *, skip_nan=False, dtype=None):
+    from piko.np import ma
+
+    data = asarray(a)
+    target = (
+        _reduction_dtype(op, data.dtype) if dtype is None else _dtype(dtype)
+    )
+    shape, groups = _groups(data, axis, keepdims)
+    masks = None
+    if ma.isMaskedArray(a):
+        _, masks = _groups(ma.getmaskarray(a), axis, keepdims)
+        # A masked mean divides by an int64 count. Half precision rounds back.
+        if (
+            op is _mean
+            and dtype is None
+            and not skip_nan
+            and target == "float32"
+        ):
+            target = "float64"
+    missing = []
+
+    def reduce_group(values):
+        if masks is not None:
+            mask = next(masks)
+            if op in (_argmin, _argmax):
+                valid = [i for i, hidden in enumerate(mask) if not hidden]
+                return valid[op([values[i] for i in valid])] if valid else 0
+            values = [x for x, hidden in zip(values, mask) if not hidden]
+            missing.append(not values)
+            if not values:
                 return (
                     math.nan
-                    if any(map(math.isnan, values))
-                    else extreme(values)
+                    if op is _mean and target.startswith("float")
+                    else 0
                 )
-    elif op in (_argmin, _argmax):
-        target = "int64"
-    elif not target.startswith("float"):
-        target = "float64"
-    return _result(map(op, groups), shape, target)
+        if skip_nan:
+            values = [x for x in values if not math.isnan(x)]
+        if op in (builtins.min, builtins.max):
+            if skip_nan and not values and data.dtype.kind == "f":
+                return math.nan
+            if builtins.any(map(math.isnan, values)):
+                return math.nan
+        return op(values)
+
+    result = _result(map(reduce_group, groups), shape, target)
+    if masks is None or op in (_argmin, _argmax):
+        return result
+    if not shape:
+        return ma.masked if missing[0] else result
+    return ma.MaskedArray(result, _view(missing, shape, "bool"))
 
 
-def sum(a, axis=None, *, keepdims=False):
-    return _reduce(a, builtins.sum, axis, keepdims)
+def sum(a, axis=None, dtype=None, *, keepdims=False):
+    return _reduce(a, builtins.sum, axis, keepdims, dtype=dtype)
 
 
 def nansum(a, axis=None, *, keepdims=False):
@@ -73,8 +124,8 @@ def _mean(values):
     return builtins.sum(values) / len(values) if values else math.nan
 
 
-def mean(a, axis=None, *, keepdims=False):
-    return _reduce(a, _mean, axis, keepdims)
+def mean(a, axis=None, dtype=None, *, keepdims=False):
+    return _reduce(a, _mean, axis, keepdims, dtype=dtype)
 
 
 def nanmean(a, axis=None, *, keepdims=False):
@@ -91,13 +142,27 @@ def _variance(values, ddof):
     return total / (len(values) - ddof)
 
 
+def _variance_dtype(a):
+    return "float64" if _is_masked(a) else None
+
+
 def var(a, axis=None, ddof=0, *, keepdims=False):
-    return _reduce(a, lambda values: _variance(values, ddof), axis, keepdims)
+    return _reduce(
+        a,
+        lambda values: _variance(values, ddof),
+        axis,
+        keepdims,
+        dtype=_variance_dtype(a),
+    )
 
 
 def std(a, axis=None, ddof=0, *, keepdims=False):
     return _reduce(
-        a, lambda values: math.sqrt(_variance(values, ddof)), axis, keepdims
+        a,
+        lambda values: math.sqrt(_variance(values, ddof)),
+        axis,
+        keepdims,
+        dtype=_variance_dtype(a),
     )
 
 
@@ -106,7 +171,7 @@ def percentile(a, q, axis=None, *, keepdims=False):
         raise ValueError("percentile must be between 0 and 100")
 
     def quantile(values):
-        if not values or any(map(math.isnan, values)):
+        if not values or builtins.any(map(math.isnan, values)):
             return math.nan
         values.sort()
         pos = (len(values) - 1) * q / 100
@@ -187,3 +252,31 @@ def unique(a):
     if has_nan:
         data.append(math.nan)
     return _view(data, (len(data),), a.dtype)
+
+
+def nanmin(a, axis=None, *, keepdims=False):
+    return _reduce(a, builtins.min, axis, keepdims, skip_nan=True)
+
+
+def nanmax(a, axis=None, *, keepdims=False):
+    return _reduce(a, builtins.max, axis, keepdims, skip_nan=True)
+
+
+def nanmedian(a, axis=None, *, keepdims=False):
+    from statistics import median
+
+    return _reduce(
+        a,
+        lambda g: median(g) if g else math.nan,
+        axis,
+        keepdims,
+        skip_nan=True,
+    )
+
+
+def all(a, axis=None, *, keepdims=False):
+    return _reduce(a, builtins.all, axis, keepdims)
+
+
+def any(a, axis=None, *, keepdims=False):
+    return _reduce(a, builtins.any, axis, keepdims)

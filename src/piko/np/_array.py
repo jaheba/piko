@@ -4,7 +4,7 @@ import math
 import operator
 from itertools import repeat
 
-from piko.np._dtype import _cast, _infer
+from piko.np._dtype import _cast, _infer, float64, number
 from piko.np._dtype import dtype as _dtype
 
 
@@ -55,7 +55,7 @@ def _view(data, shape, dtype, strides=None, offset=0):
     a = object.__new__(ndarray)
     a._data = data
     a._shape = shape
-    a._dtype = dtype
+    a._dtype = _dtype(dtype)
     a._strides = _strides(shape) if strides is None else strides
     a._offset = offset
     return a
@@ -63,11 +63,20 @@ def _view(data, shape, dtype, strides=None, offset=0):
 
 def _result(values, shape, dtype):
     cast = _cast(dtype, wrap=True)
-    data = [cast(x) for x in values]
-    return _view(data, shape, dtype) if shape else data[0]
+    data = list(map(cast, values))
+    if shape:
+        return _view(data, shape, dtype)
+    # Preserve the width of reduction results passed to other constructors.
+    return _dtype(dtype).type(data[0])
 
 
 def _flatten(values, data):
+    if (
+        not isinstance(values, (ndarray, number))
+        and hasattr(values, "tolist")
+        and hasattr(values, "dtype")
+    ):
+        values = values.tolist()
     if isinstance(values, ndarray):
         data.extend(values._flat())
         return values.shape
@@ -77,19 +86,74 @@ def _flatten(values, data):
 
     inner = None
     for value in values:
-        shape = _flatten(value, data)
+        if type(value) in (int, float, bool) or isinstance(value, number):
+            data.append(value)
+            shape = ()
+        else:
+            shape = _flatten(value, data)
         if inner is not None and inner != shape:
             raise ValueError("ragged arrays are not supported")
         inner = shape
     return (len(values),) + (inner or ())
 
 
+def _is_masked(a):
+    # External NumPy masked arrays expose this same data and mask protocol.
+    return (
+        hasattr(a, "mask")
+        and hasattr(a, "data")
+        and hasattr(a, "shape")
+        and not callable(a.mask)
+    )
+
+
+def _asanyarray(a):
+    """Preserve masked inputs where the operation can carry a mask."""
+    if isinstance(a, ndarray):
+        return a
+    if _is_masked(a):
+        from piko.np.ma import MaskedArray
+
+        return MaskedArray(a)
+    return asarray(a)
+
+
+def _write_out(result, out):
+    if out is None:
+        return result
+    if out.shape != getattr(result, "shape", ()):
+        raise ValueError("output shape does not match result")
+    if (
+        type(out) is ndarray
+        and type(result) is ndarray
+        and out.dtype == result.dtype
+        and out._contiguous()
+    ):
+        # Slice assignment keeps existing views alive and snapshots aliases.
+        out._data[out._offset : out._offset + out.size] = result._flat()
+    else:
+        out[...] = result
+    return out
+
+
 def asarray(a, dtype=None):
     """Reuse an array when its dtype is unchanged, copying other inputs."""
     if dtype is not None:
         dtype = _dtype(dtype)
+    # asarray deliberately exposes the underlying values of a masked array.
+    if _is_masked(a):
+        a = a.data
     if isinstance(a, ndarray):
         return a if dtype is None or dtype == a.dtype else a.astype(dtype)
+
+    # A flat double vector needs neither recursive shape discovery nor
+    # promotion. Normalize scalar subclasses so storage holds plain floats.
+    if (
+        isinstance(a, (list, tuple))
+        and dtype in (None, "float64")
+        and set(map(type, a)) <= {float, float64}
+    ):
+        return _view(list(map(float, a)), (len(a),), "float64")
 
     from piko import DataFrame, Series
 
@@ -100,7 +164,7 @@ def asarray(a, dtype=None):
         # Preserve widths and trailing dimensions of empty external arrays.
         shape = _shape(a.shape)
         if dtype is None:
-            dtype = _dtype(a.dtype.name)
+            dtype = _dtype(a.dtype)
         a = a.tolist()
     else:
         shape = None
@@ -122,7 +186,11 @@ def asarray(a, dtype=None):
 def array(object, dtype=None, *, copy=True):
     """Create an array from a scalar, rectangular sequence, or Piko object."""
     result = asarray(object, dtype)
-    return result.copy() if copy and result is object else result
+    return (
+        result.copy()
+        if copy and (result is object or _is_masked(object))
+        else result
+    )
 
 
 def _binary(op, *, reverse=False, inplace=False):
@@ -135,7 +203,8 @@ def _binary(op, *, reverse=False, inplace=False):
         if not inplace:
             return result
 
-        result = asarray(result)
+        if not isinstance(result, ndarray):
+            result = asarray(result)
         if result.shape != self.shape:
             raise ValueError("in-place operation cannot expand an array")
         if result.dtype.startswith("float") and not self.dtype.startswith(
@@ -150,8 +219,38 @@ def _binary(op, *, reverse=False, inplace=False):
     return method
 
 
+def _index_array(key):
+    return isinstance(key, (list, ndarray)) or (
+        hasattr(key, "ndim") and key.ndim > 0 and hasattr(key, "tolist")
+    )
+
+
+def _index_values(key):
+    if isinstance(key, list) and not key:
+        return asarray(key, dtype=int)
+    return asarray(key)
+
+
+def _advanced_index(key):
+    return _index_array(key) or (
+        isinstance(key, tuple) and any(_index_array(k) for k in key)
+    )
+
+
 class ndarray:
     """A homogeneous, multidimensional array. Basic slices share storage."""
+
+    @classmethod
+    def __get_validators__(cls):
+        # GluonTS validates inputs using Pydantic's v1 protocol.
+        def validate(value):
+            if isinstance(value, cls):
+                return value
+            if hasattr(value, "shape") and hasattr(value, "dtype"):
+                return asarray(value)
+            raise TypeError("expected an array")
+
+        yield validate
 
     def __init__(self, shape, dtype=float):
         self._shape = _shape(shape)
@@ -185,6 +284,11 @@ class ndarray:
             raise TypeError("len() of unsized object")
         return self.shape[0]
 
+    def __float__(self):
+        if self.ndim:
+            raise TypeError("only zero-dimensional arrays convert to scalars")
+        return float(self.item())
+
     def __iter__(self):
         if not self.ndim:
             raise TypeError("iteration over a 0-d array")
@@ -212,8 +316,17 @@ class ndarray:
             dtype=dtype if dtype is not None else self.dtype,
         ).reshape(self.shape)
 
+    def _contiguous(self):
+        # Singleton dimensions never advance, even when their stride is zero.
+        expected = 1
+        for size, stride in zip(reversed(self.shape), reversed(self._strides)):
+            if size > 1 and stride != expected:
+                return False
+            expected *= size
+        return True
+
     def _flat(self):
-        if self._strides == _strides(self.shape):
+        if self._contiguous():
             if self._offset == 0 and self.size == len(self._data):
                 return iter(self._data)
             return (
@@ -226,7 +339,10 @@ class ndarray:
         return _offsets(self.shape, self._strides, self._offset)
 
     def _broadcast(self, shape):
-        if self.shape == shape:
+        if self.shape == shape or (
+            len(shape) > self.ndim
+            and (1,) * (len(shape) - self.ndim) + self.shape == shape
+        ):
             return self._flat()
         if self.ndim > len(shape):
             raise ValueError("cannot broadcast to fewer dimensions")
@@ -254,7 +370,9 @@ class ndarray:
             return list(self._flat())
         return [row.tolist() for row in self]
 
-    def astype(self, dtype):
+    def astype(self, dtype, *, copy=True):
+        if not copy and _dtype(dtype) == self.dtype:
+            return self
         dtype = _dtype(dtype)
         cast = _cast(dtype, wrap=True)
         return _view([cast(x) for x in self._flat()], self.shape, dtype)
@@ -275,7 +393,7 @@ class ndarray:
             return _view(
                 self._data, shape, self.dtype, self._strides, self._offset
             )
-        if self._strides != _strides(self.shape):
+        if not self._contiguous():
             return _view(list(self._flat()), shape, self.dtype)
         return _view(self._data, shape, self.dtype, offset=self._offset)
 
@@ -283,11 +401,7 @@ class ndarray:
         return _view(list(self._flat()), (self.size,), self.dtype)
 
     def ravel(self):
-        return (
-            self.reshape(-1)
-            if self._strides == _strides(self.shape)
-            else self.flatten()
-        )
+        return self.reshape(-1) if self._contiguous() else self.flatten()
 
     def transpose(self, *axes):
         if len(axes) == 1 and isinstance(axes[0], (tuple, list)):
@@ -323,7 +437,7 @@ class ndarray:
             tuple(0 if i in axes else slice(None) for i in range(self.ndim))
         )
 
-    def _slice(self, key):
+    def _expand_key(self, key):
         key = key if isinstance(key, tuple) else (key,)
         missing = self.ndim - sum(
             k is not None and k is not Ellipsis for k in key
@@ -338,6 +452,10 @@ class ndarray:
         else:
             key += padding
 
+        return key
+
+    def _slice(self, key):
+        key = self._expand_key(key)
         offset = self._offset
         shape, strides = [], []
         axes = iter(zip(self.shape, self._strides))
@@ -364,12 +482,72 @@ class ndarray:
             self._data, tuple(shape), self.dtype, tuple(strides), offset
         )
 
+    def all(self, axis=None, *, keepdims=False, out=None):
+        from piko.np._reduce import all
+
+        return _write_out(all(self, axis, keepdims=keepdims), out)
+
+    def any(self, axis=None, *, keepdims=False, out=None):
+        from piko.np._reduce import any
+
+        return _write_out(any(self, axis, keepdims=keepdims), out)
+
     def _selection(self, key):
-        key = (
-            asarray(key, dtype=int)
-            if isinstance(key, list) and not key
-            else asarray(key)
-        )
+        from piko.np._indexing import _take_offsets, flatnonzero
+
+        if isinstance(key, tuple):
+            if len(key) == 1:
+                return self._selection(key[0])
+            # Slice the other axes first, then gather along the remaining axis.
+            if sum(_index_array(k) for k in key) == 1:
+                key = self._expand_key(key)
+                i = next(i for i, k in enumerate(key) if _index_array(k))
+                view = self._slice(key[:i] + (slice(None),) + key[i + 1 :])
+                axis = sum(k is None or isinstance(k, slice) for k in key[:i])
+                indices = _index_values(key[i])
+                if indices.dtype == "bool":
+                    if indices.shape != (view.shape[axis],):
+                        raise IndexError("boolean index does not match axis")
+                    indices = flatnonzero(indices)
+                if indices.dtype.kind not in ("i", "u"):
+                    raise IndexError("expected integer indices")
+                return _take_offsets(view, indices, axis)
+
+            if len(key) != self.ndim or any(
+                isinstance(k, slice) or k is None or k is Ellipsis for k in key
+            ):
+                raise IndexError("expected one integer array per axis")
+            arrays = [_index_values(k) for k in key]
+            if any(not a.dtype.startswith(("int", "uint")) for a in arrays):
+                raise IndexError("expected integer arrays")
+            shape = _broadcast_shape(*arrays)
+            # Accumulate strides directly. Validate every coordinate before
+            # assignment so late out-of-bounds indices cannot partially write.
+            count = math.prod(shape)
+            if not count:
+                return shape, []
+            start = self._offset
+            varying = []
+            for a, size, stride in zip(arrays, self.shape, self._strides):
+                if a.size == 1:
+                    index = a.item()
+                    if not -size <= index < size:
+                        raise IndexError("array index out of bounds")
+                    start += (index % size) * stride
+                else:
+                    varying.append((a, size, stride))
+
+            offsets = [start] * count
+            for a, size, stride in varying:
+                for i, index in enumerate(a._broadcast(shape)):
+                    if not -size <= index < size:
+                        raise IndexError("array index out of bounds")
+                    offsets[i] += (
+                        index if index >= 0 else index + size
+                    ) * stride
+            return shape, offsets
+
+        key = _index_values(key)
         if key.dtype == "bool":
             if not key.ndim or self.shape[: key.ndim] != key.shape:
                 raise IndexError("boolean index does not match array shape")
@@ -379,32 +557,45 @@ class ndarray:
                 key.shape, self._strides[: key.ndim], self._offset
             )
             selected = [i for i, keep in zip(starts, key._flat()) if keep]
+            if not tail:
+                return (len(selected),), selected
             strides = self._strides[key.ndim :]
             return (len(selected), *tail), (
                 i for start in selected for i in _offsets(tail, strides, start)
             )
-        if key.dtype.startswith(("int", "uint")) and key.ndim == 1:
-            return (key.size, *self.shape[1:]), [
-                i for j in key._flat() for i in self._slice(j)._indices()
-            ]
+        if key.dtype.startswith(("int", "uint")) and key.ndim >= 1:
+            if not self.ndim:
+                raise IndexError("cannot index a scalar")
+            return _take_offsets(self, key, 0)
         raise IndexError("expected a boolean mask or integer vector")
 
+    def sort(self, axis=-1):
+        from piko.np._reduce import sort
+
+        self[...] = sort(self, axis)
+
     def __getitem__(self, key):
-        if isinstance(key, (list, ndarray)):
+        if _advanced_index(key):
             shape, indices = self._selection(key)
             return _view([self._data[i] for i in indices], shape, self.dtype)
         view = self._slice(key)
-        return view if view.ndim or key is Ellipsis else view.item()
+        if view.ndim or key is Ellipsis:
+            return view
+        return self.dtype.type(view.item())
 
     def __setitem__(self, key, value):
-        if isinstance(key, (list, ndarray)):
+        if _advanced_index(key):
             shape, indices = self._selection(key)
         else:
             view = self._slice(key)
             shape, indices = view.shape, view._indices()
-        cast = _cast(self.dtype)
+        source = asarray(value)
         # Snapshot before writing so overlapping assignments read old values.
-        values = [cast(x) for x in asarray(value)._broadcast(shape)]
+        values = source._broadcast(shape)
+        if source.dtype == self.dtype:
+            values = list(values)
+        else:
+            values = list(map(_cast(self.dtype), values))
         for i, x in zip(indices, values, strict=True):
             self._data[i] = x
 
@@ -462,25 +653,27 @@ class ndarray:
 
         return matmul(other, self)
 
-    def sum(self, axis=None, *, keepdims=False):
+    def sum(self, axis=None, *, keepdims=False, dtype=None, out=None):
         from piko.np._reduce import sum
 
-        return sum(self, axis, keepdims=keepdims)
+        return _write_out(sum(self, axis, dtype=dtype, keepdims=keepdims), out)
 
-    def mean(self, axis=None, *, keepdims=False):
+    def mean(self, axis=None, *, keepdims=False, dtype=None, out=None):
         from piko.np._reduce import mean
 
-        return mean(self, axis, keepdims=keepdims)
+        return _write_out(
+            mean(self, axis, dtype=dtype, keepdims=keepdims), out
+        )
 
-    def min(self, axis=None, *, keepdims=False):
+    def min(self, axis=None, *, keepdims=False, out=None):
         from piko.np._reduce import min
 
-        return min(self, axis, keepdims=keepdims)
+        return _write_out(min(self, axis, keepdims=keepdims), out)
 
-    def max(self, axis=None, *, keepdims=False):
+    def max(self, axis=None, *, keepdims=False, out=None):
         from piko.np._reduce import max
 
-        return max(self, axis, keepdims=keepdims)
+        return _write_out(max(self, axis, keepdims=keepdims), out)
 
     def std(self, axis=None, ddof=0, *, keepdims=False):
         from piko.np._reduce import std
@@ -491,3 +684,11 @@ class ndarray:
         from piko.np._reduce import var
 
         return var(self, axis, ddof=ddof, keepdims=keepdims)
+
+
+def shape(a):
+    return asarray(a).shape
+
+
+def copy(a):
+    return asarray(a).copy()

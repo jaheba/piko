@@ -60,10 +60,13 @@ def _constructor_names(names, width):
 
 def from_numpy(data, schema=None, *, schema_overrides=None, orient=None):
     """Copy a numeric vector or matrix to a dataframe."""
-    from piko.np import asarray
+    from piko.np._array import _asanyarray
 
     return piko.DataFrame(
-        asarray(data), schema, schema_overrides=schema_overrides, orient=orient
+        _asanyarray(data),
+        schema,
+        schema_overrides=schema_overrides,
+        orient=orient,
     )
 
 

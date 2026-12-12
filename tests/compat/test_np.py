@@ -222,3 +222,188 @@ def test_dataframe_array_operations(piko, module):
     assert result.row(2) == (2, 2)
     with pytest.raises(TypeError):
         frame.filter(a)
+
+
+@pytest.mark.parametrize("name", _DTYPES)
+def test_scalar_types(name):
+    dtype = np.dtype(name)
+    reference = numpy.dtype(name)
+    assert dtype == name
+    assert dtype == dtype.type
+    assert dtype.name == reference.name
+    assert dtype.kind == reference.kind
+    assert dtype.itemsize == reference.itemsize
+    assert np.dtype(reference) == np.dtype(reference.type) == dtype
+    for family in (
+        "integer",
+        "signedinteger",
+        "unsignedinteger",
+        "floating",
+        "number",
+    ):
+        assert np.issubdtype(dtype, getattr(np, family)) == numpy.issubdtype(
+            reference, getattr(numpy, family)
+        )
+
+    value = dtype.type(1.375)
+    assert value == reference.type(1.375)
+    assert_array(np.full(2, value), numpy.full(2, reference.type(1.375)))
+
+
+def test_typed_reductions():
+    def forecast(m):
+        a = m.array([1, 2, 4], dtype=m.float32)
+        return m.full((2, 3), a.mean())
+
+    assert_array(forecast(np), forecast(numpy))
+    with numpy.errstate(divide="ignore", invalid="ignore"):
+        for x in (0, 1, -1):
+            assert_array(np.float32(x) / 0, numpy.float32(x) / 0)
+            assert_array(x / np.float32(0), x / numpy.float32(0))
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda m, a: m.append(a, a, axis=1),
+        lambda m, a: m.r_[0, a.ravel().astype(float), 1:4],
+        lambda m, a: m.expand_dims(a, -2),
+        lambda m, a: m.tile(a, (2, 1, 3)),
+        lambda m, a: m.tile(a, (0, 2)),
+        lambda m, a: m.pad(a, ((0, 1), (2, 0)), constant_values=-2),
+        lambda m, a: m.repeat(a, [2, 0, 1], axis=0),
+        lambda m, a: m.ones_like(a, dtype=m.float32),
+        lambda m, a: m.zeros_like(a),
+        lambda m, a: m.diff(a, axis=0, n=2, prepend=0),
+        lambda m, a: m.diff(a > 1),
+        lambda m, a: m.cumsum(a, axis=0),
+        lambda m, a: m.cumsum(a, dtype=m.float32),
+        lambda m, a: m.maximum.accumulate(a, axis=-1),
+        lambda m, a: m.maximum(a, [2, 0]),
+        lambda m, a: m.minimum(a, [2, 0]),
+        lambda m, a: a[::-1, m.array([True, False])],
+        lambda m, a: a[..., [1, 0, 1]],
+        lambda m, a: m.square(a),
+        lambda m, a: m.mod(a, 3),
+        lambda m, a: m.log10(m.abs(a) + 1),
+        lambda m, a: m.interp(a, [-1, 1, 4], [2, 3, 7]),
+        lambda m, a: m.flatnonzero(a),
+        lambda m, a: m.argwhere(a),
+        lambda m, a: a[m.where(a > 0)],
+        lambda m, a: a[[[1], [2]], [1, 0]],
+        lambda m, a: m.take(a, [[-1], [0]], axis=-1),
+        lambda m, a: m.trim_zeros(a.ravel()),
+        lambda m, a: m.searchsorted([0, 2, 2, 4, m.nan], a, side="right"),
+        lambda m, a: m.searchsorted([0, 2, m.nan], [1, m.inf, m.nan]),
+        lambda m, a: m.all(a, axis=0),
+        lambda m, a: m.any(a, axis=-1, keepdims=True),
+        lambda m, a: m.sum(a, axis=(1, 0), keepdims=True),
+        lambda m, a: m.mean(a, axis=(), dtype=m.float32),
+    ],
+)
+def test_timeseries_operations(operation):
+    def run(m):
+        a = m.array([[0, 4, -1], [2, 1, 0]], dtype=m.int16)
+        return operation(m, a.T)
+
+    assert_array(run(np), run(numpy))
+
+
+@pytest.mark.parametrize("op", ["nan_to_num", "nanmin", "nanmax", "nanmedian"])
+def test_missing_values(op):
+    def run(m):
+        a = m.array([[m.nan, 3.0], [1.0, 2.0]], dtype=m.float32)
+        if op == "nan_to_num":
+            a[1] = [m.inf, -m.inf]
+            return m.nan_to_num(a)
+        return getattr(m, op)(a, axis=0)
+
+    assert_array(run(np), run(numpy))
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        lambda m, a: a.mean(axis=1),
+        lambda m, a: m.ma.sum(a, axis=0, keepdims=True),
+        lambda m, a: a.max(axis=1),
+        lambda m, a: m.ma.count(a, axis=0),
+        lambda m, a: m.ma.count_masked(a, axis=1),
+        lambda m, a: a.compressed(),
+        lambda m, a: a.filled(-1),
+        lambda m, a: m.sqrt(a - 2),
+        lambda m, a: (a + 1) * m.ma.array([1, 2, 3], mask=[0, 1, 0]),
+        lambda m, a: a / [1, 0, 2],
+    ],
+)
+def test_masked_arrays(op):
+    def run(m):
+        a = m.ma.masked_invalid(
+            [[1.0, m.nan, 3.0], [m.nan, m.inf, -m.inf], [4.0, 5.0, 6.0]]
+        )
+        return op(m, a)
+
+    with numpy.errstate(invalid="ignore"):
+        actual, expected = run(np), run(numpy)
+    assert_array(np.ma.getmaskarray(actual), numpy.ma.getmaskarray(expected))
+    if numpy.ma.isMaskedArray(expected):
+        assert_array(actual.filled(0), expected.filled(0))
+    else:
+        assert_array(actual, expected)
+
+
+def test_external_inputs():
+    a = numpy.ma.array([2, 4, 8], mask=[True, False, False], dtype=numpy.int16)
+    assert np.ma.array(a).tolist() == [None, 4, 8]
+    assert np.mean(a) == 6
+    assert_array(np.asarray(a)[a.mask], a.data[a.mask])
+    assert_array(
+        np.asarray(a).astype(numpy.float32), a.data.astype(numpy.float32)
+    )
+
+
+@pytest.mark.parametrize("op", ["mean", "std", "var"])
+def test_masked_float32_width(op):
+    def run(m):
+        a = m.ma.array(
+            [[1, 3], [2, 4]], mask=[[0, 1], [0, 0]], dtype=m.float32
+        )
+        return getattr(a, op)(axis=0).filled(0)
+
+    assert_array(run(np), run(numpy))
+
+
+@pytest.mark.parametrize("axis", [0, 1, -1, (0, 1)])
+def test_strided_masked_groups(axis):
+    def run(m):
+        data = m.arange(120).reshape(5, 6, 4)
+        masked = m.ma.array(data, mask=data % 3 == 0)
+        view = masked[::-1, 1::2, ::2].transpose(2, 0, 1)
+        return view.sum(axis=axis).filled(-1), view.count(
+            axis=axis, keepdims=True
+        )
+
+    for actual, expected in zip(run(np), run(numpy)):
+        assert_array(actual, expected)
+
+
+def test_numeric_vector_storage():
+    for values in (
+        [],
+        [1.0, 2.0, np.float64(3)],
+        [np.float32(0.1), np.float32(2)],
+        [1.0, True, 2],
+    ):
+        reference = [
+            numpy.dtype(value.dtype.name).type(value)
+            if isinstance(value, np.number)
+            else value
+            for value in values
+        ]
+        assert_array(np.asarray(values), numpy.asarray(reference))
+    for start in [-(1 << 63) - 2, (1 << 63) - 2]:
+        expected = [
+            (i + (1 << 63)) % (1 << 64) - (1 << 63)
+            for i in range(start, start + 4)
+        ]
+        assert np.arange(start, start + 4).tolist() == expected

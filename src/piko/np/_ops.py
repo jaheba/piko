@@ -3,8 +3,16 @@
 import builtins
 import math
 import operator
+from bisect import bisect_right
 
-from piko.np._array import _broadcast_shape, _result, asarray
+from piko.np._array import (
+    _broadcast_shape,
+    _result,
+    _view,
+    _write_out,
+    asarray,
+    ndarray,
+)
 from piko.np._dtype import _cast, _promote
 
 _COMPARISONS = (
@@ -45,6 +53,11 @@ def _common_dtype(left, right, a, b):
 
 
 def _apply(op, left, right):
+    from piko.np import ma
+
+    if ma.isMaskedArray(left) or ma.isMaskedArray(right):
+        return ma._binary(op, left, right)
+
     a, b = asarray(left), asarray(right)
     shape = _broadcast_shape(a, b)
     target = _common_dtype(left, right, a, b)
@@ -93,20 +106,46 @@ def _apply(op, left, right):
         modulus = 1 << int(target.lstrip("uint"))
         op = lambda x, y: pow(x, y, modulus)
 
-    return _result(
-        map(op, a._broadcast(shape), b._broadcast(shape)), shape, target
-    )
+    values = map(op, a._broadcast(shape), b._broadcast(shape))
+    # Python float operations already produce doubles, including on overflow.
+    if (
+        shape
+        and a.dtype == b.dtype == "float64"
+        and op in (operator.add, operator.sub, operator.mul)
+    ):
+        return _view(list(values), shape, target)
+    return _result(values, shape, target)
 
 
 def _unary(func, a, *, predicate=False):
+    from piko.np import ma
+
+    if ma.isMaskedArray(a):
+        data = ma.getdata(a)
+        mask = ma.getmaskarray(a).copy()
+        if func is math.sqrt:
+            mask |= data < 0
+        if func in (math.log, math.log10):
+            mask |= data <= 0
+        return ma.MaskedArray(_unary(func, data, predicate=predicate), mask)
+
     a = asarray(a)
-    target = "bool" if predicate else _promote(a.dtype, "float16")
+    if predicate:
+        # isfinite and isnan already return booleans for every numeric dtype.
+        if not a.ndim:
+            return func(a.item())
+        return _view(list(map(func, a._flat())), a.shape, "bool")
+    target = _promote(a.dtype, "float16")
 
     def evaluate(x):
         try:
             return func(x)
         except ValueError:
-            return -math.inf if func is math.log and x == 0 else math.nan
+            return (
+                -math.inf
+                if func in (math.log, math.log10) and x == 0
+                else math.nan
+            )
         except OverflowError:
             return math.inf
 
@@ -119,6 +158,10 @@ def sqrt(x):
 
 def exp(x):
     return _unary(math.exp, x)
+
+
+def log10(x):
+    return _unary(math.log10, x)
 
 
 def log(x):
@@ -142,7 +185,7 @@ def isfinite(x):
 
 
 def abs(x):
-    return builtins.abs(asarray(x))
+    return builtins.abs(x if isinstance(x, ndarray) else asarray(x))
 
 
 def round(a, decimals=0):
@@ -165,17 +208,20 @@ def greater(x1, x2):
     return _apply(operator.gt, x1, x2)
 
 
-def where(condition, x, y):
+def where(condition, x=None, y=None):
+    if x is None and y is None:
+        from piko.np._indexing import nonzero
+
+        return nonzero(condition)
     mask, a, b = asarray(condition), asarray(x), asarray(y)
     shape = _broadcast_shape(mask, a, b)
     values = zip(
         mask._broadcast(shape), a._broadcast(shape), b._broadcast(shape)
     )
-    return _result(
-        (v if keep else w for keep, v, w in values),
-        shape,
-        _common_dtype(x, y, a, b),
-    )
+    selected = (v if keep else w for keep, v, w in values)
+    if shape and a.dtype == b.dtype:
+        return _view(list(selected), shape, a.dtype)
+    return _result(selected, shape, _common_dtype(x, y, a, b))
 
 
 def matmul(x1, x2):
@@ -202,3 +248,69 @@ def dot(a, b):
     if not a.ndim or not b.ndim:
         return a * b
     return matmul(a, b)
+
+
+def array_equal(a, b, equal_nan=False):
+    a, b = asarray(a), asarray(b)
+    return a.shape == b.shape and builtins.all(
+        x == y or (equal_nan and math.isnan(x) and math.isnan(y))
+        for x, y in zip(a._flat(), b._flat())
+    )
+
+
+def mod(x, y):
+    return _apply(operator.mod, x, y)
+
+
+def square(x):
+    a = x if isinstance(x, ndarray) else asarray(x)
+    return a * a
+
+
+def interp(x, xp, fp):
+    x = asarray(x)
+    xp, fp = asarray(xp), asarray(fp)
+    if xp.ndim != 1 or fp.ndim != 1:
+        raise ValueError("sample coordinates must be vectors")
+    xp, fp = xp.tolist(), fp.tolist()
+    if not xp or len(xp) != len(fp):
+        raise ValueError("invalid sample coordinates")
+
+    def linear(t):
+        if math.isnan(t):
+            return math.nan
+        j = bisect_right(xp, t)
+        if j == 0:
+            return fp[0]
+        if j == len(xp):
+            return fp[-1]
+        return fp[j - 1] + (t - xp[j - 1]) * (fp[j] - fp[j - 1]) / (
+            xp[j] - xp[j - 1]
+        )
+
+    return _result(map(linear, x._flat()), x.shape, "float64")
+
+
+def invert(a, out=None):
+    value = ~asarray(a)
+    return _write_out(value, out)
+
+
+def nan_to_num(x):
+    a = asarray(x)
+    limits = {
+        "float16": 65504.0,
+        "float32": float.fromhex("0x1.fffffep127"),
+        "float64": float.fromhex("0x1.fffffffffffffp1023"),
+    }
+    if a.dtype not in limits:
+        return a.copy()
+
+    def replace(v):
+        if math.isnan(v):
+            return 0.0
+        if math.isinf(v):
+            return math.copysign(limits[a.dtype], v)
+        return v
+
+    return _result(map(replace, a._flat()), a.shape, a.dtype)
