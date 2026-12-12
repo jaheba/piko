@@ -14,14 +14,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def workload(root, case, variant):
-    from piko._io import _csv_column, _csv_type
+    from piko._io import _csv_column, _infer_csv_column
 
     if case == "typing":
         # Time inference and conversion on identical, already parsed fields.
         raw = [str(i) for i in range(30000)]
         start = perf_counter()
         if variant == "infer":
-            assert _csv_type(raw) == pk.Int64
+            assert _infer_csv_column(raw, schema_only=True)[0] == pk.Int64
+        elif variant == "combined":
+            dtype, parsed = _infer_csv_column(raw)
+            assert dtype == pk.Int64 and parsed[-1] == 29999
         else:
             assert _csv_column(raw, pk.Int64)[-1] == 29999
         return perf_counter() - start, None
@@ -145,7 +148,7 @@ def main():
         ):
             for cap in (0, 22, 64):
                 for case, variants in (
-                    ("typing", ["infer", "convert"]),
+                    ("typing", ["infer", "convert", "combined"]),
                     ("join", ["eager", "tuned", "lazy"]),
                     ("join-partial", ["eager", "tuned", "lazy"]),
                     ("join-inferred", ["eager", "tuned", "lazy"]),

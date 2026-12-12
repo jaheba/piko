@@ -1044,10 +1044,46 @@ def test_csv_preserves_identifier_spellings(pk):
     ]
 
 
+def test_csv_inferred_values_preserve_spelling_and_signed_zero(piko):
+    from math import copysign
+
+    data = (
+        b"early,late,id,flag,empty\n"
+        b"-0,1.25,001,TRUE,\n"
+        b",,-00,,\n"
+        b"0.5,-00,2.50,false,\n"
+        b"9007199254740994,2,text,True,\n"
+    )
+    query = piko.scan_csv(data)
+    for frame in (piko.read_csv(data), query.collect()):
+        assert (
+            frame.schema
+            == query.collect_schema()
+            == {
+                "early": piko.Float64,
+                "late": piko.Float64,
+                "id": piko.String,
+                "flag": piko.Boolean,
+                "empty": piko.Null,
+            }
+        )
+        rows = frame.rows()
+        assert rows == [
+            (-0.0, 1.25, "001", True, None),
+            (None, None, "-00", None, None),
+            (0.5, -0.0, "2.50", False, None),
+            (9007199254740994.0, 2.0, "text", True, None),
+        ]
+        assert copysign(1, rows[0][0]) == copysign(1, rows[2][1]) == -1
+        assert isinstance(rows[3][0], float)
+        assert isinstance(rows[3][1], float)
+
+
 def test_csv_preserves_integers_that_cannot_widen_to_float(piko):
     for fields in (
         ["9223372036854775808", "9223372036854775809"],
         ["9007199254740992", "9007199254740993", "0.5"],
+        ["0.5", "-9007199254740993"],
     ):
         data = ("id\n" + "\n".join(fields)).encode()
         frame = piko.read_csv(data)

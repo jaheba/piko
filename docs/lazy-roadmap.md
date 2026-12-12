@@ -329,9 +329,38 @@ any types.
 | Monty 64 MB | Key only | 540.07 | 84.61 | 85.64 |
 | Monty 64 MB | None | 553.35 | 97.77 | 98.91 |
 
+### Reuse parsed CSV values
+
+Inference now keeps the parsed column unless a later field requires a
+fallback. A string fallback uses the original fields, including leading
+zeros. If a column of integers widens to floats, bulk conversion preserves
+the sign of `-0`. Schema-only queries skip the parsed column buffer.
+Short integers with at most 15 digits can be represented exactly as either
+Int64 or Float64, so they skip the range and precision checks.
+
+The following medians in milliseconds compare the inferred lazy workloads
+in `benchmarks/lazy_workloads.py` against commit `3646b98`. Each case ran
+five times after a warmup. The grouped scans have 30,000 rows and the
+wide join has 12,000 rows on each side.
+
+| Runtime | Workload | Before | After |
+| --- | --- | ---: | ---: |
+| CPython | 17 groups | 18.39 | 13.70 |
+| CPython | 15,000 groups | 21.25 | 16.35 |
+| CPython | Wide join | 25.62 | 21.94 |
+| Monty 22 MB | 17 groups | 89.02 | 71.07 |
+| Monty 22 MB | 15,000 groups | 97.27 | 79.07 |
+| Monty 22 MB | Wide join | 97.95 | 83.98 |
+| Monty 64 MB | 17 groups | 90.31 | 72.32 |
+| Monty 64 MB | 15,000 groups | 98.70 | 79.57 |
+| Monty 64 MB | Wide join | 99.73 | 85.87 |
+
+These workloads mostly contain integers. A separate microbenchmark on
+30,000 copies of `3.5` showed a Monty slowdown from 11.33 to 12.18 ms
+for inference and conversion alone. CPython improved from 3.07 to 2.62 ms.
+
 ## Next steps
 
-- Investigate reusing parsed numeric values during inference. Preserve
-  mixed-type fallback and integers that would lose precision as floats.
+- Profile float-heavy CSV inference on Monty.
 - Measure bounded shifts in input order separately from windows that
   require all rows in a partition.

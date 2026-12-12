@@ -48,46 +48,67 @@ def _write(text, file):
     return None
 
 
-def _csv_type(values):
+def _infer_csv_column(values, schema_only=False):
+    # Keep the original fields intact until even the last field has passed
+    # inference. A late String fallback must preserve spelling and precision.
+    parsed = None if schema_only else []
     dtype = Null
     lossy_float = False
     for value in values:
         if value is None:
+            if parsed is not None:
+                parsed.append(None)
             continue
-        if value.lower() in ("true", "false"):
+        # Python accepts Unicode digits, whitespace and underscores in
+        # numbers, but those spellings can distinguish CSV identifiers.
+        if not value.isascii():
+            return String, values
+        lower = value.lower()
+        if lower in ("true", "false"):
+            number = lower == "true"
             kind = Boolean
-        else:
-            # Python accepts whitespace, underscores and Unicode digits in
-            # numbers, but those spellings can distinguish CSV identifiers.
-            if value != value.strip() or "_" in value or not value.isascii():
-                return String
-            digits = value[1:] if value.startswith(("+", "-")) else value
-            if digits.isdigit():
-                if value.startswith("+"):
-                    return String
-                try:
-                    integer = _check_int(int(value))
-                except OverflowError, ValueError:
-                    return String
-                if not -(2**53) <= integer <= 2**53:
-                    lossy_float |= int(float(integer)) != integer
+        elif value.isdigit() or (
+            value.startswith("-") and value[1:].isdigit()
+        ):
+            # Up to 15 digits always fit exactly in Int64 and Float64.
+            if len(value) <= 15 and dtype == Float64:
+                number = float(value)
+                kind = Float64
+            elif len(value) <= 15:
+                number = int(value)
                 kind = Int64
             else:
                 try:
-                    float(value)
-                    kind = Float64
-                except ValueError:
-                    return String
+                    number = _check_int(int(value))
+                except OverflowError, ValueError:
+                    return String, values
+                if not -(2**53) <= number <= 2**53:
+                    lossy_float |= int(float(number)) != number
+                kind = Int64
+        else:
+            if value != value.strip() or "_" in value:
+                return String, values
+            if value.startswith("+") and value[1:].isdigit():
+                return String, values
+            try:
+                number = float(value)
+                kind = Float64
+            except ValueError:
+                return String, values
         if dtype == Null:
             dtype = kind
         elif kind != dtype:
-            if kind in (Int64, Float64) and dtype in (Int64, Float64):
-                dtype = Float64
-            else:
-                return String
-    if dtype == Float64 and lossy_float:
-        return String
-    return dtype
+            if kind == Boolean or dtype == Boolean or lossy_float:
+                return String, values
+            # Let the bulk converter handle mixed columns, including
+            # integer tokens like -0 whose sign matters for Float64.
+            dtype = Float64
+            parsed = None
+        if parsed is not None:
+            parsed.append(number)
+    if parsed is None:
+        parsed = [] if schema_only else _csv_column(values, Float64)
+    return dtype, parsed
 
 
 def _csv_column(values, dtype):
@@ -570,7 +591,11 @@ def _parse_csv(
         if name in errors:
             raise errors[name]
         values = apply_markers(name, values)
-        dtype = declared[name] if name in declared else _csv_type(values)
+        if name not in declared:
+            types[name], converted = _infer_csv_column(values, schema_only)
+            data[name] = [] if schema_only else converted
+            continue
+        dtype = declared[name]
         if not _valid_dtype(dtype):
             raise ValueError(f"unknown type {dtype!r} for column {name!r}")
         types[name] = dtype

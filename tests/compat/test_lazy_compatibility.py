@@ -446,3 +446,18 @@ def test_partially_typed_join_projection(pk):
             ("id", pk.Int64),
         ]
         assert q.collect().rows() == expected
+
+
+def test_lazy_csv_inferred_numeric_promotion(pk):
+    data = b"a,b,c\n1,0.25,true\n,2,\n3.5,,false\n"
+    q = pk.scan_csv(data)
+    assert dict(q.collect_schema()) == {
+        "a": pk.Float64,
+        "b": pk.Float64,
+        "c": pk.Boolean,
+    }
+    assert q.collect().rows() == [
+        (1.0, 0.25, True),
+        (None, 2.0, None),
+        (3.5, None, False),
+    ]

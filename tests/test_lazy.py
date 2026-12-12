@@ -1066,13 +1066,13 @@ def test_join_headers_rechecked_at_collection(tmp_path):
 def test_join_header_projection_skips_inference(monkeypatch):
     from piko import _io
 
-    original = _io._csv_type
+    original = _io._infer_csv_column
 
-    def infer(values):
+    def infer(values, schema_only):
         assert "unused" not in values
-        return original(values)
+        return original(values, schema_only)
 
-    monkeypatch.setattr(_io, "_csv_type", infer)
+    monkeypatch.setattr(_io, "_infer_csv_column", infer)
     a = pk.scan_csv(b"id,v,skip\n1,3,unused\n")
     b = pk.scan_csv(b"id,n,skip\n1,2,unused\n")
     q = a.join(b, on="id").select(total=pk.col("v") + pk.col("n"))
