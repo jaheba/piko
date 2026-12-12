@@ -1,12 +1,18 @@
 [project]
 name = "piko-parquet"
-version = "0.3.0.dev0"
+version = "0.3.0"
 description = "Pure Python Parquet reader and writer for Piko on CPython and Monty"
 readme = "README.md"
+authors = [{ name = "Jasper Zschiegner", email = "piko@jaheba.dev" }]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.14"
-dependencies = ["piko-piko==0.3.0.dev0"]
+dependencies = ["piko-piko==0.3.0"]
+
+[project.urls]
+Documentation = "https://jaheba.github.io/piko/api/#parquet-input-and-output"
+Repository = "https://github.com/jaheba/piko"
+Changelog = "https://github.com/jaheba/piko/blob/main/CHANGELOG.md"
 
 [tool.uv.sources]
 piko-piko = { workspace = true }

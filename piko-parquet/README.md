@@ -5,9 +5,11 @@ The only runtime dependency is the matching version of `piko-piko`.
 The package implements Parquet metadata, page encodings, Snappy, Gzip,
 LZ4 and Zstandard in Python.
 
-The `piko-parquet` distribution provides the `piko.parquet` subpackage.
-From the Piko repository root, run `uv sync --locked` to install the
-workspace. Use `uv build --package piko-parquet` to build this package alone.
+Install `piko-parquet` on Python 3.14 or newer to use `piko.parquet`.
+
+```sh
+python -m pip install piko-parquet
+```
 
 ```python
 import piko as pk
@@ -18,7 +20,7 @@ data = pq.write_parquet(orders, compression="zstd")
 assert pq.read_parquet(data, columns=["count"], n_rows=2).rows() == [(1,), (2,)]
 ```
 
-The Piko workspace also exposes `frame.write_parquet()`, `pk.read_parquet()`
+Piko also exposes `frame.write_parquet()`, `pk.read_parquet()`
 and `pk.scan_parquet()`. Use a lazy scan to select columns, filter row
 groups using their statistics or group rows across several files.
 
@@ -43,6 +45,8 @@ assert query.collect().rows() == [("B",), (None,)]
   columns can use delta encoding. Legacy list and INT96 writes are opt-in. See the [API reference](https://jaheba.github.io/piko/api/#parquet-input-and-output)
   for type representations, dictionary inputs and format limits.
 
+From the Piko repository root, run `uv sync --locked` to install the
+workspace. Use `uv build --package piko-parquet` to build this package alone.
 For Monty, mount `piko-parquet/src/piko/parquet` at `/data/piko/parquet`
 alongside `piko/src` mounted at `/data`.
 

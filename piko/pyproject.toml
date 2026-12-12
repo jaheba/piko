@@ -1,6 +1,6 @@
 [project]
 name = "piko-piko"
-version = "0.3.0.dev0"
+version = "0.3.0"
 description = "A small dataframe library for CPython and Monty"
 readme = "README.md"
 authors = [{ name = "Jasper Zschiegner", email = "piko@jaheba.dev" }]
@@ -8,6 +8,11 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = []
+
+[project.urls]
+Documentation = "https://jaheba.github.io/piko/"
+Repository = "https://github.com/jaheba/piko"
+Changelog = "https://github.com/jaheba/piko/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["uv_build>=0.11.12,<0.12.0"]

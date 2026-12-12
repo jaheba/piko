@@ -7,6 +7,20 @@
 
 Piko is a zero-dependency pure-Python dataframe library. It implements a subset of the [Polars](https://docs.pola.rs/) eager and lazy APIs and targets sandboxed environments like [Monty](https://github.com/pydantic/monty).
 
+## Install
+
+Use Python 3.14 or newer. Install the core library with `python -m pip install piko-piko`.
+Each optional package installs the matching core version automatically.
+
+| Package | Features | Runtime |
+| --- | --- | --- |
+| `piko-piko` | DataFrames, Series and lazy queries | CPython and Monty |
+| `piko-np` | Numeric arrays and dataframe conversions | CPython |
+| `piko-parquet` | Parquet reads, writes and lazy scans | CPython and Monty |
+
+To install all three together, run `python -m pip install piko-np piko-parquet`.
+For Monty, see the [mount instructions](https://jaheba.github.io/piko/usage/#run-a-query-in-monty).
+
 ## Example
 
 Filter paid orders and total revenue by country.

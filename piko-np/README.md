@@ -4,6 +4,10 @@ The `piko-np` distribution provides `piko.np`, a pure-Python subset of the
 NumPy array API for CPython 3.14 and newer. Its only runtime dependency is
 the matching version of `piko-piko`. NumPy is optional.
 
+```sh
+python -m pip install piko-np
+```
+
 ```python
 import piko as pk
 from piko import np

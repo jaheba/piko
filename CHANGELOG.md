@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0
+
+Piko now ships as three distributions. Install `piko-piko` for the core library or
+`pip install piko-np piko-parquet` for all three. Both extensions require
+`piko-piko==0.3.0` and can be installed independently.
+
+### DataFrames and Series (`piko-piko`)
+
+- Use signed and unsigned integers from 8 to 128 bits and Float16, Float32 and Float64 columns. Out-of-range integer casts raise by default or produce nulls with `strict=False`.
+- Join integer keys of different widths and signedness when a common integer type covers both ranges. Eager and lazy joins preserve integer precision above `2**53`. Float keys can also differ in width.
+- Store binary values, fixed-scale decimals, ordered maps, and nanosecond timestamps and times. Maps preserve duplicate keys and their order.
+- Core remains dependency-free. In source checkouts, mount `piko/src` at `/data` in Monty. The previous mount used `src`.
+
+### Numeric arrays on CPython (`piko-np`)
+
+- Use `from piko import np` for a pure-Python subset of the NumPy API, including multidimensional arrays, broadcasting, slicing, masked arrays, reductions, and matrix multiplication. NumPy is optional.
+- Convert numeric Series and DataFrames with `to_numpy()` and construct frames with `pk.from_numpy()`. Conversions copy the data. Nulls become NaN and remain NaN when converted back.
+
+### Parquet on CPython and Monty (`piko-parquet`)
+
+- Read, write and scan Parquet with `pk.read_parquet()`, `frame.write_parquet()` and `pk.scan_parquet()`. Use uncompressed data or Snappy, Gzip, LZ4 or Zstandard compression.
+- Scan multiple files, select columns and skip row groups using statistics. The browser notebook can scan remote Parquet files and rerun individual cells with interactive filters.
+
 ## 0.2.0
 
 ### Lazy queries
