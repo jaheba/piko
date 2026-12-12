@@ -315,7 +315,7 @@ def main(ctx, sizes, workloads, monty, repeat, memory) -> None:
                 f"Monty executable not found: {binary}", param_hint="--monty"
             )
         title = f"Piko (Monty {i})" if len(monty) > 1 else "Piko (Monty)"
-        mount = f"{HERE.parent / 'src'}::/data::ro"
+        mount = f"{HERE.parent / 'piko/src'}::/data::ro"
         backends.append(Backend(title, (path, "--mount", mount)))
         version = subprocess.check_output(
             [path, "--version"], text=True

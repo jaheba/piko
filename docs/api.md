@@ -1080,7 +1080,7 @@ frame method below use the same implementation.
 
 In a source checkout, `uv sync --locked` installs the workspace. On Monty,
 mount `piko-parquet/src/piko/parquet` at `/data/piko/parquet` alongside
-the regular Piko mount at `/data`.
+`piko/src` at `/data`.
 
 ```python
 orders = pk.DataFrame({

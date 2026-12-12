@@ -9,7 +9,7 @@ on:
       - docs/**
       - examples/notebook/**
       - examples/data/*.csv
-      - src/piko/**
+      - piko/src/piko/**
       - piko-parquet/src/piko/parquet/**
   workflow_dispatch:
 

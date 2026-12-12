@@ -12,7 +12,7 @@ def monty():
     runtime = pytest.importorskip("pydantic_monty")
     with (
         runtime.MountDir(
-            host_path=ROOT / "src", virtual_path="/data", mode="read-only"
+            host_path=ROOT / "piko/src", virtual_path="/data", mode="read-only"
         ) as source,
         runtime.MountDir(
             host_path=ROOT / "tests",

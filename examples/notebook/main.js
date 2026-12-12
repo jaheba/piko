@@ -15,11 +15,11 @@ import plotSource from './notebook_plot.py?raw'
 import { importPath, isNotebook, notebookRoot, openBrowserStorage, parseNotebook, storedFiles, storeFile } from './workspace.js'
 import './style.css'
 
-const sourceFiles = import.meta.glob('../../src/piko/*.py', { eager: true, import: 'default', query: '?raw' })
+const sourceFiles = import.meta.glob('../../piko/src/piko/*.py', { eager: true, import: 'default', query: '?raw' })
 const parquetFiles = import.meta.glob('../../piko-parquet/src/piko/parquet/*.py', { eager: true, import: 'default', query: '?raw' })
 const dataFiles = import.meta.glob('../data/*.csv', { eager: true, import: 'default', query: '?raw' })
 const notebookFiles = import.meta.glob('./notebooks/*.ipynb', { eager: true, import: 'default', query: '?raw' })
-const sources = new Map(Object.entries(sourceFiles).map(([path, code]) => [path.replace('../../src', notebookRoot), code]))
+const sources = new Map(Object.entries(sourceFiles).map(([path, code]) => [path.replace('../../piko/src', notebookRoot), code]))
 for (const [path, code] of Object.entries(parquetFiles)) {
   sources.set(path.replace('../../piko-parquet/src', notebookRoot), code)
 }

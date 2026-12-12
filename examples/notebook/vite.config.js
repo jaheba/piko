@@ -12,7 +12,7 @@ export default defineConfig({
       allow: [
         searchForWorkspaceRoot(process.cwd()),
         fileURLToPath(new URL('../../docs/assets/', import.meta.url)),
-        fileURLToPath(new URL('../../src/piko/', import.meta.url)),
+        fileURLToPath(new URL('../../piko/src/piko/', import.meta.url)),
         fileURLToPath(new URL('../../piko-parquet/src/piko/parquet/', import.meta.url)),
         fileURLToPath(new URL('../data/', import.meta.url)),
       ],

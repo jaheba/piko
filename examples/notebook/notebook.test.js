@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { createKernel, framePreview, seriesPreview } from './kernel.js'
 import { importPath, notebookRoot, parseNotebook } from './workspace.js'
 
-const sourceDirectory = new URL('../../src/piko/', import.meta.url)
+const sourceDirectory = new URL('../../piko/src/piko/', import.meta.url)
 const sources = new Map()
 const notebooks = []
 for (const [directory, folder, ext] of [

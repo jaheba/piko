@@ -64,8 +64,9 @@ types, or `summary.head(1).to_dicts()` to export just the first row.
 
 Install the optional Monty client in the host environment, for example by
 starting a Python session with `uv run --with pydantic-monty python` from the
-repository root. Mount `src` read-only at `/data` so the sandbox can import Piko.
-Pass input columns through `inputs` and return row dictionaries to the host.
+repository root. Mount `piko/src` read-only at `/data` so the sandbox can
+import Piko. Pass input columns through `inputs` and return row dictionaries
+to the host.
 
 ```python
 from pathlib import Path
@@ -89,7 +90,7 @@ summary.to_dicts()
 
 with (
     MountDir(
-        host_path=Path.cwd() / 'src', virtual_path='/data', mode='read-only'
+        host_path=Path.cwd() / 'piko/src', virtual_path='/data', mode='read-only'
     ) as mount,
     Monty() as pool,
     pool.checkout() as session,

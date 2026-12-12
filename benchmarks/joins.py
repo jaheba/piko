@@ -78,7 +78,7 @@ def main():
     if min(args.rows, args.repeat) < 1:
         parser.error("rows and repeat must be positive")
 
-    mount = f"{Path(__file__).resolve().parents[1] / 'src'}::/data::ro"
+    mount = f"{Path(__file__).resolve().parents[1] / 'piko/src'}::/data::ro"
     runtimes = [
         ("Polars", "polars", (sys.executable,)),
         ("CPython", "piko", (sys.executable,)),

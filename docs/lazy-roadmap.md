@@ -75,7 +75,7 @@ To repeat the comparison, pass the saved pre-refactor source directory
 with lazy support to the benchmark.
 
 ```sh
-uv run --locked --with pydantic-monty==1.7.0 python benchmarks/shared_execution.py /path/to/previous/src
+uv run --locked --with pydantic-monty==1.7.0 python benchmarks/shared_execution.py /path/to/previous/piko/src
 ```
 
 ## 2. Shared grouped reductions (implemented)

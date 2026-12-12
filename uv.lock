@@ -9,6 +9,17 @@ members = [
     "piko-piko",
 ]
 
+[manifest.dependency-groups]
+dev = [
+    { name = "click", specifier = ">=8.5.1" },
+    { name = "hypothesis", specifier = ">=6.173.0" },
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "polars" },
+    { name = "pytest" },
+    { name = "rich", specifier = ">=15.0.0" },
+    { name = "ruff" },
+]
+
 [[package]]
 name = "click"
 version = "8.5.1"
@@ -188,7 +199,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "piko-piko", editable = "." }]
+requires-dist = [{ name = "piko-piko", editable = "piko" }]
 
 [[package]]
 name = "piko-parquet"
@@ -199,40 +210,12 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "piko-piko", editable = "." }]
+requires-dist = [{ name = "piko-piko", editable = "piko" }]
 
 [[package]]
 name = "piko-piko"
 version = "0.3.0.dev0"
-source = { editable = "." }
-
-[package.dev-dependencies]
-dev = [
-    { name = "click" },
-    { name = "hypothesis" },
-    { name = "numpy" },
-    { name = "piko-np" },
-    { name = "piko-parquet" },
-    { name = "polars" },
-    { name = "pytest" },
-    { name = "rich" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "click", specifier = ">=8.5.1" },
-    { name = "hypothesis", specifier = ">=6.173.0" },
-    { name = "numpy", specifier = ">=2.5.5" },
-    { name = "piko-np", editable = "piko-np" },
-    { name = "piko-parquet", editable = "piko-parquet" },
-    { name = "polars" },
-    { name = "pytest" },
-    { name = "rich", specifier = ">=15.0.0" },
-    { name = "ruff" },
-]
+source = { editable = "piko" }
 
 [[package]]
 name = "pluggy"

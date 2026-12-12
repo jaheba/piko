@@ -84,6 +84,21 @@ method options. [Usage guide](https://jaheba.github.io/piko/usage/) ·
 [API reference](https://jaheba.github.io/piko/api/) ·
 [Interactive notebook](https://jaheba.github.io/piko/notebook/)
 
+## Develop from a checkout
+
+Run `uv sync --locked` from the repository root to install all three
+workspace members and the development tools. Run `uv run --locked pytest`
+to test them together.
+
+| Distribution | Source | Import |
+| --- | --- | --- |
+| `piko-piko` | [piko/src/piko](piko/src/piko) | `import piko as pk` |
+| `piko-np` | [piko-np/src/piko/np](piko-np/src/piko/np) | `from piko import np` |
+| `piko-parquet` | [piko-parquet/src/piko/parquet](piko-parquet/src/piko/parquet) | `import piko.parquet as pq` |
+
+Use `uv build --all-packages` to build all distributions or
+`uv build --package piko-piko` to build only core.
+
 ## Preview the documentation
 
 Run the same theme and MkDocs versions as GitHub Pages from the repository root.

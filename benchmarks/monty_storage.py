@@ -76,7 +76,7 @@ def main():
     if min(args.rows, args.copies, args.repeat, args.processes) < 1:
         parser.error("benchmark parameters must be positive")
 
-    mount = f"{Path(__file__).resolve().parents[1] / 'src'}::/data::ro"
+    mount = f"{Path(__file__).resolve().parents[1] / 'piko/src'}::/data::ro"
     commands = [
         (str(path.resolve()), "--mount", mount)
         for path in (args.baseline, args.packed)

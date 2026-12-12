@@ -1,7 +1,8 @@
 """Compare two Piko source trees, including eager and lazy pipelines.
 
-Pass the previous checkout's src directory as the sole argument. Both versions
-must support lazy queries. Each timed loop excludes imports and input setup.
+Pass the previous checkout's source root (piko/src or src) as the sole
+argument. Both versions must support lazy queries. Each timed loop excludes
+imports and input setup.
 """
 
 import json
@@ -12,7 +13,7 @@ from statistics import median
 
 import pydantic_monty as monty
 
-SOURCE = Path(__file__).resolve().parents[1] / "src"
+SOURCE = Path(__file__).resolve().parents[1] / "piko/src"
 # Execute the same code in a fresh interpreter for each version and round.
 WORKLOAD = """
 from time import perf_counter

@@ -44,7 +44,7 @@ assert query.collect().rows() == [("B",), (None,)]
   for type representations, dictionary inputs and format limits.
 
 For Monty, mount `piko-parquet/src/piko/parquet` at `/data/piko/parquet`
-alongside Piko's `src` mounted at `/data`.
+alongside `piko/src` mounted at `/data`.
 
 ## Benchmarks
 

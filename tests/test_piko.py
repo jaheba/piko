@@ -76,17 +76,20 @@ EXAMPLE_RESULTS = {
 
 def test_workspace_package_versions():
     root = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    core = root["project"]
+    packages = {}
+    for member in root["tool"]["uv"]["workspace"]["members"]:
+        manifest = ROOT / member / "pyproject.toml"
+        packages[member] = tomllib.loads(manifest.read_text())["project"]
+
+    core = packages.pop("piko")
+    assert core["dependencies"] == []
     version = core["version"]
     core_pin = f"{core['name']}=={version}"
 
     # Extensions use private core APIs, so wheels must resolve as a matched set.
-    for member in root["tool"]["uv"]["workspace"]["members"]:
-        for directory in ROOT.glob(member):
-            manifest = directory / "pyproject.toml"
-            package = tomllib.loads(manifest.read_text())["project"]
-            assert package["version"] == version, manifest
-            assert core_pin in package["dependencies"], manifest
+    for member, package in packages.items():
+        assert package["version"] == version, member
+        assert core_pin in package["dependencies"], member
 
 
 @pytest.mark.parametrize("name", EXAMPLE_RESULTS)

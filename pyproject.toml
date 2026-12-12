@@ -1,35 +1,16 @@
-[project]
-name = "piko-piko"
-version = "0.3.0.dev0"
-description = "A small dataframe library for CPython and Monty"
-readme = "README.md"
-authors = [{ name = "Jasper Zschiegner", email = "piko@jaheba.dev" }]
-license = "MIT"
-license-files = ["LICENSE"]
-requires-python = ">=3.14"
-dependencies = []
-
 [dependency-groups]
 dev = [
     "click>=8.5.1",
     "hypothesis>=6.173.0",
     "numpy>=2.5.5",
-    "piko-np",
-    "piko-parquet",
     "polars",
     "pytest",
     "rich>=15.0.0",
     "ruff",
 ]
 
-[build-system]
-requires = ["uv_build>=0.11.12,<0.12.0"]
-build-backend = "uv_build"
-
-[tool.uv.build-backend]
-module-name = "piko"
-
 [tool.ruff]
+target-version = "py314"
 line-length = 79
 
 [tool.ruff.format]
@@ -37,8 +18,4 @@ quote-style = "double"
 docstring-code-format = true
 
 [tool.uv.workspace]
-members = ["piko-np", "piko-parquet"]
-
-[tool.uv.sources]
-piko-np = { workspace = true }
-piko-parquet = { workspace = true }
+members = ["piko", "piko-np", "piko-parquet"]

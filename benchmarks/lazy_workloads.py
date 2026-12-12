@@ -170,7 +170,9 @@ def main():
                     stream.write(f"{i % groups},{i}\n")
         with (
             monty.MountDir(
-                host_path=ROOT / "src", virtual_path="/data", mode="read-only"
+                host_path=ROOT / "piko/src",
+                virtual_path="/data",
+                mode="read-only",
             ) as src,
             monty.MountDir(
                 host_path=path, virtual_path="/input", mode="read-only"

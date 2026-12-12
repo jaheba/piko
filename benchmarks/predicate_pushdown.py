@@ -66,7 +66,7 @@ def main():
         )
     with (
         monty.MountDir(
-            host_path=root / "src", virtual_path="/data", mode="read-only"
+            host_path=root / "piko/src", virtual_path="/data", mode="read-only"
         ) as src,
         monty.Monty() as pool,
     ):
