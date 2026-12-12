@@ -579,11 +579,12 @@ def _ordered(expr, operands, arrays):
         method, descending = args[1:]
         if method not in ("average", "min", "max", "ordinal", "dense"):
             raise ValueError(f"unsupported rank method {method!r}")
-        order = _sort_indices(
-            [i for i in range(len(values)) if values[i] is not None],
-            [(dtype, values)],
-            descending,
-        )
+        order = [i for i in range(len(values)) if values[i] is not None]
+        if dtype == Float64:
+            # Sort NaNs separately so they tie above every other number.
+            order = _sort_indices(order, [(dtype, values)], descending)
+        else:
+            order.sort(key=_sort_key(values, dtype), reverse=descending)
         result = [None] * len(values)
         if method == "ordinal":
             for i, row in _enumerate_rows(order, len(order)):
