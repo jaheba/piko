@@ -584,6 +584,29 @@ def test_integer_variance_preserves_unit_differences(piko):
     assert frame.std().rows() == [(sqrt(0.5),)]
 
 
+def test_int128_group_and_window_statistics_preserve_small_differences(piko):
+    high = 2**127 - 1
+    frame = piko.DataFrame(
+        {"g": [1, 2, 1, 2], "x": [high, high, high - 1, -high - 1]},
+        schema={"g": piko.Int8, "x": piko.Int128},
+    )
+    x = piko.col("x")
+    # Rounding to Float64 before grouping would lose both the unit
+    # difference in the first group and the cancellation in the second.
+    groups = frame.group_by("g", maintain_order=True).agg(
+        spread=x.std(ddof=0), avg=x.mean(), middle=x.median()
+    )
+    assert groups["spread"][0] == 0.5
+    assert groups.rows()[1][2:] == (-0.5, -0.5)
+
+    windows = frame.select(
+        spread=x.rolling_std(2, ddof=0).over("g"),
+        avg=x.rolling_mean(2).over("g"),
+    )
+    assert windows["spread"][2] == 0.5
+    assert windows["avg"][3] == -0.5
+
+
 def test_int64_quantiles_round_after_interpolation(piko):
     values = piko.Series("x", [-(2**63), None, 2**63 - 1])
     assert values.median() == -0.5

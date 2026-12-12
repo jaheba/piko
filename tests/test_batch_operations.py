@@ -2220,6 +2220,43 @@ def test_percent_change_uses_epoch_for_temporal_values(pk):
     assert timestamps.pct_change().to_list() == [None, 1.0]
 
 
+def test_float16_rolling_statistics_widen_without_rounding_the_result(pk):
+    from math import sqrt
+
+    values = pk.Series("x", [2048, 2050, None], dtype=pk.Float16)
+    mean = values.rolling_mean(2)
+    std = values.rolling_std(2)
+    assert mean.dtype == std.dtype == pk.Float64
+    assert mean.to_list() == [None, 2049.0, None]
+    assert std.to_list() == [None, sqrt(2.0), None]
+    assert values.rolling_sum(2).dtype == pk.Float16
+    assert values.cast(pk.Float32).rolling_mean(2).dtype == pk.Float32
+
+
+def test_partitioned_float16_rolling_schema_matches_execution(piko):
+    from math import sqrt
+
+    frame = piko.DataFrame(
+        {"g": [1, 2, 1, 2], "x": [2048, 4, 2050, 8]},
+        schema={"g": piko.Int8, "x": piko.Float16},
+    )
+    x = piko.col("x")
+    query = frame.lazy().select(
+        mean=x.rolling_mean(2).over("g"),
+        std=x.rolling_std(2).over("g"),
+    )
+    schema = {"mean": piko.Float64, "std": piko.Float64}
+    assert query.collect_schema() == schema
+    result = query.collect()
+    assert result.schema == schema
+    assert result.rows() == [
+        (None, None),
+        (None, None),
+        (2049.0, sqrt(2.0)),
+        (6.0, sqrt(8.0)),
+    ]
+
+
 def test_rolling_float_cancellation(pk):
     x = pk.col("x")
     frame = pk.DataFrame({"x": [1e16, 1.0, -1e16]})

@@ -492,10 +492,12 @@ def _rolling_values(op, dtype, values, window, minimum, center, ddof):
         valid_types += ("Date", "Datetime", "Duration")
     if dtype not in valid_types:
         raise TypeError(f"{op} does not accept {dtype}")
-    output = (
-        _float_type(dtype) if op in ("rolling_mean", "rolling_std") else dtype
-    )
-    if op == "rolling_sum" and dtype != "Null":
+    output = dtype
+    if op in ("rolling_mean", "rolling_std"):
+        # Polars widens Float16 for these rolling kernels. Use the actual
+        # result width for schema-only and partitioned evaluation as well.
+        output = "Float32" if dtype == "Float32" else "Float64"
+    elif op == "rolling_sum" and dtype != "Null":
         output = _sum_type(dtype)
     if dtype == "Null":
         return output, [None] * len(values)

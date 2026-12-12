@@ -244,6 +244,71 @@ _float_names = ("Float16", "Float32", "Float64")
 _numeric_names = _integer_names + _float_names
 
 
+@given(
+    st.sampled_from(_numeric_names),
+    st.lists(
+        st.tuples(
+            st.none() | st.integers(0, 3), st.none() | st.integers(0, 12)
+        ),
+        max_size=25,
+    ),
+    st.integers(1, 8),
+    st.booleans(),
+    st.integers(0, 2),
+    st.data(),
+)
+@settings(deadline=None, derandomize=True, max_examples=150)
+def test_generated_numeric_grouped_windows(
+    dtype, rows, width, center, ddof, data
+):
+    order = list(data.draw(st.permutations(range(len(rows))), label="order"))
+    minimum = data.draw(st.integers(0, width), label="min_samples")
+    values = [value for _, value in rows]
+    if dtype in _float_names:
+        values = [None if x is None else x / 4 for x in values]
+
+    def compute(api):
+        frame = api.DataFrame(
+            {"g": [g for g, _ in rows], "x": values, "i": order},
+            schema={"g": api.Int8, "x": getattr(api, dtype), "i": api.Int64},
+        )
+        x = api.col("x")
+        grouped = frame.group_by("g", maintain_order=True).agg(
+            total=x.sum(),
+            avg=x.mean(),
+            middle=x.median(),
+            spread=x.std(ddof=ddof),
+        )
+        # Polars 2.2.0 plans partitioned Float16 statistics as Float16
+        # but produces Float64. Widen its input to avoid a runtime panic.
+        stats = (
+            x.cast(api.Float64) if api is polars and dtype == "Float16" else x
+        )
+        options = {
+            "window_size": width,
+            "min_samples": minimum,
+            "center": center,
+        }
+        windows = frame.select(
+            total=x.sum().over("g"),
+            prefix=x.cum_sum().over("g", order_by="i"),
+            avg=stats.rolling_mean(**options).over("g", order_by="i"),
+            spread=stats.rolling_std(ddof=ddof, **options).over(
+                "g", order_by="i"
+            ),
+        )
+        return grouped, windows
+
+    for actual, expected in zip(compute(piko), compute(polars), strict=True):
+        assert actual.schema == {
+            name: str(t) for name, t in expected.schema.items()
+        }
+        for name in actual.columns:
+            assert actual[name].to_list() == pytest.approx(
+                expected[name].to_list(), abs=1e-10
+            )
+
+
 def _numbers(dtype):
     if dtype in _float_names:
         return st.floats(width=int(dtype[5:]))

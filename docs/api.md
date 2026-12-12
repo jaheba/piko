@@ -1244,6 +1244,10 @@ even-sized window includes one extra preceding row.
 
 Floating-point rolling sums and means use compensated summation within each
 window. As in Polars, rounding can differ from ordinary sums and means.
+Rolling means and standard deviations return Float32 for Float32 inputs
+and Float64 otherwise, including for Float16. Piko uses this result type
+in lazy schemas and partitioned windows too. Polars 2.2.0 can report
+Float16 during planning even though the rolling calculation returns Float64.
 
 The rolling methods accept numeric and Boolean values. Rolling min and max
 also accept temporal values and propagate NaN. Rolling standard deviation
@@ -1514,7 +1518,7 @@ population calculation. The accepted integer range is 0 through 255.
 Floating-point and Null inputs retain their type. Other inputs produce Float64.
 If `N <= ddof`, the result is null. Otherwise, a NaN or infinite input
 produces NaN.
-Piko subtracts the first Int64 observation before converting differences to
+Piko subtracts the first integer observation before converting differences to
 Float64. This preserves small spreads that Polars can round to zero for
 large integer inputs.
 
