@@ -50,6 +50,19 @@ def test_mounted_writers_round_trip_unicode(monty, tmp_path):
         )
 
 
+def test_compound_distinct_count_fits_memory_limit(monty):
+    pool, mounts = monty
+    # The input is large but the hash set only needs seventeen keys.
+    with pool.checkout(limits={"max_memory": 22_000_000}) as session:
+        session.feed_run(
+            "import piko as pk\n"
+            "values = [i % 17 for i in range(120_000)]\n"
+            'frame = pk.DataFrame({"a": values, "b": values})\n'
+            'assert frame.n_unique(["a", "b"]) == 17',
+            mount=mounts,
+        )
+
+
 @pytest.mark.parametrize("indexed", [True, False])
 def test_predicate_join_fits_memory_limit(monty, indexed):
     pool, mounts = monty
