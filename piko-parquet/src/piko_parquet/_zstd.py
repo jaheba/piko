@@ -87,56 +87,70 @@ def _sequences(source, literals, tables, offsets, out, end):
     ls, os, ms = [stream.read(log) for log, _ in tables]
     first, second, third = offsets
     pos = 0
+    written = len(out)
+    literal_count = len(literals)
     for i in range(count):
         ll, lw, lb = ll_table[ls]
         of, ow, ob = of_table[os]
         ml, mw, mb = ml_table[ms]
 
-        # Each sequence stores the three variable-width extra fields
-        # contiguously, followed by the three entropy state transitions.
-        lbits = _LL_BITS[ll]
-        mbits = _ML_BITS[ml]
+        # Short literal and match lengths are their own codes (match
+        # lengths start at three). Offset code zero reuses a distance.
         state_bits = lw + mw + ow if i + 1 < count else 0
-        packed = stream.read(of + mbits + lbits + state_bits)
-        extra = packed >> state_bits
-        length = _LL[ll] + (extra & ((1 << lbits) - 1))
-        extra >>= lbits
-        match = _ML[ml] + (extra & ((1 << mbits) - 1))
-        code = (1 << of) + (extra >> mbits)
-
-        # New distances displace the oldest repeat offset. Without
-        # literals the repeat codes skip the first offset and add first-1.
-        if code > 3:
-            first, second, third = code - 3, first, second
-        else:
-            repeat = code if length else code + 1
-            if repeat == 2:
+        if of == 0 and ll < 16 and ml < 32:
+            length = ll
+            match = ml + 3
+            if not length:
                 first, second = second, first
-            elif repeat == 3:
-                first, second, third = third, first, second
-            elif repeat == 4:
-                first, second, third = first - 1, first, second
-        distance = first
+            states = stream.read(state_bits) if state_bits else 0
+        else:
+            # The three extra fields precede the entropy state transitions.
+            lbits = _LL_BITS[ll]
+            mbits = _ML_BITS[ml]
+            packed = stream.read(of + mbits + lbits + state_bits)
+            states = packed & ((1 << state_bits) - 1)
+            extra = packed >> state_bits
+            length = _LL[ll] + (extra & ((1 << lbits) - 1))
+            extra >>= lbits
+            match = _ML[ml] + (extra & ((1 << mbits) - 1))
+            code = (1 << of) + (extra >> mbits)
 
-        if pos + length > len(literals) or len(out) + length + match > end:
+            # Without literals the repeat codes skip the first offset
+            # and add first-1 as the last choice.
+            if code > 3:
+                first, second, third = code - 3, first, second
+            else:
+                repeat = code if length else code + 1
+                if repeat == 2:
+                    first, second = second, first
+                elif repeat == 3:
+                    first, second, third = third, first, second
+                elif repeat == 4:
+                    first, second, third = first - 1, first, second
+
+        written += length + match
+        if pos + length > literal_count or written > end:
             raise ValueError("invalid Zstandard sequence length")
-        if length:
+        if length == 1:
+            out.append(literals[pos])
+            pos += 1
+        elif length:
             out.extend(literals[pos : pos + length])
             pos += length
 
-        start = len(out) - distance
-        if start < 0 or distance <= 0:
+        start = written - match - first
+        if start < 0 or first <= 0:
             raise ValueError("invalid Zstandard match distance")
-        if match <= distance:
+        if match <= first:
             out.extend(out[start : start + match])
         else:
             # A match may overlap its own output. Repeat the initial span.
-            out.extend(
-                (out[start:] * ((match + distance - 1) // distance))[:match]
-            )
+            out.extend((out[start:] * ((match + first - 1) // first))[:match])
 
-        if i + 1 < count:
-            states = packed & ((1 << state_bits) - 1)
+        # Even a transition consuming zero bits can change states.
+        if not states:
+            os, ms, ls = ob, mb, lb
+        else:
             os = ob + (states & ((1 << ow) - 1))
             states >>= ow
             ms = mb + (states & ((1 << mw) - 1))

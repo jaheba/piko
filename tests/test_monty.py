@@ -240,7 +240,10 @@ def test_lazy_csv(monty, name):
         )
 
 
-def test_parquet_polars_zstd_on_monty(monty, parquet_mount, tmp_path):
+@pytest.mark.parametrize("compression", ["zstd", "gzip"])
+def test_parquet_polars_compression_on_monty(
+    monty, parquet_mount, tmp_path, compression
+):
     from random import Random
 
     import polars as pl
@@ -250,7 +253,7 @@ def test_parquet_polars_zstd_on_monty(monty, parquet_mount, tmp_path):
     random = Random(31)
     names = ["".join(random.choices("abcdefg", k=32)) for _ in range(160)]
     pl.DataFrame({"id": range(160), "name": names}).write_parquet(
-        tmp_path / "input.parquet", compression="zstd"
+        tmp_path / "input.parquet", compression=compression
     )
 
     with (

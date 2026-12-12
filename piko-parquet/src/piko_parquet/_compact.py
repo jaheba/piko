@@ -1,5 +1,12 @@
 """Little-endian values and the Thrift Compact subset used by Parquet metadata."""
 
+# Monty lacks struct. Keep bytewise paths for that runtime.
+try:
+    import struct
+except ModuleNotFoundError:
+    struct = None
+
+
 TRUE, FALSE, BYTE, I32, I64, BINARY, LIST, STRUCT = 1, 2, 3, 5, 6, 8, 9, 12
 
 try:
@@ -11,6 +18,18 @@ except NameError:
 
 # Monty main has both methods. Released 1.7 still needs the shift fallback.
 _INT_BYTES = hasattr(int, "to_bytes") and hasattr(int, "from_bytes")
+
+
+def word32(data, pos):
+    """Read four little-endian bytes from a bounds-checked bitstream."""
+    if struct is not None:
+        return struct.unpack_from("<I", data, pos)[0]
+    return (
+        data[pos]
+        | (data[pos + 1] << 8)
+        | (data[pos + 2] << 16)
+        | (data[pos + 3] << 24)
+    )
 
 
 def little(value, size):

@@ -1,7 +1,7 @@
 """Gzip members with stored, fixed and dynamic DEFLATE blocks (RFCs 1951/1952)."""
 
-from piko_parquet._compact import Reader, buffer, little
-from piko_parquet._lz import copy_match, matches
+from piko_parquet._compact import Reader, buffer, little, struct, word32
+from piko_parquet._lz import matches
 
 
 def _crc_table():
@@ -16,8 +16,31 @@ def _crc_table():
 _CRC = _crc_table()
 
 
+def _advance(table):
+    # CRC contribution of a byte followed by one more zero byte.
+    return [(v >> 8) ^ _CRC[v & 255] for v in table]
+
+
+if struct is not None:
+    _CRC1 = _advance(_CRC)
+    _CRC2 = _advance(_CRC1)
+    _CRC3 = _advance(_CRC2)
+
+
 def crc32(data):
     crc = 0xFFFFFFFF
+    if struct is not None and len(data) >= 64:
+        # Fold four bytes per iteration without copying the page.
+        stop = len(data) & ~3
+        for (value,) in struct.iter_unpack("<I", memoryview(data)[:stop]):
+            value ^= crc
+            crc = (
+                _CRC3[value & 255]
+                ^ _CRC2[(value >> 8) & 255]
+                ^ _CRC1[(value >> 16) & 255]
+                ^ _CRC[value >> 24]
+            )
+        data = data[stop:]
     for byte in data:
         crc = (crc >> 8) ^ _CRC[(crc ^ byte) & 255]
     return crc ^ 0xFFFFFFFF
@@ -38,7 +61,7 @@ class _Bits:
         return value
 
     def symbol(self, tree):
-        levels, width, lookup = tree
+        _, width, lookup = tree
         while self.count < width:
             self.bits |= self.source.byte() << self.count
             self.count += 8
@@ -49,48 +72,55 @@ class _Bits:
             self.count -= n
             return value
 
-        # Longer codes and invalid prefixes fall back to a bitwise walk.
-        value = 0
-        for level in levels:
-            value = (value << 1) | self.read(1)
-            if value in level:
-                return level[value]
+        # The code-length alphabet uses at most seven bits and fits
+        # entirely in the first lookup table.
         raise ValueError("invalid DEFLATE code")
 
 
-def _codes(tree):
-    codes = {}
-    for width, level in enumerate(tree, 1):
-        for code, symbol in level.items():
-            reverse = 0
-            for _ in range(width):
-                reverse = (reverse << 1) | (code & 1)
-                code >>= 1
-            codes[symbol] = (reverse, width)
-    return codes
+def _long_code(tree, bits):
+    # The caller has at least 15 bits available, including the prefix.
+    code = 0
+    for width, level in enumerate(tree[0], 1):
+        code = (code << 1) | (bits & 1)
+        if code in level:
+            return level[code], width
+        bits >>= 1
+    raise ValueError("invalid DEFLATE code")
+
+
+# Reverse the first nine bits once for all fixed and dynamic tables.
+# Huffman codes arrive most significant bit first in a little-endian word.
+_REVERSE = [0]
+for _ in range(9):
+    _REVERSE = [v << 1 for v in _REVERSE] + [(v << 1) | 1 for v in _REVERSE]
 
 
 def _tree(widths):
-    result = []
-    code = 0
-    for width in range(1, max(widths) + 1):
-        level = {}
-        for symbol, length in enumerate(widths):
-            if length == width:
-                level[code] = symbol
-                code += 1
-        if code > 1 << width:
-            raise ValueError("oversubscribed DEFLATE table")
-        code <<= 1
-        result.append(level)
+    groups = [[] for _ in range(max(widths) + 1)]
+    for symbol, length in enumerate(widths):
+        if length:
+            groups[length].append(symbol)
+
     # Nine bits cover every fixed code. Cap the table at 512 entries
     # even when a dynamic block uses the maximum code length of 15.
-    width = min(len(result), 9)
+    width = min(len(groups) - 1, 9)
     lookup = [None] * (1 << width)
-    for symbol, (prefix, n) in _codes(result[:width]).items():
-        entry = (symbol, n)
-        for i in range(prefix, len(lookup), 1 << n):
-            lookup[i] = entry
+    result = []
+    code = 0
+    for n, symbols in enumerate(groups[1:], 1):
+        if code + len(symbols) > 1 << n:
+            raise ValueError("oversubscribed DEFLATE table")
+        level = {}
+        for symbol in symbols:
+            level[code] = symbol
+            if n <= width:
+                prefix = _REVERSE[code] >> (9 - n)
+                entry = (symbol, n)
+                for i in range(prefix, len(lookup), 1 << n):
+                    lookup[i] = entry
+            code += 1
+        code <<= 1
+        result.append(level)
     return result, width, lookup
 
 
@@ -159,6 +189,90 @@ def _length_bits(code):
     return 0 if code == 28 else max(0, code // 4 - 1)
 
 
+_LENGTH_INFO = [(base, _length_bits(i)) for i, base in enumerate(_LENGTHS)]
+_DISTANCE_INFO = [(1, 0), (2, 0), (3, 0), (4, 0)] + [
+    (1 + ((2 + (code & 1)) << (code // 2 - 1)), code // 2 - 1)
+    for code in range(4, 30)
+]
+
+
+def _compressed(bits, literals, distances, out, size):
+    source = bits.source
+    data = source.data
+    pos = source.pos
+    last = source.end - 4
+    pending, available = bits.bits, bits.count
+    lit, dist = literals[2], distances[2]
+    lit_mask, dist_mask = len(lit) - 1, len(dist) - 1
+    written = len(out)
+
+    while True:
+        # A length needs up to 15 code bits and five extra bits. The
+        # gzip trailer gives us room to read ahead, even at the last code.
+        if available < 20:
+            if pos > last:
+                raise ValueError("truncated DEFLATE block")
+            pending |= word32(data, pos) << available
+            available += 32
+            pos += 4
+        entry = lit[pending & lit_mask]
+        symbol, width = (
+            entry if entry is not None else _long_code(literals, pending)
+        )
+        pending >>= width
+        available -= width
+        if symbol < 256:
+            if written >= size:
+                raise ValueError("oversized DEFLATE output")
+            out.append(symbol)
+            written += 1
+            continue
+        if symbol == 256:
+            source.pos = pos
+            bits.bits, bits.count = pending, available
+            return
+        if symbol > 285:
+            raise ValueError("invalid DEFLATE length")
+
+        length, extra = _LENGTH_INFO[symbol - 257]
+        if extra:
+            length += pending & ((1 << extra) - 1)
+            pending >>= extra
+            available -= extra
+
+        # A distance needs up to 15 code bits plus 13 extra bits.
+        if available < 28:
+            if pos > last:
+                raise ValueError("truncated DEFLATE block")
+            pending |= word32(data, pos) << available
+            available += 32
+            pos += 4
+        entry = dist[pending & dist_mask]
+        code, width = (
+            entry if entry is not None else _long_code(distances, pending)
+        )
+        if code >= 30:
+            raise ValueError("invalid DEFLATE distance")
+        pending >>= width
+        available -= width
+        distance, extra = _DISTANCE_INFO[code]
+        if extra:
+            distance += pending & ((1 << extra) - 1)
+            pending >>= extra
+            available -= extra
+
+        start = written - distance
+        written += length
+        if start < 0 or written > size:
+            raise ValueError("invalid compressed match")
+        if length <= distance:
+            out.extend(out[start : start + length])
+        else:
+            out.extend(
+                (out[start:] * ((length + distance - 1) // distance))[:length]
+            )
+
+
 def _inflate(source, out, size):
     bits = _Bits(source)
     final = False
@@ -179,26 +293,7 @@ def _inflate(source, out, size):
         literals, distances = (
             (_FIXED, _DISTANCE) if kind == 1 else _dynamic(bits)
         )
-        while True:
-            symbol = bits.symbol(literals)
-            if symbol == 256:
-                break
-            if symbol < 256:
-                if len(out) >= size:
-                    raise ValueError("oversized DEFLATE output")
-                out.append(symbol)
-                continue
-            if symbol > 285:
-                raise ValueError("invalid DEFLATE length")
-            code = symbol - 257
-            length = _LENGTHS[code] + bits.read(_length_bits(code))
-            distance = bits.symbol(distances)
-            if distance >= 30:
-                raise ValueError("invalid DEFLATE distance")
-            if distance >= 4:
-                width = distance // 2 - 1
-                distance = ((2 + (distance & 1)) << width) + bits.read(width)
-            copy_match(out, distance + 1, length, size)
+        _compressed(bits, literals, distances, out, size)
 
     # The last lookup may have read ahead into the gzip trailer.
     source.pos -= bits.count // 8
@@ -236,8 +331,16 @@ def decompress(data, size):
     return b"".join(parts)
 
 
-_LITERAL_CODES = _codes(_FIXED[0])
-_DISTANCE_CODES = _codes(_DISTANCE[0])
+def _fixed_codes(tree):
+    codes = {}
+    for width, level in enumerate(tree[0], 1):
+        for code, symbol in level.items():
+            codes[symbol] = (_REVERSE[code] >> (9 - width), width)
+    return codes
+
+
+_LITERAL_CODES = _fixed_codes(_FIXED)
+_DISTANCE_CODES = _fixed_codes(_DISTANCE)
 
 
 class _Writer:

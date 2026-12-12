@@ -410,6 +410,49 @@ def test_parquet_gzip_blocks():
     assert gzip.decompress(_gzip.compress(raw)) == raw
 
 
+def test_parquet_gzip_read_ahead_across_blocks_and_members():
+    import gzip
+    import zlib
+    from random import Random
+
+    from piko_parquet import _gzip
+
+    random = Random(534)
+    # A sync flush inserts a byte-aligned stored block. The following
+    # codes, trailer and next member can already be in the read buffer.
+    prefix = b"abc" * 800
+    suffix = random.randbytes(1024) + prefix
+    encoder = zlib.compressobj(wbits=31)
+    first = (
+        encoder.compress(prefix)
+        + encoder.flush(zlib.Z_SYNC_FLUSH)
+        + encoder.compress(suffix)
+        + encoder.flush()
+    )
+    for n in range(63, 69):
+        raw = prefix + suffix + suffix[:n]
+        payload = first + gzip.compress(suffix[:n])
+        assert _gzip.decompress(payload, len(raw)) == raw
+        with pytest.raises(ValueError):
+            _gzip.decompress(payload[:-1], len(raw))
+        with pytest.raises(ValueError):
+            _gzip.decompress(payload, len(raw) - 1)
+
+
+def test_parquet_zstandard_short_huffman_tail():
+    from piko_parquet._compact import Reader
+    from piko_parquet._entropy import huffman
+
+    # Codes 0, 10 and 11. One bit is enough for the first symbol, even
+    # though the table uses two bits for its index.
+    tree = (2, [(65, 1), (65, 1), (66, 2), (67, 2)])
+    assert huffman(Reader(b"\x02"), 1, False, tree) == b"A"
+    with pytest.raises(ValueError, match="truncated"):
+        huffman(Reader(b"\x03"), 1, False, tree)
+    with pytest.raises(ValueError, match="trailing"):
+        huffman(Reader(b"\x04"), 1, False, tree)
+
+
 def test_parquet_physical_decode_validates_narrow_types(piko):
     from piko_parquet._nested import Levels, assemble, for_read
 

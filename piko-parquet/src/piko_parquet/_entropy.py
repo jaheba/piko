@@ -1,6 +1,6 @@
 """Finite state entropy and canonical Huffman decoding for Zstandard (RFC 8878)."""
 
-from piko_parquet._compact import _INT_BYTES, Reader, buffer
+from piko_parquet._compact import Reader, buffer, word32
 
 
 class ReverseBits:
@@ -15,35 +15,54 @@ class ReverseBits:
         self.bits = data[-1] ^ (1 << (self.left % 8))
         self.available = self.left % 8
 
-    def peek(self, n):
-        # Fetch a word at a time when the runtime supports it. Short
-        # tails and older Monty versions use bytewise reads.
-        if self.available < n and _INT_BYTES and self.index >= 8:
-            end = self.index
-            self.index -= 8
-            self.bits = (self.bits << 64) | int.from_bytes(
-                self.data[self.index : end], "little"
-            )
-            self.available += 64
-        while self.available < n and self.index:
-            self.index -= 1
-            self.bits = (self.bits << 8) | self.data[self.index]
-            self.available += 8
-        if n > self.available:
-            return self.bits << (n - self.available)
-        return self.bits >> (self.available - n)
-
     def read(self, n):
         if n > self.left:
             raise ValueError("truncated Zstandard bitstream")
-        if n <= self.available:
-            value = self.bits >> (self.available - n)
-        else:
-            value = self.peek(n)
+        while self.available < n:
+            if self.index >= 4:
+                self.index -= 4
+                self.bits = (self.bits << 32) | word32(self.data, self.index)
+                self.available += 32
+            else:
+                self.index -= 1
+                self.bits = (self.bits << 8) | self.data[self.index]
+                self.available += 8
         self.left -= n
         self.available -= n
+        value = self.bits >> self.available
         self.bits &= (1 << self.available) - 1
         return value
+
+    def literals(self, out, count, log, table):
+        # Look up a prefix and discard exactly the bits it used. Retain
+        # consumed bits until the next refill to avoid masking twice.
+        pending, available, pos = self.bits, self.available, self.index
+        mask = (1 << log) - 1
+        for _ in range(count):
+            if available < log:
+                pending &= (1 << available) - 1
+                if pos >= 4:
+                    pos -= 4
+                    pending = (pending << 32) | word32(self.data, pos)
+                    available += 32
+                else:
+                    while pos:
+                        pos -= 1
+                        pending = (pending << 8) | self.data[pos]
+                        available += 8
+            # A final short code can use a zero-padded lookup, but the
+            # actual symbol must fit in the real bits of this stream.
+            if available >= log:
+                prefix = (pending >> (available - log)) & mask
+            else:
+                prefix = pending << (log - available)
+            symbol, width = table[prefix]
+            available -= width
+            if available < 0:
+                raise ValueError("truncated Zstandard bitstream")
+            out.append(symbol)
+        if pos or available:
+            raise ValueError("trailing Zstandard literal bits")
 
 
 def _table(log, counts):
@@ -181,12 +200,8 @@ def huffman(source, count, four, tree):
     part = (count + 3) // 4
     for i, size in enumerate(lengths):
         bits = ReverseBits(source.take(size))
-        for _ in range(part if i < len(lengths) - 1 else count - len(out)):
-            symbol, width = table[bits.peek(log)]
-            bits.read(width)
-            out.append(symbol)
-        if bits.left:
-            raise ValueError("trailing Zstandard literal bits")
+        n = part if i < len(lengths) - 1 else count - len(out)
+        bits.literals(out, n, log, table)
     if len(out) != count:
         raise ValueError("invalid Zstandard literal count")
     return bytes(out)

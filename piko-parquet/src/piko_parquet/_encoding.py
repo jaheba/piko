@@ -10,6 +10,7 @@ from piko_parquet._compact import (
     Reader,
     buffer,
     little,
+    struct,
     varint,
     zigzag,
 )
@@ -24,13 +25,6 @@ from piko_parquet._types import (
     INT96,
     physical_type,
 )
-
-# The standard library can pack a whole run of fixed-width scalars at
-# once. Monty lacks struct, so keep the bytewise paths for that runtime.
-try:
-    import struct
-except ModuleNotFoundError:
-    struct = None
 
 _FORMAT = {
     pk.Int8: "i",
