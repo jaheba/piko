@@ -395,24 +395,23 @@ def _rolling_plan(dtype, period, offset, closed):
     )
 
     def windows(values):
-        result = []
-        for key in values:
+        def bounds(key):
             if trailing:
                 # A calendar month's inverse can clamp the day, so keep the original end.
                 lower, upper = length.shift(key, -1), key
             else:
                 lower = offset.shift(key)
                 upper = length.shift(lower)
-            result.append(
-                (
-                    key,
-                    lower,
-                    upper,
-                    lower_bound(values, lower),
-                    upper_bound(values, upper),
-                )
+            return (
+                key,
+                lower,
+                upper,
+                lower_bound(values, lower),
+                upper_bound(values, upper),
             )
-        return result
+
+        # The caller consumes one window at a time. map is lazy on Monty too.
+        return map(bounds, values)
 
     return windows
 
