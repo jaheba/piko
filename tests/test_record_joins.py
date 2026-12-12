@@ -1091,6 +1091,96 @@ def test_full_join_coalesces_separate_key_names(pk):
     assert ordered.columns == ["id", "x", "key", "y"]
 
 
+def test_mixed_integer_joins_keep_visible_key_widths(pk):
+    left = pk.DataFrame({"id": [-1, 1, None]}, schema={"id": pk.Int8})
+    right = pk.DataFrame(
+        {"id": [1, 2**64 - 1, None]}, schema={"id": pk.UInt64}
+    )
+    for how in ("inner", "left", "semi", "anti"):
+        assert left.join(right, on="id", how=how).dtypes == [pk.Int8]
+    assert left.join(right, on="id", how="right").dtypes == [pk.UInt64]
+    assert left.join(right, on="id", how="full").dtypes == [pk.Int8, pk.UInt64]
+
+    merged = left.join(
+        right,
+        on="id",
+        how="full",
+        coalesce=True,
+        nulls_equal=True,
+        maintain_order="left_right",
+    )
+    assert merged.schema == {"id": pk.Int128}
+    assert merged.rows() == [(-1,), (1,), (None,), (2**64 - 1,)]
+    assert left.dtypes == [pk.Int8]
+    assert right.dtypes == [pk.UInt64]
+
+
+def test_mixed_integer_composite_join_preserves_exact_values(pk):
+    # Adjacent integers above 2**53 must stay distinct during matching.
+    big = 2**53
+    left = pk.DataFrame(
+        {"a": [big, big + 1, None], "b": [1, 1, 2]},
+        schema={"a": pk.UInt64, "b": pk.Int8},
+    )
+    right = pk.DataFrame(
+        {"x": [big + 1, None, -1], "y": [1, 2, 255]},
+        schema={"x": pk.Int64, "y": pk.UInt8},
+    )
+    result = left.join(
+        right,
+        left_on=["a", "b"],
+        right_on=["x", "y"],
+        how="full",
+        coalesce=True,
+        nulls_equal=True,
+        maintain_order="left_right",
+    )
+    assert result.dtypes == [pk.Int128, pk.Int16]
+    assert result.rows() == [(big, 1), (big + 1, 1), (None, 2), (-1, 255)]
+
+    computed = left.join(right, left_on=pk.col("a") + 1, right_on="x")
+    assert computed.dtypes == [pk.UInt64, pk.Int8, pk.Int64, pk.UInt8]
+    assert computed.rows() == [(big, 1, big + 1, 1)]
+
+
+def test_mixed_float_join_compares_stored_values(pk):
+    from math import isnan
+
+    left = pk.DataFrame(
+        {"k": [0.1, -0.0, float("nan")]}, schema={"k": pk.Float16}
+    )
+    right = pk.DataFrame(
+        {"k": [0.1, 0.0, float("nan")]}, schema={"k": pk.Float64}
+    )
+    # Widening Float16 preserves its rounded 0.1, distinct from Float64's.
+    result = left.join(
+        right, on="k", how="full", coalesce=True, maintain_order="left_right"
+    )
+    assert result.dtypes == [pk.Float64]
+    values = result["k"].to_list()
+    assert values[:2] == [0.0999755859375, 0.0]
+    assert isnan(values[2])
+    assert values[3:] == [0.1]
+    assert left.join(right, on="k", how="anti").rows() == [(0.0999755859375,)]
+
+
+def test_mixed_integer_join_empty_schema_and_validation(piko):
+    left = piko.DataFrame(schema={"k": piko.UInt8})
+    right = piko.DataFrame(schema={"k": piko.UInt128})
+    query = left.lazy().join(right.lazy(), on="k", how="full", coalesce=True)
+    assert query.collect_schema() == {"k": piko.UInt128}
+    assert query.collect().dtypes == [piko.UInt128]
+
+    signed = piko.DataFrame(schema={"k": piko.Int128})
+    assert "Int128 and UInt128" in error_message(
+        TypeError, lambda: signed.join(right, on="k", how="semi")
+    )
+    repeated = piko.DataFrame({"k": [1, 1]}, schema={"k": piko.Int16})
+    assert "duplicate right join key" in error_message(
+        ValueError, lambda: left.join(repeated, on="k", validate="m:1")
+    )
+
+
 def test_join_matches_nested_keys_and_outer_nulls(pk):
     left = pk.from_dicts(
         [

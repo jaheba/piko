@@ -259,6 +259,40 @@ def _numeric_result(series):
     ]
 
 
+@pytest.mark.parametrize("left", _numeric_names)
+@pytest.mark.parametrize("right", _numeric_names)
+def test_numeric_join_key_promotion(left, right):
+    def frame(api, dtype):
+        if dtype in _float_names:
+            values = [-0.0, 0.1, None, float("nan"), float("inf")]
+        else:
+            low, high = _integer_bounds(dtype)
+            values = [low, 1, None, high]
+        return api.DataFrame({"k": values}, schema={"k": getattr(api, dtype)})
+
+    options = {
+        "on": "k",
+        "how": "full",
+        "coalesce": True,
+        "nulls_equal": True,
+        "maintain_order": "left_right",
+    }
+    a, b = frame(piko, left), frame(piko, right)
+    try:
+        expected = frame(polars, left).join(frame(polars, right), **options)
+    except polars.exceptions.SchemaError:
+        with pytest.raises(TypeError, match="join key"):
+            a.join(b, **options)
+        with pytest.raises(TypeError, match="join key"):
+            a.lazy().join(b.lazy(), **options).collect_schema()
+        return
+
+    query = a.lazy().join(b.lazy(), **options).select("k")
+    assert query.collect_schema() == {"k": str(expected.schema["k"])}
+    for result in (a.join(b, **options), query.collect()):
+        assert _numeric_result(result["k"]) == _numeric_result(expected["k"])
+
+
 @given(st.sampled_from(_numeric_names), st.data())
 @settings(deadline=None, derandomize=True, max_examples=150)
 def test_generated_numeric_casts(source, data):

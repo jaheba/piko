@@ -49,6 +49,7 @@ from piko._join import (
     _asof_tolerance,
     _indexed_join_indices,
     _join_indices,
+    _join_key_type,
     _join_keys,
     _membership_join_rows,
     _predicate_join_indices,
@@ -1023,7 +1024,7 @@ class DataFrame:
         coalesce: bool | None = None,
         maintain_order: JoinOrder | None = None,
     ) -> DataFrame:
-        """Join two frames on equally typed key columns or expressions.
+        """Join two frames on compatible key columns or expressions.
 
         Use `on` for shared names or `left_on` and `right_on` for separate names.
         Null keys match only with `nulls_equal=True`.
@@ -1110,7 +1111,8 @@ class DataFrame:
         ):
             left_type, left = self._key_values(left_expr)
             right_type, right = other._key_values(right_expr)
-            if left_type != right_type:
+            key_type = _join_key_type(left_type, right_type)
+            if key_type is None:
                 key = (
                     repr(left_key)
                     if left_key == right_key
@@ -1119,8 +1121,10 @@ class DataFrame:
                 raise TypeError(
                     f"join key {key} has types {left_type} and {right_type}"
                 )
-            left_columns.append((left_type, left))
-            right_columns.append((right_type, right))
+            # Python ints and already-rounded floats retain their values
+            # when widened, so neither key column needs a copy.
+            left_columns.append((key_type, left))
+            right_columns.append((key_type, right))
 
         if how in ("semi", "anti"):
             rows = _membership_join_rows(
@@ -1173,25 +1177,28 @@ class DataFrame:
             nulls_equal=nulls_equal,
             maintain_order=maintain_order,
         )
-        result = self._joined(
+        return self._joined(
             other,
             left_rows,
             right_rows,
             (),
             right_names if merge_keys else (),
             suffix,
+            full_keys=dict(zip(left_names, right_columns))
+            if how == "full" and merge_keys
+            else None,
         )
-        if how == "full" and merge_keys:
-            # The output owns these columns. Only right-only rows lack a left key.
-            for left_name, (_, values) in zip(left_names, right_columns):
-                column = result._columns[left_name]
-                for i in range(len(left_rows)):
-                    if left_rows[i] is None:
-                        column[i] = values[right_rows[i]]
-        return result
 
     def _joined(
-        self, other, left_rows, right_rows, omit_left, omit_right, suffix
+        self,
+        other,
+        left_rows,
+        right_rows,
+        omit_left,
+        omit_right,
+        suffix,
+        *,
+        full_keys=None,
     ):
         columns = {}
         schema = {}
@@ -1225,6 +1232,16 @@ class DataFrame:
                     ]
                 )
                 schema[output] = source._schema[name]
+
+        # Only coalesced full joins expose values from both sides in one
+        # key column. Its schema must cover both ranges even for zero rows.
+        if full_keys:
+            for name, (dtype, values) in full_keys.items():
+                schema[name] = dtype
+                column = columns[name]
+                for i in range(len(left_rows)):
+                    if left_rows[i] is None:
+                        column[i] = values[right_rows[i]]
         return _frame(columns, schema, len(left_rows))
 
     def join_asof(

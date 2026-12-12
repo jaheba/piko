@@ -379,9 +379,16 @@ serve as distinct keys. The partitions retain the original timestamps.
 
 Use `on` for shared keys, or provide both `left_on` and `right_on` for keys
 named separately. Each accepts column names, expressions, or sequences of
-either. Corresponding keys must have the same dtype, including nested
-Struct or List types. Set `nulls_equal=True` to match null key columns.
-Float NaN keys match other NaNs.
+either. Integer keys may differ in width and signedness if one integer
+dtype can represent both ranges. This excludes UInt128 paired with a signed
+integer, even when both columns are empty. Piko compares integer keys
+exactly, including values above `2**53`.
+
+Float keys may differ in width. Matching uses the stored values, so
+Float16 and Float64 representations of `0.1` are distinct. NaN keys match
+other NaNs. Integer and float keys cannot be mixed. Other key types must
+match, including nested Struct or List types. Set `nulls_equal=True` to
+match null key columns.
 Joins and grouping compare timezone-aware Datetime keys by instant.
 The two occurrences of a local time when clocks move back are distinct.
 
@@ -397,10 +404,13 @@ The two occurrences of a local time when clocks move back are distinct.
 
 For named join keys, `coalesce=None` merges keys by default except in
 full joins. Use `coalesce=True` to merge the full join keys and fill the left
-key from the right on unmatched right rows. Use `coalesce=False` to retain
-both sets of keys. Joins with computed keys retain the original columns
-on both sides. Overlapping right column names receive `suffix="_right"` by default. Any remaining output-name collision raises
-`ValueError`.
+key from the right on unmatched right rows. A coalesced full join uses the
+smallest dtype that covers both key types, so Int8 and UInt64 produce
+Int128, and Float16 and Float32 produce Float32. Other joins keep each
+visible key's original dtype. Use `coalesce=False` to retain both sets of
+keys. Joins with computed keys retain the original columns on both sides.
+Overlapping right column names receive `suffix="_right"` by default. Any
+remaining output-name collision raises `ValueError`.
 
 Right joins use right-first order by default. Other joins use left-first order by default. `maintain_order="left"` and
 `"left_right"` also use left-first order, with matches expanded in right row

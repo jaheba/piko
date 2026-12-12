@@ -7,10 +7,13 @@ from typing import Literal
 
 from piko._schema import (
     _FLOATS,
+    _INTEGERS,
     _NUMBERS,
     Cell,
+    UInt128,
     _direct_datetime_order,
     _enumerate_rows,
+    _numeric_supertype,
     _row_keys,
     _scalar_order_key,
     _validate_filter_dtype,
@@ -20,6 +23,23 @@ JoinValidation = Literal["m:m", "1:1", "1:m", "m:1"]
 JoinHow = Literal["inner", "left", "right", "full", "semi", "anti", "cross"]
 JoinOrder = Literal["none", "left", "right", "left_right", "right_left"]
 JoinKeys = str | list[str] | tuple[str, ...]
+
+
+def _join_key_type(left, right):
+    """Find a lossless common type for equality join keys."""
+    if left == right:
+        return left
+    if left in _FLOATS and right in _FLOATS:
+        return _numeric_supertype(left, right)
+    if left not in _INTEGERS or right not in _INTEGERS:
+        return None
+
+    common = _numeric_supertype(left, right)
+    # Arithmetic can null an out-of-range UInt128 when promoting to Int128.
+    # A join must never turn a valid key into a null or a spurious match.
+    if UInt128 in (left, right) and common != UInt128:
+        return None
+    return common
 
 
 def _join_keys(keys: JoinKeys) -> tuple[str, ...]:
