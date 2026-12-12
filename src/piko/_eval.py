@@ -1,7 +1,7 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
 from datetime import date, datetime, timedelta
-from itertools import repeat, zip_longest
+from itertools import repeat
 from math import ceil, copysign, floor, isfinite, isnan, sqrt
 
 # Monty exposes Callable and Iterable through typing.
@@ -22,6 +22,7 @@ from piko._schema import (
     _check_int,
     _datetime_key,
     _direct_datetime_order,
+    _enumerate_rows,
     _is_list,
     _is_struct,
     _ListOrderKey,
@@ -734,37 +735,22 @@ def _filter_int_column(
     op: str, values: list[int | None], target: int
 ) -> list[int]:
     # Integer comparisons can run inline without dispatching a reader per value.
+    rows = _enumerate_rows(values, len(values))
     if op == "eq":
-        return [i for i, value in enumerate(values) if value == target]
+        return [i for i, value in rows if value == target]
     if op == "ne":
         return [
-            i
-            for i, value in enumerate(values)
-            if value is not None and value != target
+            i for i, value in rows if value is not None and value != target
         ]
     if op == "lt":
-        return [
-            i
-            for i, value in enumerate(values)
-            if value is not None and value < target
-        ]
+        return [i for i, value in rows if value is not None and value < target]
     if op == "le":
         return [
-            i
-            for i, value in enumerate(values)
-            if value is not None and value <= target
+            i for i, value in rows if value is not None and value <= target
         ]
     if op == "gt":
-        return [
-            i
-            for i, value in enumerate(values)
-            if value is not None and value > target
-        ]
-    return [
-        i
-        for i, value in enumerate(values)
-        if value is not None and value >= target
-    ]
+        return [i for i, value in rows if value is not None and value > target]
+    return [i for i, value in rows if value is not None and value >= target]
 
 
 def _filter_indices(
@@ -781,10 +767,13 @@ def _filter_indices(
         if left._op == right._op == "col":
             a, b = left._args[0], right._args[0]
             compare = _comparison(predicate._op, schema[a], schema[b])
+            left_values, right_values = columns[a], columns[b]
             return [
                 i
-                for i, (x, y) in enumerate(zip_longest(columns[a], columns[b]))
-                if x is not None and y is not None and compare(x, y)
+                for i in range(height)
+                if (x := left_values[i]) is not None
+                and (y := right_values[i]) is not None
+                and compare(x, y)
             ]
         literal_first = left._op == "lit"
         column, literal = (right, left) if literal_first else (left, right)
@@ -806,15 +795,16 @@ def _filter_indices(
                     op, cast("list[int | None]", values), cast(int, target)
                 )
             comparison = _comparison(op, schema[name], target_type)
+            rows = _enumerate_rows(values, height)
             if literal_first:
                 return [
                     i
-                    for i, value in enumerate(values)
+                    for i, value in rows
                     if value is not None and comparison(target, value)
                 ]
             return [
                 i
-                for i, value in enumerate(values)
+                for i, value in rows
                 if value is not None and comparison(value, target)
             ]
 

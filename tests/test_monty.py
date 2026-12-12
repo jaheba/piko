@@ -64,6 +64,19 @@ def test_compound_distinct_count_fits_memory_limit(monty):
         )
 
 
+def test_sparse_comparison_filters_fit_memory_limit(monty):
+    pool, mounts = monty
+    with pool.checkout(limits={"max_memory": 22_000_000}) as session:
+        session.feed_run(
+            "import piko as pk\n"
+            "n = 120_000\n"
+            'f = pk.DataFrame({"a": range(n), "b": range(n)})\n'
+            'assert f.filter(pk.col("a").gt(pk.col("b"))).height == 0\n'
+            'assert f.filter(pk.col("a").gt(n)).height == 0',
+            mount=mounts,
+        )
+
+
 def test_sorted_group_window_fits_notebook_memory_limit(monty):
     pool, mounts = monty
     with pool.checkout(limits={"max_memory": 32_000_000}) as session:
