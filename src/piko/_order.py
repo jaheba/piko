@@ -15,6 +15,7 @@ from piko._schema import (
     _column_keys,
     _datetime_key,
     _direct_datetime_order,
+    _enumerate_rows,
     _is_list,
     _is_struct,
     _ListOrderKey,
@@ -34,6 +35,10 @@ def _sort_key(
     if _is_list(dtype) or _is_struct(dtype):
         return lambda row: _order_key(values[row])[1]
 
+    return _row_value(values)
+
+
+def _row_value(values):
     # Ordinary indexing works on Monty versions without a bound getter.
     return getattr(values, "__getitem__", lambda row: values[row])
 
@@ -575,22 +580,23 @@ def _ordered(expr, operands, arrays):
         if method not in ("average", "min", "max", "ordinal", "dense"):
             raise ValueError(f"unsupported rank method {method!r}")
         order = _sort_indices(
-            [i for i, v in enumerate(values) if v is not None],
+            [i for i in range(len(values)) if values[i] is not None],
             [(dtype, values)],
             descending,
         )
         result = [None] * len(values)
         if method == "ordinal":
-            for rank, row in enumerate(order, 1):
-                result[row] = rank
+            for i, row in _enumerate_rows(order, len(order)):
+                result[row] = i + 1
             return "Int64", result
 
         # Visit each normalized key once. Assign one rank to the whole tie.
-        keys = _column_keys(dtype, (values[i] for i in order))
+        ordered_values = map(_row_value(values), order)
+        keys = _column_keys(dtype, ordered_values)
         start = dense = 0
         # Null rows were excluded, so None also closes the final tie.
         previous = None
-        for end, key in enumerate(chain(keys, (None,))):
+        for end, key in _enumerate_rows(chain(keys, (None,)), len(order) + 1):
             if end and key != previous:
                 dense += 1
                 rank = _tie_rank(method, start, end, dense)
