@@ -26,7 +26,6 @@ from piko._schema import (
     _is_struct,
     _ListOrderKey,
     _order_key,
-    _scalar_order_key,
     _scalar_type,
     _validate_filter_dtype,
 )
@@ -100,15 +99,14 @@ def _comparison(
         )
     if "Float64" in (left_type, right_type):
 
-        def compare_numbers(left: Cell, right: Cell) -> bool:
-            # Use sort's total ordering for NaNs in both operand positions.
-            return compare(
-                _scalar_order_key(cast("Scalar", left)),
-                _scalar_order_key(cast("Scalar", right)),
-            )
+        def compare_numbers(left: float, right: float) -> bool:
+            # NaNs tie with each other and sort above every ordinary number.
+            left_nan, right_nan = isnan(left), isnan(right)
+            if left_nan or right_nan:
+                return compare(left_nan, right_nan)
+            return compare(left, right)
 
-        return compare_numbers
-
+        return cast("Callable[[Cell, Cell], bool]", compare_numbers)
     if any(
         _is_list(dtype) or _is_struct(dtype)
         for dtype in (left_type, right_type)
