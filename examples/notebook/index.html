@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <meta name="description" content="Explore Piko dataframes in a browser notebook powered by Monty WebAssembly.">
+    <link rel="icon" href="../../docs/assets/mark.svg">
     <title>Piko Notebook</title>
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-icon" aria-hidden="true"></span>
-        <span>Piko</span>
+        <img src="../../docs/assets/wordmark.svg" width="91" height="38" alt="Piko">
         <span class="brand-divider" aria-hidden="true"></span>
         <span class="brand-product">Notebook</span>
       </div>
@@ -21,13 +21,18 @@
       <aside class="sidebar">
         <nav class="file-browser" aria-labelledby="files-label">
           <div class="files-heading">
-            <h2 id="files-label">Files</h2>
+            <h2 id="files-label">
+              <span>Files</span>
+              <button type="button" id="toggle-files" aria-controls="file-tree" aria-expanded="false">Files</button>
+            </h2>
             <button type="button" class="button secondary" id="add-files" disabled>Add files</button>
             <input id="import-files" type="file" accept=".ipynb,.csv,.tsv,.json,.jsonl,.txt,text/*" multiple hidden>
           </div>
           <p class="file-status" id="file-status" role="status"></p>
-          <code class="file-root" id="file-root"></code>
-          <div id="file-list"></div>
+          <div id="file-tree">
+            <code class="file-root" id="file-root"></code>
+            <div id="file-list"></div>
+          </div>
         </nav>
         <div class="sidebar-foot">
           <a href="https://jaheba.github.io/piko/api/" id="docs-link" target="_blank" rel="noreferrer">Piko API reference</a>

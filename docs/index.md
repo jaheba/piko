@@ -1,37 +1,78 @@
-# Piko
+---
+hide:
+  - navigation
+  - toc
+---
 
-Piko is a zero-dependency pure-Python dataframe library with a
-[Polars](https://docs.pola.rs/)-style API. Use it to filter, join, and
-aggregate tabular data in Python or in the [Monty](https://github.com/pydantic/monty)
-sandbox.
+<div class="intro" markdown>
 
-The [interactive notebook](https://jaheba.github.io/piko/notebook/) runs Piko
-in Monty directly in your browser. Edit and run the Python cells to explore
-dataframe operations on historical stock prices or scatter-plot Iris petal
-measurements by species.
-Open a `.ipynb` file under **Files** to edit and run its Python cells. Use
-**Add files** to import Jupyter notebooks or UTF-8 data files from your device.
-Cells that return a DataFrame or Series display a typed table preview.
-Imports stay in the current browser and are available after a reload when
-browser storage is enabled. Imported notebooks run only when you choose to
-run them.
+<div markdown>
 
-Use **Restore original** to replace the current edits with the notebook’s
-bundled or imported cells and restart its kernel.
+<p class="plate">Piko &nbsp; / &nbsp; Python library</p>
 
-Open a file under `data/` to edit it or copy its path. Edits are saved in the
-browser and cells read the updated contents the next time they run. Read CSV
-files with `pk.read_csv("data/iris.csv")` after `import piko as pk`.
+# Dataframes in pure Python
 
-- [Usage guide](usage.md) for running Piko on CPython and in Monty.
-- [API reference](api.md) for supported types, expressions, and dataframe methods.
-- [Lazy execution roadmap](lazy-roadmap.md) for measurements and planned optimizations.
+Filter, join, and summarize small tables with a subset of the
+[Polars](https://docs.pola.rs/) eager and lazy APIs. Piko runs on Python 3.14+
+and in [Monty](https://github.com/pydantic/monty) with no runtime dependencies.
 
-The notebook uses an adapted version of Michael Brown’s
-[Dow Jones Index dataset](https://archive.ics.uci.edu/dataset/312/dow%2Bjones%2Bindex)
-from the UCI Machine Learning Repository, licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[Get started](usage.md){ .md-button .md-button--primary }
+[Open notebook](https://jaheba.github.io/piko/notebook/){ .md-button }
 
-The Iris notebook uses R. A. Fisher’s [Iris dataset](https://doi.org/10.24432/C56C76)
-from the UCI Machine Learning Repository, licensed under CC BY 4.0. The bundled
-CSV adds headers to the `bezdekIris.data` file and omits the trailing blank line.
+</div>
+
+<figure class="orbits">
+--8<-- "orbits.svg"
+  <figcaption>
+    Fig. 01 / Satellite observations
+    <button class="orbit-toggle" type="button" hidden></button>
+  </figcaption>
+</figure>
+</div>
+
+<div class="example" markdown>
+
+<div markdown>
+
+## Count observations by track
+
+Each marker in Fig. 01 represents one observation. Group the eight readings
+by track, count the rows in each group, then sort by track name.
+
+| track | observations |
+| :--- | ---: |
+| A | 5 |
+| B | 3 |
+
+</div>
+
+```python
+import piko as pk
+
+readings = pk.DataFrame({
+    "track": list("ABAABABA"),
+})
+
+readings.group_by("track").agg(
+    observations=pk.len()
+).sort("track")
+```
+
+</div>
+
+<div class="grid cards" markdown>
+
+-   **[Recipes](recipes.md)**
+
+    Keep leading zeros in IDs, find unmatched records, or compare each row with its group.
+
+-   **[Browser guide](browser.md)**
+
+    Run a query on Iris measurements or bring your own CSV to the notebook.
+
+-   **[API reference](api.md)**
+
+    Look up method signatures, supported types, and differences from Polars.
+    See the [lazy execution roadmap](lazy-roadmap.md) for benchmarks and planned optimizations.
+
+</div>

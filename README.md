@@ -63,3 +63,13 @@ Monty session. The API reference covers supported types, expressions, and
 method options. [Usage guide](https://jaheba.github.io/piko/usage/) ·
 [API reference](https://jaheba.github.io/piko/api/) ·
 [Interactive notebook](https://jaheba.github.io/piko/notebook/)
+
+## Preview the documentation
+
+Run the same theme and MkDocs versions as GitHub Pages from the repository root.
+
+```sh
+uvx --from mkdocs==1.6.1 --with mkdocs-material==9.6.21 mkdocs serve
+```
+
+Open [the local preview](http://127.0.0.1:8000/piko/). Notebook links open the hosted notebook.

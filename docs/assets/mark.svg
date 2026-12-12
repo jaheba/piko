@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1 -2 64 64">
+  <title>Piko</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .face { fill: #fff1cf; }
+    }
+  </style>
+  <defs>
+    <g id="letters">
+      <rect x="2" y="14" width="11" height="29" rx="3"/>
+      <rect x="15.5" y="14" width="11" height="8" rx="2.5"/>
+      <rect x="15.5" y="35" width="11" height="8" rx="2.5"/>
+      <rect x="29" y="14" width="11" height="29" rx="3"/>
+      <path transform="translate(2 0)" d="M42 26 49 16Q50.5 14 53 14H60Q64 14 61 18L53 28.5 61 39Q64 43 60 43H53Q50.5 43 49 41L42 31Q40.5 28.5 42 26Z"/>
+    </g>
+  </defs>
+  <use href="#letters" y="2" fill="#bf582d"/>
+  <use class="face" href="#letters" fill="#492817"/>
+  <rect x="29" y="1" width="11" height="10" rx="4" fill="#bf582d"/>
+  <rect x="2" y="48" width="11" height="10" rx="4" fill="#bf582d"/>
+</svg>

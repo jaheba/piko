@@ -1,12 +1,26 @@
-# Using Piko
+---
+hide:
+  - navigation
+---
 
-Piko works with small in-memory tables. Pass a dictionary of columns and use
-expressions to compute values, filter rows, or summarize groups.
+# Getting started
+
+## Install Piko
+
+Use Python 3.14 or newer. The distribution is called `piko-piko` and the
+Python import is `piko`. There are no runtime dependencies.
+
+```sh
+python -m pip install piko-piko
+```
+
+From a source checkout, run `uv run python` at the repository root.
+You can also [use the browser notebook](browser.md) without installing Python.
 
 ## Run a query in CPython
 
-From the repository root, start a Python session with `uv run python`. You can
-also install the checkout into an existing environment with `python -m pip install .`.
+How much did each region earn? Each row below is an order. We want to
+exclude pending orders and any payment whose total is unknown.
 
 ```python
 import piko as pk

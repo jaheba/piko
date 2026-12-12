@@ -28,7 +28,6 @@ for (const [name, text] of Object.entries(notebookFiles)) {
 const storageKey = 'piko-notebook-v1'
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map((node) => [node.id, node]))
 const icons = {
-  brand: '<path d="M4 13V6l8-3 8 3v7l-8 7-8-7Z"/><path d="m4 6 8 4 8-4m-8 4v10"/>',
   play: '<path d="m9 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/>',
   restart: '<path d="M4 12a8 8 0 1 1 2.4 5.7M4 5v7h7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -539,11 +538,16 @@ async function startWorkspace() {
 }
 
 for (const [selector, name] of [
-  ['.brand-icon', 'brand'], ['#run-all', 'play'], ['#restart', 'restart'], ['#add-cell', 'plus'], ['#docs-link', 'book'],
+  ['#run-all', 'play'], ['#restart', 'restart'], ['#add-cell', 'plus'], ['#docs-link', 'book'],
   ['#add-files', 'plus'],
 ]) {
   document.querySelector(selector).prepend(icon(name))
 }
+ui['toggle-files'].addEventListener('click', (event) => {
+  const button = event.currentTarget
+  button.setAttribute('aria-expanded', button.getAttribute('aria-expanded') !== 'true')
+})
+
 ui['run-all'].addEventListener('click', () => runCells(cells, true))
 ui.restart.addEventListener('click', resetKernel)
 ui['add-cell'].addEventListener('click', () => {
