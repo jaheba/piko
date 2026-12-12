@@ -52,6 +52,23 @@ def test_horizontal_extrema_promote_winning_integer_values(pk):
     ]
 
 
+def test_grouped_distinct_after_column_comparison(pk):
+    f = pk.DataFrame(
+        {
+            "g": ["a", "a", "a", "a", "b", "b"],
+            "x": [2, 2, None, 3, 5, 1],
+            "y": [1, 0, 0, None, 3, 2],
+            "label": [None, "x", "miss", "miss", None, "miss"],
+        }
+    )
+    result = (
+        f.filter(pk.col("x").gt(pk.col("y")))
+        .group_by("g", maintain_order=True)
+        .agg(n=pk.col("label").n_unique())
+    )
+    assert result.rows() == [("a", 2), ("b", 1)]
+
+
 def test_conditional_chains_and_text_composition(pk):
     frame = pk.DataFrame(
         {

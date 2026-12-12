@@ -1,7 +1,7 @@
 """Evaluate column expressions and compile typed readers for rows or groups."""
 
 from datetime import date, datetime, timedelta
-from itertools import repeat
+from itertools import repeat, zip_longest
 from math import ceil, copysign, floor, isfinite, isnan, sqrt
 
 # Monty exposes Callable and Iterable through typing.
@@ -10,6 +10,7 @@ from typing import Callable, Iterable, cast  # noqa: UP035
 from piko._expr import _REDUCTIONS, Expr, _contains_op, _quantile_fraction
 from piko._interpolate import _linear_step
 from piko._schema import (
+    _DIRECT_KEY_TYPES,
     _DTYPES,
     _INT64_MAX,
     _INT64_MIN,
@@ -632,6 +633,14 @@ def _compile(
 
             return "Boolean", read_boolean
         if op == "n_unique":
+            if operand._op == "col" and dtype in _DIRECT_KEY_TYPES:
+                name = cast(str, operand._args[0])
+
+                def count_column(columns, rows):
+                    values = columns[name]
+                    return len({values[i] for i in rows})
+
+                return "Int64", count_column
 
             def count_distinct(columns: Columns, rows: int | _Rows) -> int:
                 indices = operand_rows(rows)
@@ -771,6 +780,14 @@ def _filter_indices(
 
     if predicate._op in _COMPARISONS:
         left, right = cast("tuple[Expr, Expr]", predicate._args)
+        if left._op == right._op == "col":
+            a, b = left._args[0], right._args[0]
+            compare = _comparison(predicate._op, schema[a], schema[b])
+            return [
+                i
+                for i, (x, y) in enumerate(zip_longest(columns[a], columns[b]))
+                if x is not None and y is not None and compare(x, y)
+            ]
         literal_first = left._op == "lit"
         column, literal = (right, left) if literal_first else (left, right)
         if column._op == "col" and literal._op == "lit":
