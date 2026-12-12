@@ -16,6 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 def workload(root, case, variant):
     from piko._io import _csv_column, _infer_csv_column
 
+    if case == "decimals":
+        raw = ["3.5"] * 30000
+        start = perf_counter()
+        dtype, parsed = _infer_csv_column(raw)
+        assert dtype == pk.Float64 and parsed[-1] == 3.5
+        return perf_counter() - start, None
+
     if case == "typing":
         # Time inference and conversion on identical, already parsed fields.
         raw = [str(i) for i in range(30000)]
@@ -31,7 +38,16 @@ def workload(root, case, variant):
 
     reader = pk.scan_csv if variant == "lazy" else pk.read_csv
     start = perf_counter()
-    if case == "window" or case.startswith("join"):
+    if case == "shift":
+        q = (
+            reader(root + "/shift.csv", schema={"g": pk.Int64, "v": pk.Int64})
+            .select(
+                "g", prev=pk.col("v").shift(3), after=pk.col("v").shift(-2)
+            )
+            .group_by("g", maintain_order=True)
+            .agg(prev=pk.col("prev").sum(), after=pk.col("after").sum())
+        )
+    elif case == "window" or case.startswith("join"):
         if case == "join-partial":
             options = {"schema_overrides": {"id": pk.Int64}}
         elif case == "join-inferred":
@@ -132,6 +148,10 @@ def main():
                         + ",12345" * 21
                         + "\n"
                     )
+        with (path / "shift.csv").open("w") as stream:
+            stream.write("g,v\n")
+            for i in range(150000):
+                stream.write(f"{i % 17},{i}\n")
         for groups in (17, 15000):
             with (path / f"groups{groups}.csv").open("w") as stream:
                 stream.write("g,v\n")
@@ -148,6 +168,8 @@ def main():
         ):
             for cap in (0, 22, 64):
                 for case, variants in (
+                    ("decimals", ["combined"]),
+                    ("shift", ["eager", "lazy"]),
                     ("typing", ["infer", "convert", "combined"]),
                     ("join", ["eager", "tuned", "lazy"]),
                     ("join-partial", ["eager", "tuned", "lazy"]),

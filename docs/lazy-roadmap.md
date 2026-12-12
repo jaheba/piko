@@ -359,8 +359,35 @@ These workloads mostly contain integers. A separate microbenchmark on
 30,000 copies of `3.5` showed a Monty slowdown from 11.33 to 12.18 ms
 for inference and conversion alone. CPython improved from 3.07 to 2.62 ms.
 
+### Decimal inference and input-order shifts
+
+The parser now recognizes decimal points before testing for signed integer
+or Boolean fields. A column that starts with a Boolean only needs to check
+for other Booleans or nulls before falling back to text. For 30,000 copies
+of `3.5`, median inference and conversion time fell from 2.65 to 2.07 ms on
+CPython and from 11.92 to 10.64 ms on Monty at 64 MB. These measurements
+compare seven runs after warmup against `36eed7c`.
+
+The shift workload in `benchmarks/lazy_workloads.py` reads 150,000 typed
+rows, shifts one column three rows back and two ahead, then sums both
+columns over 17 groups. Both paths use the same eager projection code.
+The lazy path keeps five rows across batch boundaries and forwards each
+completed row to the grouped reduction once.
+
+| Runtime | Materialized eager (ms) | Streaming lazy (ms) |
+| --- | ---: | ---: |
+| CPython | 74.45 | 73.92 |
+| Monty 22 MB | Exceeded | 342.48 |
+| Monty 64 MB | 336.74 | 343.10 |
+
+The median of five runs after warmup shows similar runtime. Memory use
+is the main benefit. In a separate filtered shift and grouping check,
+CPython peak allocations stayed around 430 KB as the input grew from
+8,193 to 131,073 rows. This excludes the caller's CSV bytes.
+
 ## Next steps
 
-- Profile float-heavy CSV inference on Monty.
-- Measure bounded shifts in input order separately from windows that
-  require all rows in a partition.
+- Extend preview pushdown to filtered shifts, accounting for lookahead
+  after filtering.
+- Measure input-order shifts per group with bounded history for each key.
+  Explicit ordering can still require sorting whole partitions.

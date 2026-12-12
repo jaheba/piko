@@ -79,7 +79,19 @@ def check_csv_memory():
         grouped = scan.group_by("k", maintain_order=True).agg(
             low=pk.col("n").min(), high=pk.col("n").max()
         )
+        shifted = (
+            scan.select(
+                "k", before=pk.col("n").shift(), after=pk.col("n").shift(-1)
+            )
+            .group_by("k", maintain_order=True)
+            .agg(pk.col("before").first(), pk.col("after").last())
+        )
         for name, query, expected in (
+            (
+                "shifts",
+                shifted,
+                [("A", None, 99), ("B", 1, 2), ("Z", 2, None)],
+            ),
             ("top-k", ranked, [("Z", 99, True)] + [("B", 5, True)] * 9),
             ("groups", grouped, [("A", 1, 2), ("B", 5, 5), ("Z", 99, 99)]),
         ):

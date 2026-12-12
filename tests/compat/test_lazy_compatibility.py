@@ -461,3 +461,21 @@ def test_lazy_csv_inferred_numeric_promotion(pk):
         (None, 2.0, None),
         (3.5, None, False),
     ]
+
+
+def test_lazy_csv_shift_across_batches(pk):
+    data = b"g,v\na,1\n" + b"b,2\n" * 2047 + b"a,3\na,\n"
+    query = (
+        pk.scan_csv(data, schema={"g": pk.String, "v": pk.Int64})
+        .select(
+            "g",
+            prev=pk.col("v").shift(fill_value=0),
+            after=pk.col("v").shift(-1),
+        )
+        .filter(pk.col("g") == "a")
+    )
+    assert query.collect().rows() == [
+        ("a", 0, 2),
+        ("a", 2, None),
+        ("a", 3, None),
+    ]

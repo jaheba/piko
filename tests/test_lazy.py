@@ -1082,3 +1082,56 @@ def test_join_header_projection_skips_inference(monkeypatch):
     q = headerless.join(headerless, on="column_1").select("column_2_right")
     assert "CSV HEADERS" not in q.explain()
     assert q.collect().rows() == [(2,)]
+
+
+def test_streaming_shift_boundaries():
+    schema = {"g": pk.String, "v": pk.Int64}
+    data = b"g,v\n" + b"a,1\nb,2\na,\n" * 1400 + b"c,8\n"
+    scan = pk.scan_csv(data, schema=schema)
+    eager = pk.read_csv(data, schema=schema)
+    for lag, lead in ((1, 2), (0, 0), (2050, 3), (2, 5000)):
+        exprs = {
+            "before": pk.col("v").shift(lag, fill_value=-1),
+            "after": pk.col("v").shift(-lead, fill_value=0),
+        }
+        q = scan.select("g", **exprs)
+        expected = eager.select("g", **exprs)
+        assert "STREAM THROUGH SELECT" in q.explain()
+        assert q.collect_schema() == expected.schema
+        assert q.collect().rows() == expected.rows()
+        assert (
+            q.sort("after").head(3).collect().rows()
+            == expected.sort("after").head(3).rows()
+        )
+    q = (
+        scan.filter(pk.col("g").ne("b"))
+        .with_columns(prev=pk.col("v").shift(), after=pk.col("v").shift(-1))
+        .filter(pk.col("after").is_not_null())
+        .group_by("g", maintain_order=True)
+        .agg(pk.col("prev").sum(), pk.col("after").sum())
+    )
+    assert "STREAM THROUGH AGG" in q.explain()
+    assert q.collect().rows() == q.collect().rows() == [("a", 1400, 1407)]
+    empty = scan.filter(pk.col("g") == "z").select(prev=pk.col("v").shift(-2))
+    assert empty.collect().schema == {"prev": pk.Int64}
+    assert empty.collect().rows() == []
+
+
+def test_streaming_shift_preview():
+    schema = {"v": pk.Int64}
+    scan = pk.scan_csv(b"v\n1\n2\n3\nbad\n", schema=schema)
+    q = scan.select(prev=pk.col("v").shift(), after=pk.col("v").shift(-1))
+    assert "ROW LIMIT 3" in q.head(2).explain()
+    assert q.head(2).collect().rows() == [(None, 2), (1, 3)]
+    assert q.head(0).collect().rows() == []
+    limited = pk.scan_csv(b"v\n1\n2\n3\n", schema=schema, n_rows=2)
+    assert limited.select(pk.col("v").shift(-1)).head(2).collect().rows() == [
+        (2,),
+        (None,),
+    ]
+    inferred = pk.scan_csv(b"v\n1\n2\n3\n").select(pk.col("v").shift())
+    assert "STREAM" not in inferred.explain()
+    assert inferred.collect().rows() == [(None,), (1,), (2,)]
+    nested = limited.select(pk.col("v").shift().shift())
+    assert "STREAM" not in nested.explain()
+    assert nested.collect().rows() == [(None,), (None,)]

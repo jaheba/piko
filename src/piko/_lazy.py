@@ -2,7 +2,11 @@
 
 from piko._concat import concat
 from piko._eval import _batch_reduction
-from piko._execution import _ExpressionArg, _predicate_indices, execute
+from piko._execution import (
+    _ExpressionArg,
+    _predicate_indices,
+    execute,
+)
 from piko._frame import DataFrame, _frame
 from piko._io import _read_csv
 from piko._join import JoinHow, JoinOrder, JoinValidation
@@ -185,9 +189,9 @@ class LazyFrame:
         plan, deferred = (
             self._prepare()
             if optimized
-            else ((self._steps, None, 0, None), False)
+            else ((self._steps, None, 0, None, None), False)
         )
-        steps, columns, end, limit = plan
+        steps, columns, end, limit, _ = plan
         if self._options is None:
             lines = [
                 "DATAFRAME" + (" " + ", ".join(columns) if columns else "")
@@ -239,7 +243,7 @@ class LazyFrame:
             plan, _ = _plan(
                 self._steps, self._source, self._options, read_headers=True
             )
-        steps, columns, end, limit = plan
+        steps, columns, end, limit, shift = plan
         frame = self._source
         if self._options is None:
             if columns:
@@ -253,14 +257,7 @@ class LazyFrame:
                 frame, columns=columns, schema_only=True, **self._options
             )
         else:
-            sink = None
-            if end:
-                if limit is not None:
-                    sink = _Matches(steps[: end - 1], limit)
-                elif steps[end - 1][0] == "agg":
-                    sink = _Groups(steps[:end])
-                else:
-                    sink = _TopK(steps[:end])
+            sink = _stream_sink(steps[:end], limit, shift) if end else None
             frame = _read_csv(
                 frame, columns=columns, sink=sink, limit=limit, **self._options
             )
@@ -278,6 +275,55 @@ class LazyGroupBy:
 
     def agg(self, *columns, **named_columns) -> LazyFrame:
         return self._query._append("agg", columns, named_columns)
+
+
+def _stream_sink(steps, limit, shift):
+    if limit is not None:
+        return _Matches(steps[:-1], limit)
+    if shift is not None:
+        i, bounds = shift
+        downstream = _stream_sink(steps[i + 1 :], None, None)
+        return _Shifts(steps[:i], steps[i : i + 1], bounds, downstream)
+    if not steps:
+        return _Matches((), None)
+    if steps[-1][0] == "agg":
+        return _Groups(steps)
+    return _TopK(steps)
+
+
+class _Shifts:
+    """Evaluate the same projection as eager on overlapping input batches."""
+
+    def __init__(self, prefix, projection, bounds, sink):
+        self.prefix = prefix
+        self.projection = projection
+        self.back, self.ahead = bounds
+        self.sink = sink
+        self.batch_size = max(
+            getattr(sink, "batch_size", 2048), self.back + self.ahead
+        )
+        self.buffer = None
+        self.skip = 0
+
+    def consume(self, batch):
+        frame = execute(batch, self.prefix)
+        if self.buffer is not None and self.buffer.height:
+            frame = concat([self.buffer, frame])
+        # Future rows are pending. Earlier rows supply context but have
+        # already been emitted, so skip them when forwarding the result.
+        stop = max(0, frame.height - self.ahead)
+        if stop > self.skip:
+            projected = execute(frame, self.projection)
+            self.sink.consume(projected.slice(self.skip, stop - self.skip))
+        start = max(0, stop - self.back)
+        self.buffer = frame.slice(start)
+        self.skip = stop - start
+
+    def finish(self):
+        if not self.buffer.height or self.skip < self.buffer.height:
+            projected = execute(self.buffer, self.projection)
+            self.sink.consume(projected.slice(self.skip))
+        return self.sink.finish()
 
 
 class _TopK:
@@ -301,7 +347,7 @@ class _TopK:
 
 
 class _Matches:
-    """Collect a filtered prefix, never parsing past the last match."""
+    """Collect output batches, optionally stopping at the last requested match."""
 
     def __init__(self, steps, limit):
         self.steps = steps
@@ -317,7 +363,8 @@ class _Matches:
         for name, values in frame._columns.items():
             self.data[name].extend(values)
         self.height += frame.height
-        self.remaining -= frame.height
+        if self.remaining is not None:
+            self.remaining -= frame.height
 
     def finish(self):
         return _frame(self.data, self.schema, self.height)

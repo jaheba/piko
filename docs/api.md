@@ -735,8 +735,21 @@ collection time. Headerless previews require a full schema for early stopping.
 A required type that needs inference forces a full read up to `n_rows`.
 A sort, aggregation or window before a preview can require every input row.
 
-`STREAM THROUGH AGG` means the reader processes up to 2,048 rows at a time
-and retains state for each group. The streaming path accepts simple row-wise
+A typed scan can stream one `select` or `with_columns` that shifts columns
+in input order, including multiple offsets in the same projection. Use
+integer offsets and literal fills, as in `pk.col("v").shift(-2, fill_value=0)`.
+The reader keeps enough earlier and later rows to evaluate each batch.
+For an unfiltered `head(10)`, this example needs at most 12 input rows.
+The source `n_rows` cap still applies. A filter combined with a shift
+prevents preview pushdown. Nested shifts and partitioned windows using
+`over` use materialized evaluation.
+
+A shift can feed a streaming aggregation or top-k directly. Collecting
+the entire shifted column still takes space for every output value.
+
+`STREAM THROUGH AGG` means the reader normally processes 2,048 rows at a time
+and retains state for each group. Larger shift offsets can increase the batch
+size. The streaming path accepts simple row-wise
 filters and selections followed by grouping on column names with direct
 column `sum()`, `mean()`, `count()`, `min()`, `max()`, `first()`, `last()` or
 `pk.len()`. Both endpoints support `ignore_nulls=True`. Operations after

@@ -23,21 +23,21 @@ def _plan(steps, source, options, *, read_headers=False):
 
 
 def _input_plan(steps, schema, options):
-    """Return executable steps, input columns, streaming end and read limit."""
+    """Return executable steps, input columns, streaming end, read limit and shift bounds."""
     steps = _optimize(steps, schema)
     if options is not None:
         return steps, *_scan(steps, options, schema)
 
     if len(steps) > 1 and steps[0][0] == "filter":
         # A pushed filter should not copy columns a later select discards.
-        names, _, _ = _scan(steps, None, schema)
+        names, _, _, _ = _scan(steps, None, schema)
         if (
             names
             and len(names) < len(schema)
             and all(name in schema for name in names)
         ):
-            return steps, names, 0, None
-    return steps, None, 0, None
+            return steps, names, 0, None, None
+    return steps, None, 0, None, None
 
 
 def _source_schema(source, options):
@@ -441,46 +441,80 @@ def _reductions(args, kwargs):
     return result
 
 
+def _shift_bounds(expressions, names):
+    """Recognize direct column shifts with literal fills in one projection."""
+    back = ahead = 0
+    found = False
+    for expr in expressions:
+        if _inputs(expr, names):
+            continue
+        if not isinstance(expr, Expr):
+            return None
+        while expr._op == "alias":
+            expr = expr._args[0]
+        if expr._op != "shift":
+            return None
+        source, offset, fill = expr._args
+        if source._op != "col" or type(offset) is not int or fill._op != "lit":
+            return None
+        names[source._args[0]] = None
+        found = True
+        back = max(back, offset)
+        ahead = max(ahead, -offset)
+    return (back, ahead) if found else None
+
+
 def _scan(steps, options, types):
     """Return source columns, steps executed in batches, and preview limit."""
     names = {}
     projection = None
     filtered = False
+    shift = None
     for i, (op, args, kwargs) in enumerate(steps):
         if op == "filter":
             if not _filter_inputs(args, kwargs, names):
                 break
             filtered = True
-        elif op == "with_columns" and options is not None:
-            # Unless a preceding select already fixed the inputs, the
-            # output may include every column of the original source.
-            if not all(
-                _inputs(expr, {}) for expr in _projection_inputs(args, kwargs)
-            ):
-                break
-            if projection is None:
-                if not options["schema"]:
-                    break
-                projection = list(options["schema"])
-        elif op == "select":
+        elif op in ("select", "with_columns"):
             selected = {}
             expressions = _projection_inputs(args, kwargs)
+            bounds = None
             if not all(_inputs(expr, selected) for expr in expressions):
+                selected = {}
+                bounds = _shift_bounds(expressions, selected)
+                if bounds is None:
+                    if projection is None and op == "select":
+                        inputs = _window_inputs(expressions)
+                        if inputs:
+                            names.update(dict.fromkeys(inputs))
+                            projection = list(names)
+                    break
+            if op == "with_columns":
+                if options is None:
+                    break
                 if projection is None:
-                    inputs = _window_inputs(expressions)
-                    if inputs:
-                        names.update(dict.fromkeys(inputs))
-                        projection = list(names)
+                    if not options["schema"]:
+                        break
+                    projection = list(options["schema"])
+            elif not selected:
                 break
-            if not selected:
-                break
-            # Keep projection order stable when filters move ahead of a select.
-            # Later references belong to the projected schema, possibly aliases.
-            if projection is None:
+            elif projection is None:
+                # Later references belong to the projected schema, possibly aliases.
                 selected.update(names)
                 projection = list(selected)
                 if options is None:
                     break
+            if bounds is not None:
+                if (
+                    shift is not None
+                    or not (options["has_header"] or options["schema"])
+                    or not all(
+                        name in types and _valid_dtype(types[name])
+                        for name in projection
+                    )
+                ):
+                    break
+                shift = (i, bounds)
         elif options is None:
             break
         elif op in ("head", "_sort_prefix", "top_k", "bottom_k"):
@@ -501,11 +535,17 @@ def _scan(steps, options, types):
                 keys = args[1:] if op == "_sort_prefix" else (kwargs["by"],)
                 if not all(_inputs(expr, {}) for expr in _expressions(keys)):
                     break
-                return projection, i + 1, None
+                return projection, i + 1, None, shift
+            if shift is not None and filtered:
+                # A match can depend on future rows. Keep the head after the shift.
+                break
+            if limit and shift is not None:
+                _, (_, ahead) = shift
+                limit += ahead
             source_limit = options["n_rows"]
             if type(source_limit) is int and source_limit >= 0:
                 limit = min(limit, source_limit)
-            return projection, i + 1 if filtered else 0, limit
+            return projection, i + 1 if filtered else 0, limit, None
         elif (
             op == "group_by"
             and args
@@ -526,8 +566,9 @@ def _scan(steps, options, types):
                 name in types and _valid_dtype(types[name])
                 for name in projection
             ):
-                return projection, i + 2, None
+                return projection, i + 2, None, shift
             break
         else:
             break
-    return projection, 0, None
+    end = shift[0] + 1 if shift is not None else 0
+    return projection, end, None, shift

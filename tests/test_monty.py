@@ -170,6 +170,8 @@ def test_piko_in_monty(monty, module, name):
         "test_join_projection_from_headers",
         "test_membership_join_reads_only_right_keys",
         "test_window_projected_inputs",
+        "test_streaming_shift_boundaries",
+        "test_streaming_shift_preview",
         "test_join_projection_fallbacks",
         "test_in_memory_lazy_construction",
         "test_lazy_list_options_are_snapshotted",
