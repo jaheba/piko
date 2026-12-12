@@ -543,6 +543,11 @@ for (const [selector, name] of [
 ]) {
   document.querySelector(selector).prepend(icon(name))
 }
+ui['toggle-files'].addEventListener('click', (event) => {
+  const button = event.currentTarget
+  button.setAttribute('aria-expanded', button.getAttribute('aria-expanded') !== 'true')
+})
+
 ui['run-all'].addEventListener('click', () => runCells(cells, true))
 ui.restart.addEventListener('click', resetKernel)
 ui['add-cell'].addEventListener('click', () => {

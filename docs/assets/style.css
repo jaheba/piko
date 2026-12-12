@@ -1,15 +1,17 @@
+@import "./theme.css";
+
 :root {
-  --md-text-font: "Trebuchet MS", sans-serif;
-  --md-code-font: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --paper: #fff1cf;
-  --ink: #492817;
+  --md-text-font: var(--piko-body);
+  --md-code-font: var(--piko-mono);
+  --paper: var(--piko-paper);
+  --ink: var(--piko-ink);
 }
 
 [data-md-color-scheme="default"] {
   --md-default-bg-color: var(--paper);
   --md-default-fg-color: var(--ink);
   --md-default-fg-color--light: #52605a;
-  --md-primary-fg-color: #8e3418;
+  --md-primary-fg-color: var(--piko-rust);
   --md-primary-bg-color: var(--ink);
   --md-primary-bg-color--light: #465450;
   --md-accent-fg-color: #ac3215;
@@ -45,14 +47,16 @@ body[data-md-color-scheme][data-md-color-primary] {
   color: var(--md-default-fg-color);
 }
 .md-header { box-shadow: none; }
-.md-header__button.md-logo img { height: 1.85rem; }
-.md-header__topic:first-child { font-family: "Cooper Black", Rockwell, Georgia, serif; }
+.md-header__button.md-logo img { width: auto; height: 1.95rem; }
+@media (min-width: 76.25em) {
+  /* The wordmark replaces the site name while the page title is still hidden. */
+  .md-header__topic:first-child { visibility: hidden; }
+}
+.md-header__topic:first-child { font-family: var(--piko-display); }
 .md-header__title { margin-left: .3rem; font-size: 1.2rem; letter-spacing: -.045em; }
 .md-tabs {
   padding-bottom: 14px;
-  background: linear-gradient(to bottom,
-    #8c301d 25%, #db521d 25% 50%, #f0ab28 50% 75%, #758437 75%
-  ) bottom / 100% 14px no-repeat;
+  background: var(--piko-stripes) bottom / 100% 14px no-repeat;
 }
 .md-tabs__link { opacity: 1; font-weight: 600; }
 .md-tabs__item--active { color: var(--md-primary-fg-color); }
@@ -61,7 +65,7 @@ body[data-md-color-scheme][data-md-color-primary] {
 .md-typeset h1, .md-typeset h2 {
   color: inherit;
   font-weight: 700;
-  font-family: "Cooper Black", Rockwell, Georgia, serif;
+  font-family: var(--piko-display);
   letter-spacing: -.06em;
   line-height: 1.08;
 }
@@ -109,7 +113,7 @@ body[data-md-color-scheme][data-md-color-primary] {
   font-size: clamp(2rem, 5.55vw, 3.8rem);
   line-height: 1.04;
   letter-spacing: -.045em;
-  text-shadow: 0 .04em #efb533, 0 .078em #d95a24;
+  text-shadow: var(--piko-title-shadow);
   margin: .95rem 0;
 }
 .intro p { max-width: 29em; font-size: .91rem; }

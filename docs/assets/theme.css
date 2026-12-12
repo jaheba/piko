@@ -1,0 +1,12 @@
+:root {
+  --piko-display: "Cooper Black", Rockwell, Georgia, serif;
+  --piko-body: "Trebuchet MS", sans-serif;
+  --piko-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --piko-paper: #fff1cf;
+  --piko-ink: #492817;
+  --piko-rust: #8e3418;
+  --piko-stripes: linear-gradient(to bottom,
+    #8c301d 25%, #db521d 25% 50%, #f0ab28 50% 75%, #758437 75%
+  );
+  --piko-title-shadow: 0 .04em #efb533, 0 .078em #d95a24;
+}

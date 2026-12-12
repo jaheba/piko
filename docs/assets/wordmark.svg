@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 60">
+  <title>Piko</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .face { fill: #fff1cf; }
+    }
+  </style>
+  <defs>
+    <g id="bowl">
+      <rect x="15.5" y="14" width="11" height="8" rx="2.5"/>
+      <rect x="15.5" y="35" width="11" height="8" rx="2.5"/>
+      <rect x="29" y="14" width="11" height="29" rx="3"/>
+    </g>
+    <g id="letters">
+      <rect x="2" y="14" width="11" height="42" rx="3"/>
+      <use href="#bowl"/>
+      <rect x="46" y="14" width="11" height="29" rx="3"/>
+      <rect x="63" y="1" width="11" height="42" rx="3"/>
+      <path transform="translate(-8 0)" d="M86 26 93 16Q94.5 14 97 14H104Q108 14 105 18L97 28.5 105 39Q108 43 104 43H97Q94.5 43 93 41L86 31Q84.5 28.5 86 26Z"/>
+      <rect x="104" y="14" width="11" height="29" rx="3"/>
+      <use href="#bowl" x="102"/>
+    </g>
+  </defs>
+  <use href="#letters" y="2" fill="#bf582d"/>
+  <use class="face" href="#letters" fill="#492817"/>
+  <rect x="46" y="1" width="11" height="10" rx="4" fill="#bf582d"/>
+</svg>

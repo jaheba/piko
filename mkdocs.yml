@@ -6,7 +6,7 @@ repo_name: jaheba/piko
 
 theme:
   name: material
-  logo: assets/mark.svg
+  logo: assets/wordmark.svg
   favicon: assets/mark.svg
   font: false
   features:
