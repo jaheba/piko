@@ -7,7 +7,7 @@ from piko._eval import _filter_indices
 from piko._expr import _REDUCTIONS, Expr, _column, _contains_op, _into_expr
 from piko._order import _first_indices, _sort_indices, _sort_passes
 from piko._schema import Scalar, _validate_filter_dtype
-from piko._series import Series, _filter_mask
+from piko._series import Series, _filter_mask, _is_array
 from piko._vector import _broadcast, _special, evaluate
 from piko.selectors import _expand
 
@@ -62,12 +62,13 @@ def _projection_inputs(args, named):
         value if isinstance(value, Series) else _expression(value)
         for value in positional
     ]
-    inputs.extend(
-        value.alias(name)
-        if isinstance(value, Series)
-        else _into_expr(value).alias(name)
-        for name, value in named.items()
-    )
+    for name, value in named.items():
+        if _is_array(value):
+            inputs.append(Series(name, value))
+        elif isinstance(value, Series):
+            inputs.append(value.alias(name))
+        else:
+            inputs.append(_into_expr(value).alias(name))
     return tuple(inputs)
 
 
@@ -118,6 +119,8 @@ def filter(
     """Keep rows where every predicate is true in the original frame."""
     tests = []
     for predicate in predicates:
+        if _is_array(predicate):
+            predicate = Series(predicate)
         if isinstance(predicate, (list, tuple)) and any(
             isinstance(value, (str, Expr, Series)) for value in predicate
         ):

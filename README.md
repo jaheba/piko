@@ -42,6 +42,22 @@ the output types and `collect()` to get a dataframe. With declared column
 types, Piko can stream grouped CSV reductions and sorted previews in batches.
 Pass an ordered list of paths to `pk.scan_csv` to process partitioned data.
 
+## Numeric arrays on CPython
+
+Use [`piko.np`](https://jaheba.github.io/piko/api/#numeric-arrays) for
+small multidimensional arrays, broadcasting and statistics. The array
+implementation is pure Python and works without installing NumPy.
+
+```python
+import piko as pk
+from piko import np
+
+frame = pk.DataFrame({"x": [1, 4, 9]})
+y = np.sqrt(frame["x"]) * 2 + 1
+result = frame.with_columns(y=y).filter(y > 3)
+assert result.rows() == [(4, 5.0), (9, 7.0)]
+```
+
 ## Dataframe operations
 
 - **Build and inspect tables.** Construct a frame from column lists or row

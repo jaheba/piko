@@ -92,6 +92,7 @@ from piko._series import (
     Series,
     _broadcast_arithmetic,
     _indices,
+    _is_array,
     _series,
 )
 from piko._stats import _distinct_mask
@@ -190,6 +191,8 @@ class DataFrame:
         for name, values in data.items():
             _name(name)
             target = overrides.get(name, declared.get(name))
+            if _is_array(values):
+                values = Series(name, values)
             if isinstance(values, Series):
                 if target is not None and target != values.dtype:
                     values = values.cast(target)
@@ -1863,6 +1866,12 @@ class DataFrame:
             {name: values[i] for name, values in items}
             for i in range(self._height)
         ]
+
+    def to_numpy(self, *, dtype=None):
+        """Copy numeric columns into a (height, width) piko.np array."""
+        from piko.np._interop import _export
+
+        return _export(self.get_columns(), self.shape, dtype)
 
     def to_dict(
         self, *, as_series: bool = True

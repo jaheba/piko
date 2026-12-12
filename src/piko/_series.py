@@ -43,6 +43,15 @@ def _indices(
     raise TypeError("expected an index, slice, or sequence of indices")
 
 
+def _is_array(value):
+    # Accept both piko.np and NumPy without importing either for list inputs.
+    return (
+        hasattr(value, "ndim")
+        and hasattr(value, "tolist")
+        and hasattr(value, "dtype")
+    )
+
+
 class Series:
     """An eager one-dimensional column with one dtype and optional null values."""
 
@@ -54,16 +63,25 @@ class Series:
         *,
         strict: bool = True,
     ) -> None:
-        if isinstance(name, (list, tuple, range)) and values is None:
+        if values is None and (
+            isinstance(name, (list, tuple, range)) or _is_array(name)
+        ):
             values, name = name, None
         if name is not None and not isinstance(name, str):
             raise TypeError("series name must be a string")
+        self.name = "" if name is None else name
         if values is None:
             values = []
+        if _is_array(values):
+            from piko.np._interop import _series_input
+
+            source_dtype, values = _series_input(values)
+            if dtype is None:
+                self._set_column(source_dtype, values)
+                return
         if not isinstance(values, (list, tuple, range)):
             raise TypeError("series values must be a list, tuple, or range")
 
-        self.name = "" if name is None else name
         if dtype is None:
             self._set_column(*_input_column(self.name, values))
             return
@@ -153,6 +171,12 @@ class Series:
 
     def to_list(self) -> list[Value]:
         return list(self)
+
+    def to_numpy(self, *, dtype=None):
+        """Return an independent one-dimensional piko.np array."""
+        from piko.np._interop import _export
+
+        return _export([self], (self.len(),), dtype)
 
     def to_frame(self, name: str | None = None):
         from piko._frame import _frame
@@ -558,6 +582,8 @@ class Series:
 
 
 def _filter_mask(predicate, height):
+    if _is_array(predicate):
+        predicate = Series(predicate)
     if isinstance(predicate, Series):
         if predicate.dtype != Boolean:
             raise TypeError("filter expects a Boolean Series")

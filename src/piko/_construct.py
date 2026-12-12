@@ -2,7 +2,7 @@
 
 import piko
 from piko._schema import Columns, Value, _input_column, _name, _valid_dtype
-from piko._series import Series
+from piko._series import Series, _is_array
 
 
 def _constructor_schema(schema):
@@ -58,7 +58,21 @@ def _constructor_names(names, width):
     return names
 
 
+def from_numpy(data, schema=None, *, schema_overrides=None, orient=None):
+    """Copy a numeric vector or matrix to a dataframe."""
+    from piko.np import asarray
+
+    return piko.DataFrame(
+        asarray(data), schema, schema_overrides=schema_overrides, orient=orient
+    )
+
+
 def _constructor_columns(data, names, orient, *, match_names):
+    if _is_array(data):
+        from piko.np._interop import _frame_input
+
+        return _frame_input(data, names, orient)
+
     if data is None:
         data = {}
     if isinstance(data, dict):

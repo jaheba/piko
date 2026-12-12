@@ -76,6 +76,85 @@ output precision. Float16 and Float32 products round after each multiplication.
 Sums, variances and standard deviations can differ from Polars because of
 intermediate rounding and summation order.
 
+## Numeric arrays
+
+On CPython, `from piko import np` exposes a pure-Python subset of the
+NumPy array API. It operates on eager values. The array package is loaded
+on demand and currently targets CPython only.
+
+```python
+import piko as pk
+from piko import np
+
+points = pk.DataFrame({"x": [3, 5], "y": [4, 12]})
+a = points.to_numpy()
+assert a.shape == (2, 2)
+assert a.mean(axis=0).tolist() == [4.0, 8.0]
+centered = a - a.mean(axis=0)
+assert centered.tolist() == [[-1.0, -4.0], [1.0, 4.0]]
+
+distance = np.linalg.norm(a, axis=1)
+result = points.with_columns(distance=distance).filter(distance > 10)
+assert result.rows() == [(5, 12, 13.0)]
+assert pk.from_numpy(a, schema=["x", "y"]).equals(points)
+```
+
+### Converting columns and frames
+
+- `Series.to_numpy(*, dtype=None)` returns a vector. `DataFrame.to_numpy(*, dtype=None)`
+  returns a matrix of shape `(height, width)` in column-name order. These
+  return mutable `piko.np.ndarray` objects. `np.asarray(series)` and
+  `np.asarray(frame)` perform the same conversions.
+- `pk.from_numpy(data, schema=None, *, schema_overrides=None, orient=None)`
+  and `pk.DataFrame(data)` accept a vector as one column or a matrix as
+  rows. Use `orient="col"` to treat the first axis as columns. A schema
+  matching only the first axis also selects columns when orientation is omitted.
+- `pk.Series(a)`, `pk.Series("x", a)`, `pk.DataFrame({"x": a})` and named
+  columns in `select` and `with_columns` accept vectors. `Series.filter`
+  and `DataFrame.filter` accept Boolean vectors.
+- Conversions between arrays and Piko tables copy data in both directions.
+  The same inputs accept numeric NumPy arrays when NumPy is installed.
+  Use `numpy.asarray(a)` to copy a Piko array into NumPy.
+
+Supported columns are Boolean, signed and unsigned 8–64 bit integers,
+16–64 bit floats and Null. A matrix uses one common numeric dtype. Nulls
+become NaN, promoting nullable integer and Boolean columns to float64.
+Converting back preserves NaN as a floating-point value. Promotion to a
+float can lose precision for large integers. Cast other column types before
+export. Requesting integer or Boolean output with nulls raises `ValueError`.
+
+### Array operations
+
+| Purpose | Supported API |
+| --- | --- |
+| Create | `array`, `asarray`, `arange`, `linspace`, `zeros`, `ones`, scalar `full`, `eye` |
+| Inspect and convert | `shape`, `ndim`, `size`, `dtype`, `item()`, `tolist()`, `astype(dtype)`, `copy()` |
+| Reshape | `reshape` with one inferred dimension, `transpose`, `.T`, `squeeze`, `ravel`, `.flatten()` |
+| Combine | `concatenate`, `stack`, `hstack`, `vstack` |
+| Compute | Arithmetic, comparisons, `&`, `\|`, `~`, `greater`, `where(condition, x, y)`, `clip`, `round`, `abs`, `sqrt`, `exp`, `log`, `sin`, `cos` |
+| Reduce | `sum`, `mean`, `min`, `max`, `std`, `var`, `median`, scalar `percentile`, `argmin`, `argmax` |
+| Missing values | `nan`, `inf`, `isnan`, `isfinite`, `nanmean`, `nansum` |
+| Order | `sort`, `argsort`, flattened `unique` |
+| Linear algebra | `@`, `matmul` and `dot` for vectors and matrices, Euclidean or Frobenius `linalg.norm` |
+| Sample | `random.default_rng(seed)` with `uniform`, `normal` and `integers`. Python's random generator produces different sequences from NumPy. |
+
+Dtypes are string constants such as `np.bool_`, `np.int32`, `np.uint64`
+and `np.float32`. Python `bool`, `int` and `float` select Boolean, int64 and
+float64 storage. Scalar results are ordinary Python values. Fixed-width
+integer array arithmetic wraps on overflow, unlike Piko Series arithmetic.
+Floating-point operations use Python intermediates and can differ in their
+last digits from NumPy. NumPy's warning and error configuration is unsupported.
+
+Basic slices, transposes and contiguous reshapes share storage. Reshaping
+a strided view can copy. `flatten()`, Boolean masks and one-dimensional
+integer gathers on the first axis produce copies. `np.asarray(a)` reuses a
+Piko array when the dtype matches. Use `np.array(a)` for a copy.
+
+Broadcasting aligns dimensions from the right. Matching lengths and axes
+of length one are compatible. Reductions accept one integer `axis` or
+`None` for the whole array. Use `keepdims=True` to retain reduced axes
+with length one. `std` and `var` default to `ddof=0`.
+
 ## DataFrame
 
 ### `DataFrame(data=None, schema=None, *, schema_overrides=None, orient=None)`

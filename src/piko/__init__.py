@@ -4,6 +4,7 @@
 from piko import selectors as selectors
 from piko._concat import concat as concat
 from piko._construct import from_dicts as from_dicts
+from piko._construct import from_numpy as from_numpy
 from piko._decimal import Decimal as Decimal
 from piko._expr import Expr as Expr
 from piko._expr import all_horizontal as all_horizontal
@@ -107,11 +108,13 @@ __all__ = [
     "element",
     "exclude",
     "from_dicts",
+    "from_numpy",
     "len",
     "lit",
     "max_horizontal",
     "mean_horizontal",
     "min_horizontal",
+    "np",
     "read_csv",
     "read_json",
     "read_ndjson",
@@ -123,3 +126,12 @@ __all__ = [
     "sum_horizontal",
     "when",
 ]
+
+
+def __getattr__(name):
+    # Keep the CPython array package out of ordinary dataframe imports.
+    if name == "np":
+        from importlib import import_module
+
+        return import_module("piko.np")
+    raise AttributeError(f"module 'piko' has no attribute {name!r}")
