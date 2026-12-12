@@ -214,10 +214,18 @@ def _group_rows(key_data, height):
     return _group_indices(key_data, height).values()
 
 
-def _group_indices(key_data, height):
+def _group_indices(key_data, height, rows=None):
     """Keep normalized keys so a later CSV batch can resume each group."""
+    if rows is None:
+        pairs = _enumerate_rows(_row_keys(key_data, height), height)
+    else:
+        # Keep original row indices for reductions. Gather only group keys.
+        keys = [
+            (dtype, [values[i] for i in rows]) for dtype, values in key_data
+        ]
+        pairs = zip_longest(rows, _row_keys(keys, len(rows)))
     groups = {}
-    for i, key in _enumerate_rows(_row_keys(key_data, height), height):
+    for i, key in pairs:
         group = groups.get(key)
         if group is None:
             groups[key] = [i]

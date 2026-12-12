@@ -327,6 +327,8 @@ def read_csv(
     n_rows=None,
 ):
     """Read UTF-8 CSV from a path, bytes, or a readable stream."""
+    if isinstance(source, list):
+        raise TypeError("use scan_csv to read multiple CSV sources")
     return _read_csv(
         source,
         has_header=has_header,
@@ -339,8 +341,67 @@ def read_csv(
     )
 
 
-def _read_csv(
-    source,
+class _CsvParts:
+    """Open one source at a time, keeping CSV records within file boundaries."""
+
+    def __init__(self, sources, has_header):
+        self.sources = iter(sources)
+        self.has_header = has_header
+        self.header = None
+        self.lines = None
+        self.stream = None
+
+    def close(self):
+        self.lines = None
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None
+
+    def record(self, separator):
+        while True:
+            if self.lines is None:
+                source = next(self.sources, None)
+                if source is None:
+                    return None
+                if isinstance(source, bytes):
+                    self.lines = _TextLines(source)
+                else:
+                    # Keep this handle across records. _read_csv closes it
+                    # in finally on errors and early termination.
+                    self.stream = Path(source).open("rb")  # noqa: SIM115
+                    self.lines = _TextLines(self.stream)
+                if self.has_header:
+                    header = _csv_record(self.lines, separator)
+                    if header is None:
+                        self.close()
+                        continue
+                    if self.header is None:
+                        self.header = header
+                        return header
+                    if self.header != header:
+                        raise ValueError("CSV headers must match across files")
+            row = _csv_record(self.lines, separator)
+            if row is not None:
+                return row
+            self.close()
+
+
+def _read_csv(source, **options):
+    if isinstance(source, (str, Path)) or hasattr(source, "__fspath__"):
+        with Path(source).open("rb") as stream:
+            return _parse_csv(_TextLines(stream), _csv_record, **options)
+    if isinstance(source, list):
+        parts = _CsvParts(source, options.get("has_header", True))
+        try:
+            return _parse_csv(parts, _CsvParts.record, **options)
+        finally:
+            parts.close()
+    return _parse_csv(_TextLines(source), _csv_record, **options)
+
+
+def _parse_csv(
+    lines,
+    record,
     *,
     has_header=True,
     separator=",",
@@ -351,42 +412,27 @@ def _read_csv(
     n_rows=None,
     sink=None,
     limit=None,
+    schema_only=False,
 ):
     """Deliver typed batches to a lazy query or return a materialized frame."""
     from piko._frame import _frame
-
-    if isinstance(source, (str, Path)) or hasattr(source, "__fspath__"):
-        with Path(source).open("rb") as stream:
-            return _read_csv(
-                stream,
-                sink=sink,
-                limit=limit,
-                has_header=has_header,
-                separator=separator,
-                schema=schema,
-                schema_overrides=schema_overrides,
-                columns=columns,
-                null_values=null_values,
-                n_rows=n_rows,
-            )
 
     if n_rows is not None and (type(n_rows) is not int or n_rows < 0):
         raise ValueError("n_rows must be a non-negative integer")
     # Keep the standard dialect checks for invalid delimiters.
     csv.reader((), delimiter=separator)
 
-    lines = _TextLines(source)
     names = list(schema or {})
     first = None
     leading_blanks = 0
     if has_header:
-        header = _csv_record(lines, separator)
+        header = record(lines, separator)
         if header is not None:
             names = header
     elif schema is None:
         # Only records within the requested prefix can establish the width.
         while n_rows is None or leading_blanks < n_rows:
-            first = _csv_record(lines, separator)
+            first = record(lines, separator)
             if first is None or first:
                 break
             leading_blanks += 1
@@ -413,12 +459,22 @@ def _read_csv(
     declared = dict(schema or {})
     declared.update(schema_overrides or {})
     data = {name: [None] * leading_blanks for _, name in projection}
-    if limit is not None:
+    if schema_only:
+        # Keep declared columns in the output order, but read values only
+        # for columns whose types must be inferred.
+        projection = [
+            (i, name) for i, name in projection if name not in declared
+        ]
+        if not projection:
+            n_rows = 0
+
+    if limit is not None or sink is not None:
         if not data or any(
             name not in declared or not _valid_dtype(declared[name])
             for name in data
         ):
-            # Inference needs the full source, including rows after head().
+            # A header may reveal columns missing from schema_overrides.
+            # Inference needs the entire source, so fall back to a full read.
             sink = None
             limit = None
         elif sink is None or limit == 0:
@@ -428,7 +484,8 @@ def _read_csv(
     typed = {
         name: []
         for name in data
-        if name in declared
+        if not schema_only
+        and name in declared
         and declared[name] != String
         and _valid_dtype(declared[name])
     }
@@ -454,14 +511,18 @@ def _read_csv(
 
     # At most one match per input row. Shrink the batch near the limit
     # so malformed records beyond the requested prefix stay unread.
-    batch_size = 2048 if limit is None else min(2048, limit)
+    batch_size = (
+        getattr(sink, "batch_size", 2048)
+        if limit is None
+        else min(2048, limit)
+    )
     pending = 0
     height = leading_blanks
     while n_rows is None or height < n_rows:
         if first:
             row, first = first, None
         else:
-            row = _csv_record(lines, separator)
+            row = record(lines, separator)
             if row is None:
                 break
 
@@ -513,6 +574,9 @@ def _read_csv(
         if not _valid_dtype(dtype):
             raise ValueError(f"unknown type {dtype!r} for column {name!r}")
         types[name] = dtype
+        if schema_only:
+            data[name] = []
+            continue
         converted = _csv_column(values, dtype)
         if typed.get(name):
             typed[name].extend(converted)
@@ -521,7 +585,7 @@ def _read_csv(
 
     # Conversion has already validated each column. Going through row
     # dictionaries here would transpose and validate the same data again.
-    return _frame(data, types, height)
+    return _frame(data, types, 0 if schema_only else height)
 
 
 class _TextBuffer:

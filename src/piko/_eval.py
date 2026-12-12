@@ -7,7 +7,13 @@ from math import ceil, copysign, floor, isfinite, isnan, sqrt
 # Monty exposes Callable and Iterable through typing.
 from typing import Callable, Iterable, cast  # noqa: UP035
 
-from piko._expr import _REDUCTIONS, Expr, _contains_op, _quantile_fraction
+from piko._expr import (
+    _REDUCTIONS,
+    _UNSET,
+    Expr,
+    _contains_op,
+    _quantile_fraction,
+)
 from piko._interpolate import _linear_step
 from piko._schema import (
     _DIRECT_KEY_TYPES,
@@ -346,19 +352,56 @@ def _column_reduction(op, name, dtype, *, partial=False):
     return mean_values
 
 
+def _batch_reduction(expr, name, schema):
+    """Continue a direct column reduction on the next nonempty group."""
+    op = expr._op
+    if op in ("sum", "mean", "count", "len"):
+        return _column_reduction(op, name, schema.get(name), partial=True)
+
+    dtype, read = _compile(expr._args[0], schema)
+    if op in ("min", "max"):
+        if dtype == "Int64":
+            return _int_column_extremum(op, name)
+        return lambda columns, rows, best=None: _extremum(
+            op, read, columns, rows, best
+        )
+
+    ignore_nulls = expr._args[1]
+
+    def endpoint(columns, rows, previous=_UNSET):
+        # A previous null is a real first value unless ignore_nulls is set.
+        if (
+            op == "first"
+            and previous is not _UNSET
+            and (previous is not None or not ignore_nulls)
+        ):
+            return previous
+        value = _endpoint(op, read, columns, rows, ignore_nulls)
+        if ignore_nulls and value is None and previous is not _UNSET:
+            return previous
+        return value
+
+    return endpoint
+
+
 def _int_column_extremum(op: str, name: str) -> _Reader:
     extremum = min if op == "min" else max
 
-    def read_extremum(columns: Columns, rows: int | _Rows) -> int | None:
+    def read_extremum(
+        columns: Columns, rows: int | _Rows, previous: int | None = None
+    ) -> int | None:
         values = cast("list[int | None]", columns[name])
-        return extremum(
+        current = extremum(
             (
                 value
                 for row in cast("_Rows", rows)
                 if (value := values[row]) is not None
             ),
-            default=None,
+            default=previous,
         )
+        if previous is None:
+            return current
+        return extremum(previous, current)
 
     return read_extremum
 
@@ -420,9 +463,12 @@ def _variance(
     return sum_squares / (count - ddof)
 
 
-def _extremum(op: str, read: _Reader, columns: Columns, rows: _Rows) -> Cell:
-    best: Cell = None
+def _extremum(
+    op: str, read: _Reader, columns: Columns, rows: _Rows, best: Cell = None
+) -> Cell:
     best_key: Scalar | _ListOrderKey = None
+    if best is not None and not (isinstance(best, float) and isnan(best)):
+        best_key = _order_key(best)[1]
     for row in rows:
         value = read(columns, row)
         if value is None:

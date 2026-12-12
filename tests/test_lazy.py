@@ -57,7 +57,7 @@ def test_stream_empty_and_exact_batch():
 
             def query(frame, threshold=threshold):
                 return (
-                    frame.filter(pk.col("n") > threshold)
+                    frame.filter(pk.col("n").gt(threshold))
                     .group_by("k")
                     .agg(total=pk.col("n").sum())
                 )
@@ -81,7 +81,7 @@ def test_inference_and_global_operations():
             .group_by("k")
             .agg(total=pk.col("n").sum())
         )
-        assert "STREAM" not in query.explain()
+        assert ("STREAM THROUGH TOP_K" in query.explain()) == bool(options)
         assert query.collect().rows() == [("a", 4.5), ("b", 2.0)]
     query = pk.scan_csv(data).group_by("k").agg(total=pk.col("n").sum())
     assert "STREAM" not in query.explain()
@@ -113,7 +113,7 @@ def test_non_streaming_expressions():
     assert "STREAM" not in by_key.explain()
     assert by_key.collect().rows() == [("a", 4), ("b", 2)]
     above = (
-        query.filter(pk.col("n") > pk.col("n").mean())
+        query.filter(pk.col("n").gt(pk.col("n").mean()))
         .group_by("k")
         .agg(pk.len())
     )
@@ -358,3 +358,563 @@ def test_projection_prunes_unused_inputs():
     assert frame.lazy().with_columns(drop=pk.col("unused") + 1).select(
         "n"
     ).collect().rows() == [(1,), (2,)]
+
+
+def test_predicate_pushdown():
+    frame = pk.DataFrame({"n": [1, 2, 3], "keep": [False, None, True]})
+    query = (
+        frame.lazy().with_columns(twice=pk.col("n") * 2).filter(pk.col("keep"))
+    )
+    assert query.explain(optimized=False).splitlines() == [
+        "DATAFRAME",
+        "WITH_COLUMNS",
+        "FILTER",
+    ]
+    assert query.explain().splitlines() == [
+        "DATAFRAME",
+        "FILTER",
+        "WITH_COLUMNS",
+    ]
+    assert query.collect().rows() == [(3, True, 6)]
+    assert (
+        query.sort("n").head(1).explain(optimized=False).endswith("SORT\nHEAD")
+    )
+    swapped = (
+        frame.lazy()
+        .select(ok=pk.col("keep"), next_n=pk.col("n") + 1)
+        .filter(ok=True)
+    )
+    assert swapped.explain().endswith("FILTER\nSELECT")
+    assert swapped.collect().rows() == [(True, 4)]
+    for expr in (pk.col("n").mean(), pk.col("n").shift(), pk.col("n").sum()):
+        q = frame.lazy().with_columns(x=expr).filter(pk.col("keep"))
+        assert q.explain().endswith("WITH_COLUMNS\nFILTER")
+    updated = (
+        frame.lazy()
+        .with_columns(keep=pk.col("n").lt(2))
+        .filter(pk.col("keep"))
+    )
+    assert updated.explain().endswith("WITH_COLUMNS\nFILTER")
+    assert updated.collect().rows() == [(1, True)]
+    masked = frame.lazy().select("n").filter([False, True, False])
+    assert masked.collect().rows() == [(2,)]
+
+
+def test_pushdown_errors_and_empty_inputs():
+    import pytest
+
+    frame = pk.DataFrame({"n": [2**63 - 1, 2], "keep": [False, True]})
+    query = frame.lazy().with_columns(next_n=pk.col("n") + 1)
+    # Row-wise arithmetic only runs for rows that survive the filter.
+    assert query.filter(pk.col("keep")).collect().rows() == [(2, True, 3)]
+    with pytest.raises(OverflowError):
+        query.filter(~pk.col("keep")).collect()
+    with pytest.raises(ValueError, match="unknown column"):
+        frame.lazy().select("n").filter(pk.col("keep")).collect()
+    with pytest.raises(ValueError, match="unknown column"):
+        frame.lazy().with_columns(x=pk.col("missing")).filter(
+            pk.col("n").lt(0)
+        ).collect()
+    with pytest.raises(TypeError):
+        frame.lazy().with_columns(x=pk.col("n") + "s").filter(
+            pk.col("n").lt(0)
+        ).collect()
+    empty = query.filter(pk.col("n").lt(0)).collect()
+    assert empty.schema == {
+        "n": pk.Int64,
+        "keep": pk.Boolean,
+        "next_n": pk.Int64,
+    }
+    assert empty.height == 0
+
+
+def test_reuse_plan_without_caching_source_or_results(tmp_path, monkeypatch):
+    from piko import _lazy
+
+    path = tmp_path / "sales.csv"
+    columns = ["id", "amount"]
+    plan = (
+        pk.scan_csv(path, schema={"id": pk.Int64, "n": pk.Int64})
+        .with_columns(amount=pk.col("n") * 2)
+        .filter(pk.col("id").ge(1))
+        .select(columns)
+        .group_by("id")
+        .agg(total=pk.col("amount").sum())
+    )
+    columns.clear()
+    assert "STREAM THROUGH AGG" in plan.explain()
+
+    def no_replanning(*args):
+        raise AssertionError("query was planned more than once")
+
+    monkeypatch.setattr(_lazy, "_plan", no_replanning)
+    path.write_text("id,n\n0,3\n1,4\n")
+    assert plan.collect().rows() == [(1, 8)]
+    path.write_text("id,n\n2,11\n")
+    assert plan.collect().rows() == [(2, 22)]
+    assert plan.explain(optimized=False).startswith("CSV SCAN *")
+
+
+def test_streaming_top_k():
+    # Earlier ties win, but the last record can still change the result.
+    source = b"id,score\n" + b"a,4\nb,4\nc,\n" * 1370 + b"z,5\n"
+    schema = {"id": pk.String, "score": pk.Int64}
+    scan = pk.scan_csv(source, schema=schema)
+    ranked = scan.sort("score", descending=True, nulls_last=True).head(4)
+    assert "STREAM THROUGH TOP_K" in ranked.explain()
+    assert ranked.collect().rows() == [("z", 5), ("a", 4), ("b", 4), ("a", 4)]
+    assert ranked.select("id").collect().rows() == [
+        ("z",),
+        ("a",),
+        ("b",),
+        ("a",),
+    ]
+    assert scan.sort("score").head(1).collect().rows() == [("c", None)]
+    assert scan.sort("score").head(0).collect().schema == schema
+    assert (
+        scan.filter(pk.col("score").gt(10)).sort("id").head(2).collect().schema
+        == schema
+    )
+    filtered = scan.filter(pk.col("score").is_not_null()).select("id", "score")
+    assert filtered.sort(
+        ["id", pk.col("score") * 2], descending=[True, False]
+    ).head(2).collect().rows() == [("z", 5), ("b", 4)]
+    global_key = scan.sort(pk.col("score").shift()).head(5)
+    assert "STREAM" not in global_key.explain()
+    assert global_key.collect().equals(
+        pk.read_csv(source, schema=schema)
+        .sort(pk.col("score").shift())
+        .head(5)
+    )
+
+
+def test_streaming_top_k_schema_and_bounds():
+    source = b"k,v\n" + b"1,1\n" * 4096 + b"0,1.5\n"
+    inferred = (
+        pk.scan_csv(source, schema_overrides={"k": pk.Int64}).sort("k").head(1)
+    )
+    assert inferred.collect().schema["v"] == pk.Float64
+    assert inferred.collect().rows() == [(0, 1.5)]
+    schema = {"k": pk.Int64, "v": pk.Float64}
+    for size in (0, 1, 2048, 4096, 4097):
+        scan = pk.scan_csv(source, schema=schema, n_rows=size)
+        result = scan.sort("k").head(2048).collect()
+        assert result.equals(
+            pk.read_csv(source, schema=schema, n_rows=size)
+            .sort("k")
+            .head(2048)
+        )
+
+
+def test_streaming_endpoints_and_extrema():
+    schema = {"g": pk.String, "x": pk.Float64, "s": pk.String}
+    source = (
+        b"g,x,s\na,,z\nb,NaN,x\nc,,\n"
+        + b"d,1,b\n" * 2045
+        + b"a,4,a\nb,7,a\nc,,\n"
+        + b"d,1,c\n" * 2045
+        + b"a,,p\nb,NaN,\nc,,\nd,-3,d\n"
+    )
+
+    def query(frame):
+        x = pk.col("x")
+        return frame.group_by("g", maintain_order=True).agg(
+            lo=x.min(),
+            hi=x.max(),
+            start=x.first(),
+            end=x.last(),
+            present_start=x.first(ignore_nulls=True),
+            present_end=x.last(ignore_nulls=True),
+            min_s=pk.col("s").min(),
+            max_s=pk.col("s").max(),
+            first_s=pk.col("s").first(),
+            last_s=pk.col("s").last(ignore_nulls=True),
+        )
+
+    plan = query(pk.scan_csv(source, schema=schema))
+    assert "STREAM THROUGH AGG" in plan.explain()
+    eager = query(pk.read_csv(source, schema=schema))
+    result = plan.collect()
+    assert result.equals(eager)
+    assert result.rows()[0] == (
+        "a",
+        4.0,
+        4.0,
+        None,
+        None,
+        4.0,
+        4.0,
+        "a",
+        "z",
+        "z",
+        "p",
+    )
+    assert result.rows()[1][1:3] == (7.0, 7.0)
+    assert result.rows()[2] == (
+        "c",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    assert result.rows()[3][1:3] == (-3.0, 1.0)
+    assert (
+        query(pk.scan_csv(source, schema=schema, n_rows=0)).collect().schema
+        == eager.schema
+    )
+
+
+def test_lazy_join_schema():
+    source = pk.scan_csv(
+        b"id,n\n1,2\n2,3\n", schema={"id": pk.Int64, "n": pk.Int64}
+    )
+    lookup = pk.DataFrame({"id": [1, 3], "note": ["a", "b"]}).lazy()
+    query = source.join(
+        lookup, on="id", how="left", maintain_order="left"
+    ).select("id", "note")
+    assert "LEFT JOIN" in query.explain()
+    assert query.collect_schema() == {"id": pk.Int64, "note": pk.String}
+    assert query.collect().rows() == [(1, "a"), (2, None)]
+    assert source.join(lookup, on="id", how="semi").collect().rows() == [
+        (1, 2)
+    ]
+    assert source.join(lookup, on="id", how="anti").collect().rows() == [
+        (2, 3)
+    ]
+    partial = pk.scan_csv(
+        b"i,n\n1,2\n3,4.5\n", schema_overrides={"i": pk.Int64}
+    )
+    assert partial.collect_schema() == {"i": pk.Int64, "n": pk.Float64}
+    assert partial.select("n").head(1).collect_schema() == {"n": pk.Float64}
+
+
+def test_join_reads_both_inputs_at_collection(tmp_path):
+    import pytest
+
+    left, right = tmp_path / "a.csv", tmp_path / "b.csv"
+    a = pk.scan_csv(left, schema={"id": pk.Int64})
+    b = pk.scan_csv(right, schema={"id": pk.Int64, "value": pk.Int64})
+    plan = a.join(b, on="id", validate="1:1")
+    assert plan.explain().count("CSV SCAN") == 2
+    left.write_text("id\n1\n")
+    right.write_text("id,value\n1,2\n")
+    assert plan.collect().rows() == [(1, 2)]
+    right.write_text("id,value\n1,3\n")
+    assert plan.collect().rows() == [(1, 3)]
+    right.write_text("id,value\n1,4\n1,5\n")
+    assert plan.collect_schema() == {"id": pk.Int64, "value": pk.Int64}
+    with pytest.raises(ValueError, match="duplicate right"):
+        plan.collect()
+    with pytest.raises(TypeError, match="LazyFrame"):
+        a.join(b.collect(), on="id")
+    with pytest.raises(ValueError, match="unknown column"):
+        a.join(b, on="missing").collect_schema()
+
+
+def test_collect_schema_avoids_data_evaluation(monkeypatch):
+    from piko import _io
+
+    frame = pk.DataFrame({"n": [2**63 - 1, 4]})
+    assert frame.lazy().with_columns(x=pk.col("n") + 1).collect_schema() == {
+        "n": pk.Int64,
+        "x": pk.Int64,
+    }
+    for mask in ([True, False], pk.Series("b", [True, False])):
+        assert frame.lazy().filter(mask).collect_schema() == frame.schema
+    assert frame.lazy().select(
+        pk.Series("b", [1, 2]), "n"
+    ).collect_schema() == {"b": pk.Int64, "n": pk.Int64}
+    assert (
+        frame.lazy().select(pk.col("n").sum()).collect_schema() == frame.schema
+    )
+    original = _io._csv_record
+    calls = []
+
+    def record(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(_io, "_csv_record", record)
+    plan = pk.scan_csv(
+        b"n,unused\nnot_an_int,1\n", schema_overrides={"n": pk.Int64}
+    ).select("n")
+    schema = plan.collect_schema()
+    assert len(calls) == 1
+    assert schema == {"n": pk.Int64}
+    schema.clear()
+    assert plan.collect_schema() == {"n": pk.Int64}
+
+
+def test_in_memory_lazy_construction():
+    q = pk.LazyFrame({"id": [1, 2], "x": [2, None]})
+    assert q.filter(pk.col("x").is_not_null()).collect().rows() == [(1, 2)]
+    assert q.collect().height == 2
+
+
+def test_narrow_selection_before_filter(monkeypatch):
+    frame = pk.DataFrame({"n": [1, 2], "ok": [True, False], "unused": [1, 2]})
+    original = pk.DataFrame._take
+    seen = []
+
+    def take(frame, rows):
+        seen.append(frame.columns)
+        return original(frame, rows)
+
+    monkeypatch.setattr(pk.DataFrame, "_take", take)
+    plan = (
+        frame.lazy()
+        .select(x=pk.col("n") + 1, keep=pk.col("ok"))
+        .filter("keep")
+    )
+    assert plan.collect_schema() == {"x": pk.Int64, "keep": pk.Boolean}
+    assert plan.collect().rows() == [(2, True)]
+    assert seen[-1] == ["n", "ok"]
+    assert frame.lazy().filter("ok").select("n").collect().rows() == [(1,)]
+    assert seen[-1] == ["n", "ok"]
+
+
+def test_lazy_list_options_are_snapshotted():
+    keys = ["id"]
+    descending = [True]
+    left = pk.LazyFrame({"id": [1, 2]})
+    plan = left.join(left, on=keys).sort(keys, descending=descending)
+    keys.clear()
+    descending.clear()
+    assert plan.collect().rows() == [(2,), (1,)]
+
+
+def test_streaming_with_columns():
+    schema = {"k": pk.String, "n": pk.Int64}
+    data = b"k,n\na,1\nb,2\n" + b"a,0\n" * 2047 + b"b,4\n"
+    q = pk.scan_csv(data, schema=schema).with_columns(x=pk.col("n") + 1)
+    assert q.head(1).collect().rows() == [("a", 1, 2)]
+    grouped = q.group_by("k", maintain_order=True).agg(total=pk.col("x").sum())
+    assert "STREAM THROUGH AGG" in grouped.explain()
+    assert grouped.collect().rows() == [("a", 2049), ("b", 8)]
+    ranked = q.sort("x", descending=True).head(2)
+    assert "STREAM THROUGH TOP_K" in ranked.explain()
+    assert ranked.collect().rows() == [("b", 4, 5), ("b", 2, 3)]
+    global_value = q.with_columns(total=pk.col("x").sum()).head(1)
+    assert "ROW LIMIT" not in global_value.explain()
+    assert global_value.collect().rows() == [("a", 1, 2, 2057)]
+
+
+def test_group_filtered_indices(monkeypatch):
+    schema = {"k": pk.Float64, "s": pk.String, "n": pk.Int64, "ok": pk.Boolean}
+    data = (
+        b"k,s,n,ok\n"
+        + b"1,A,100,false\n1,B,7,true\n,XX,,true\nNaN,Y,4,true\n" * 512
+        + b"NaN,Y,-5,true\n1,B,11,true\n"
+    )
+
+    def grouped(source):
+        return (
+            source.filter(ok=True)
+            .select("k", "s", "n")
+            .group_by(["k", "s"], maintain_order=True)
+            .agg(
+                total=pk.col("n").sum(),
+                first=pk.col("n").first(),
+                last=pk.col("n").last(),
+                count=pk.len(),
+            )
+        )
+
+    expected = grouped(pk.read_csv(data, schema=schema))
+    query = grouped(pk.scan_csv(data, schema=schema))
+    assert "STREAM THROUGH AGG" in query.explain()
+
+    def no_gather(*args):
+        raise AssertionError("gathered a full filtered batch")
+
+    monkeypatch.setattr(pk.DataFrame, "_take", no_gather)
+    assert query.collect().equals(expected)
+
+
+def test_schema_materialized_arguments():
+    q = pk.LazyFrame({"a": [1, 2], "b": [1, 1]})
+    mask = pk.Series("mask", [True, False])
+    values = pk.Series("values", [1, 2])
+    key = pk.col("a") + values
+    for plan in (
+        q.filter([mask, pk.col("a").gt(0)]),
+        q.filter(pk.lit(mask)),
+        q.filter(pk.col("a").eq(values)),
+        q.sort(pk.lit(mask)),
+        q.sort(pk.lit(mask)).head(1),
+        q.group_by(pk.lit(mask)).agg(pk.len()),
+        q.join(q, on=key),
+    ):
+        assert plan.collect_schema() == plan.collect().schema
+
+
+def test_lazy_rank_and_limit():
+    source = b"id,score\n" + b"a,4\nb,4\nc,\n" * 1400 + b"x,1\nz,10\n"
+    schema = {"id": pk.String, "score": pk.Int64}
+    scan = pk.scan_csv(source, schema=schema)
+    assert "ROW LIMIT 5" in scan.limit().explain()
+    assert scan.limit().collect().equals(scan.head().collect())
+    for method in ("top_k", "bottom_k"):
+        query = getattr(scan, method)(3, by="score")
+        assert "STREAM THROUGH " + method.upper() in query.explain()
+        assert query.collect_schema() == schema
+        winner = ("z", 10) if method == "top_k" else ("x", 1)
+        assert query.collect().rows() == [winner, ("a", 4), ("b", 4)]
+        assert getattr(scan, method)(0, by="score").collect().height == 0
+        nonlocal_key = getattr(scan, method)(2, by=pk.col("score").shift())
+        assert "STREAM" not in nonlocal_key.explain()
+        assert nonlocal_key.collect().equals(
+            getattr(pk.read_csv(source, schema=schema), method)(
+                2, by=pk.col("score").shift()
+            )
+        )
+
+
+def test_full_matches_share_columns():
+    frame = pk.DataFrame({"n": [1, 2, 3]})
+    for result in (
+        frame.lazy().collect(),
+        frame.filter(pk.col("n").gt(0)),
+        frame.filter([True, True, True]),
+        frame.lazy().filter(True).head(3).collect(),
+        frame.head(10),
+    ):
+        assert result is not frame
+        assert result._columns["n"] is frame._columns["n"]
+        result.schema.clear()
+        result.columns.clear()
+    assert frame.schema == {"n": pk.Int64}
+    assert frame.columns == ["n"]
+    assert frame.filter([False]).height == 0
+
+
+def test_ordered_csv_parts():
+    types = {"g": pk.String, "n": pk.Int64}
+    sources = [b"g,n\na,1\nb,2", b"g,n\n", b"g,n\na,3\nb,2\nc,4\n"]
+    scan = pk.scan_csv(sources, schema=types)
+    prefix = pk.scan_csv(sources, schema=types, n_rows=3)
+    sources.clear()
+    assert scan.collect_schema() == types
+    assert prefix.collect().rows() == [("a", 1), ("b", 2), ("a", 3)]
+    assert scan.filter(pk.col("n").ge(2)).limit(2).collect().rows() == [
+        ("b", 2),
+        ("a", 3),
+    ]
+    assert scan.top_k(3, by="n").collect().rows() == [
+        ("c", 4),
+        ("a", 3),
+        ("b", 2),
+    ]
+    grouped = scan.group_by("g").agg(
+        first=pk.col("n").first(),
+        last=pk.col("n").last(),
+        total=pk.col("n").sum(),
+    )
+    assert grouped.collect().rows() == [
+        ("a", 1, 3, 4),
+        ("b", 2, 2, 4),
+        ("c", 4, 4, 4),
+    ]
+    raw = pk.scan_csv([b"a,1", b"b,2.5"], has_header=False)
+    assert raw.collect().rows() == [("a", 1.0), ("b", 2.5)]
+    assert raw.collect_schema() == {
+        "column_1": pk.String,
+        "column_2": pk.Float64,
+    }
+
+
+def test_csv_partition_boundaries(tmp_path):
+    import csv
+    from io import BytesIO
+
+    import pytest
+
+    first, last = tmp_path / "a.csv", tmp_path / "b.csv"
+    first.write_bytes(b'k,n\r\n"one\ntwo",2')
+    q = pk.scan_csv([first, last], schema={"k": pk.String, "n": pk.Int64})
+    assert q.head(1).collect().rows() == [("one\ntwo", 2)]
+    with pytest.raises(FileNotFoundError):
+        q.collect()
+    last.write_bytes(b"\xef\xbb\xbfk,n\nz,4")
+    assert q.collect().rows() == [("one\ntwo", 2), ("z", 4)]
+    last.write_bytes(b"n,k\n3,z")
+    with pytest.raises(ValueError, match="headers"):
+        q.collect()
+    with pytest.raises(csv.Error):
+        pk.scan_csv([b'k\n"abc', b'k\ndef"\n']).collect()
+    with pytest.raises(ValueError):
+        pk.scan_csv([]).collect()
+    with pytest.raises(TypeError):
+        pk.scan_csv([BytesIO(b"n\n1")])
+
+
+def test_partition_handles_close_at_limits_and_errors(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import pytest
+
+    paths = [tmp_path / "a.csv", tmp_path / "b.csv"]
+    paths[0].write_bytes(b"n\n1\nNA\n")
+    paths[1].write_bytes(b"n\n2\nbad\n")
+    handles = []
+    original = Path.open
+
+    def track(path, *args, **kwargs):
+        assert all(handle.closed for handle in handles)
+        handle = original(path, *args, **kwargs)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(Path, "open", track)
+    markers = ["NA"]
+    scan = pk.scan_csv(paths, schema={"n": pk.Int64}, null_values=markers)
+    markers.clear()
+    assert scan.limit(2).collect().rows() == [(1,), (None,)]
+    assert len(handles) == 1 and handles[0].closed
+    assert scan.filter(pk.col("n").gt(1)).limit(1).collect().rows() == [(2,)]
+    assert len(handles) == 3 and handles[-1].closed
+    with pytest.raises(ValueError):
+        scan.collect()
+    assert len(handles) == 5 and handles[-1].closed
+
+
+def test_filter_only_columns_leave_the_projection():
+    frame = pk.DataFrame({"n": [2, 4], "ok": [False, True], "unused": [0, 0]})
+    query = (
+        frame.lazy()
+        .with_columns(double=pk.col("n") * 2)
+        .filter(pk.col("ok"))
+        .select("n", "double")
+    )
+    assert query.explain().splitlines() == [
+        "DATAFRAME n, ok",
+        "FILTER",
+        "SELECT",
+    ]
+    assert query.collect().rows() == [(4, 8)]
+
+
+def test_integer_extrema_resume_after_null_batches():
+    schema = {"key": pk.String, "n": pk.Int64}
+    data = (
+        b"key,n\n"
+        + b"a,0\nb,\nc,\n" * 683
+        + b"a,\nb,-2\nc,\n" * 1400
+        + b"a,8\nb,-4\nc,\n"
+    )
+    q = (
+        pk.scan_csv(data, schema=schema)
+        .group_by("key", maintain_order=True)
+        .agg(lo=pk.col("n").min(), hi=pk.col("n").max())
+    )
+    assert q.collect().rows() == [
+        ("a", 0, 8),
+        ("b", -4, -2),
+        ("c", None, None),
+    ]

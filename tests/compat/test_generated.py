@@ -142,3 +142,44 @@ def test_generated_time_window_reductions(records, width, offset, closed):
         )
 
     assert compute(piko) == compute(polars)
+
+
+@given(join_rows, st.integers(-10, 10), st.integers(0, 25), st.booleans())
+@settings(deadline=None, derandomize=True)
+def test_generated_lazy_alias_filter_and_top_k(rows, threshold, k, descending):
+    def compute(api):
+        data = {
+            "id": list(range(len(rows))),
+            "bucket": [key for key, _ in rows],
+            "x": [value for _, value in rows],
+        }
+        schema = {name: api.Int64 for name in data}
+        frame = api.DataFrame(data, schema=schema)
+
+        def pipeline(source):
+            return (
+                source.with_columns(
+                    score=api.col("x") * 2, key=api.col("bucket")
+                )
+                .select("id", "score", "key")
+                .filter(api.col("key").ge(threshold))
+                .sort(
+                    "score",
+                    descending=descending,
+                    nulls_last=True,
+                    maintain_order=True,
+                )
+                .head(k)
+            )
+
+        expected = pipeline(frame)
+        csv = frame.write_csv().encode()
+        for source in (frame.lazy(), api.scan_csv(csv, schema=schema)):
+            query = pipeline(source)
+            assert list(query.collect_schema().items()) == list(
+                expected.schema.items()
+            )
+            assert query.collect().rows() == expected.rows()
+        return expected.rows()
+
+    assert compute(piko) == compute(polars)

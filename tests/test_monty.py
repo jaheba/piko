@@ -149,15 +149,37 @@ def test_piko_in_monty(monty, module, name):
         )
 
 
-def test_lazy_csv(monty):
+@pytest.mark.parametrize(
+    "name",
+    [
+        "test_streaming_totals",
+        "test_stream_empty_and_exact_batch",
+        "test_inference_and_global_operations",
+        "test_non_streaming_expressions",
+        "test_typed_preview",
+        "test_shared_frame_operations",
+        "test_shared_reductions_across_batches",
+        "test_lazy_sort_prefix",
+        "test_projection_prunes_unused_inputs",
+        "test_predicate_pushdown",
+        "test_streaming_top_k",
+        "test_streaming_top_k_schema_and_bounds",
+        "test_streaming_endpoints_and_extrema",
+        "test_lazy_join_schema",
+        "test_in_memory_lazy_construction",
+        "test_lazy_list_options_are_snapshotted",
+        "test_streaming_with_columns",
+        "test_schema_materialized_arguments",
+        "test_lazy_rank_and_limit",
+        "test_full_matches_share_columns",
+        "test_ordered_csv_parts",
+        "test_integer_extrema_resume_after_null_batches",
+        "test_filter_only_columns_leave_the_projection",
+    ],
+)
+def test_lazy_csv(monty, name):
     pool, mounts = monty
     with pool.checkout(limits={"max_memory": 22_000_000}) as session:
         session.feed_run(
-            "from tests import test_lazy\n"
-            "test_lazy.test_streaming_totals()\n"
-            "test_lazy.test_typed_preview()\n"
-            "test_lazy.test_shared_reductions_across_batches()\n"
-            "test_lazy.test_lazy_sort_prefix()\n"
-            "test_lazy.test_projection_prunes_unused_inputs()",
-            mount=mounts,
+            f"from tests.test_lazy import {name}\n{name}()", mount=mounts
         )

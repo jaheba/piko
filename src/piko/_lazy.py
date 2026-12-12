@@ -1,11 +1,13 @@
-"""Deferred dataframe operations and bounded-memory CSV grouping."""
+"""Deferred dataframe operations and bounded-memory CSV execution."""
 
-from piko._eval import _column_reduction, _compile
-from piko._execution import _expressions, _projection_inputs, execute
-from piko._expr import Expr, _column, _output_name
+from piko._concat import concat
+from piko._eval import _batch_reduction
+from piko._execution import _ExpressionArg, _predicate_indices, execute
 from piko._frame import DataFrame, _frame
 from piko._io import _read_csv
-from piko._schema import Int64, _check_int, _group_indices, _valid_dtype
+from piko._join import JoinHow, JoinOrder, JoinValidation
+from piko._planner import _group_predicate, _plan, _reductions
+from piko._schema import Int64, _check_int, _group_indices
 
 
 def scan_csv(
@@ -18,10 +20,18 @@ def scan_csv(
     null_values=None,
     n_rows=None,
 ) -> LazyFrame:
-    """Defer opening a CSV path or parsing CSV bytes until collection."""
-    if hasattr(source, "read"):
+    """Defer reading one or more CSV paths or byte strings until collection."""
+    if isinstance(source, list):
+        if not source:
+            raise ValueError("scan_csv requires at least one source")
+        if any(part is None or hasattr(part, "read") for part in source):
+            raise TypeError("scan_csv requires reusable paths or bytes")
+        source = source.copy()
+    elif hasattr(source, "read"):
         raise TypeError("scan_csv requires a reusable path or bytes")
-    return LazyFrame(
+    if isinstance(null_values, (list, dict)):
+        null_values = null_values.copy()
+    return _query(
         source,
         {
             "has_header": has_header,
@@ -34,16 +44,50 @@ def scan_csv(
     )
 
 
-class LazyFrame:
-    """A reusable query built by DataFrame.lazy() or scan_csv()."""
+def _query(source, options, steps=()):
+    """Build a derived plan without constructing or reading a new source."""
+    query = object.__new__(LazyFrame)
+    query._init_plan(source, options, steps)
+    return query
 
-    def __init__(self, source, options=None, steps=()):
+
+class LazyFrame:
+    """A reusable query over in-memory data or a deferred CSV scan."""
+
+    def __init__(
+        self, data=None, schema=None, *, schema_overrides=None, orient=None
+    ):
+        """Accept the same in-memory data and constructor options as DataFrame."""
+        if isinstance(data, DataFrame):
+            if (
+                schema is not None
+                or schema_overrides is not None
+                or orient is not None
+            ):
+                raise TypeError("schema and orient options require raw data")
+            frame = data
+        else:
+            frame = DataFrame(
+                data, schema, schema_overrides=schema_overrides, orient=orient
+            )
+        self._init_plan(frame, None, ())
+
+    def _init_plan(self, source, options, steps):
         self._source = source
         self._options = options
         self._steps = steps
+        self._prepared = None
 
     def _append(self, op, args, kwargs):
-        return LazyFrame(
+        # A caller may reuse a list when constructing a second query.
+        if len(args) == 1 and isinstance(args[0], list):
+            args = (tuple(args[0]),)
+        if op in ("sort", "join", "top_k", "bottom_k"):
+            kwargs = {
+                key: tuple(value) if isinstance(value, list) else value
+                for key, value in kwargs.items()
+            }
+        return _query(
             self._source, self._options, (*self._steps, (op, args, kwargs))
         )
 
@@ -60,24 +104,68 @@ class LazyFrame:
         return self._append("sort", (by, *more_by), options)
 
     def head(self, n=5) -> LazyFrame:
-        # Only adjacent steps can fuse. Leave invalid limits to eager validation.
-        if (
-            type(n) is int
-            and n >= 0
-            and self._steps
-            and self._steps[-1][0] == "sort"
-        ):
-            _, keys, options = self._steps[-1]
-            return LazyFrame(
-                self._source,
-                self._options,
-                (*self._steps[:-1], ("_sort_prefix", (n, *keys), options)),
-            )
         return self._append("head", (n,), {})
+
+    limit = head
+
+    def top_k(
+        self,
+        k: int,
+        *,
+        by: _ExpressionArg,
+        reverse: bool | list[bool] | tuple[bool, ...] = False,
+    ) -> LazyFrame:
+        """Keep the largest k rows, preferring non-null keys."""
+        return self._append("top_k", (k,), {"by": by, "reverse": reverse})
+
+    def bottom_k(
+        self,
+        k: int,
+        *,
+        by: _ExpressionArg,
+        reverse: bool | list[bool] | tuple[bool, ...] = False,
+    ) -> LazyFrame:
+        """Keep the smallest k rows, preferring non-null keys."""
+        return self._append("bottom_k", (k,), {"by": by, "reverse": reverse})
+
+    def join(
+        self,
+        other: LazyFrame,
+        on: _ExpressionArg | None = None,
+        how: JoinHow = "inner",
+        *,
+        left_on: _ExpressionArg | None = None,
+        right_on: _ExpressionArg | None = None,
+        suffix: str = "_right",
+        validate: JoinValidation = "m:m",
+        nulls_equal: bool = False,
+        coalesce: bool | None = None,
+        maintain_order: JoinOrder | None = None,
+    ) -> LazyFrame:
+        """Defer a join, allowing each input plan to optimize independently."""
+        if not isinstance(other, LazyFrame):
+            raise TypeError("join expects a LazyFrame on the right")
+        return self._append(
+            "join",
+            (other,),
+            {
+                "on": on,
+                "how": how,
+                "left_on": left_on,
+                "right_on": right_on,
+                "suffix": suffix,
+                "validate": validate,
+                "nulls_equal": nulls_equal,
+                "coalesce": coalesce,
+                "maintain_order": maintain_order,
+            },
+        )
 
     def group_by(
         self, *columns, maintain_order=False, **named_keys
     ) -> LazyGroupBy:
+        if len(columns) == 1 and isinstance(columns[0], (list, tuple)):
+            columns = tuple(columns[0])
         return LazyGroupBy(
             self._append(
                 "group_by",
@@ -86,68 +174,88 @@ class LazyFrame:
             )
         )
 
-    def _optimized_steps(self):
-        end = 0
-        seen_projection = False
-        for i, (op, _, _) in enumerate(self._steps):
-            if op in ("select", "with_columns"):
-                if op == "select" and seen_projection:
-                    end = i + 1
-                seen_projection = True
-            elif op != "filter":
-                break
-        if not end:
-            return self._steps
-        if self._options is None:
-            schema = self._source._schema
-        else:
-            schema = dict(self._options["schema"] or {})
-            schema.update(self._options["schema_overrides"])
-        return _prune_projections(self._steps, end, schema)
+    def _prepare(self):
+        # Reuse the plan, never the source data or per-collection accumulators.
+        if self._prepared is None:
+            self._prepared = _plan(self._steps, self._source, self._options)
+        return self._prepared
 
-    def explain(self) -> str:
-        """Describe the execution strategy without opening the source."""
-        steps = self._optimized_steps()
-        lines = ["DATAFRAME"]
-        if self._options is not None:
-            columns, end, limit = _plan(steps, self._options)
+    def explain(self, *, optimized=True) -> str:
+        """Show the optimized or original operations without opening the source."""
+        steps, columns, end, limit = (
+            self._prepare() if optimized else (self._steps, None, 0, None)
+        )
+        if self._options is None:
+            lines = [
+                "DATAFRAME" + (" " + ", ".join(columns) if columns else "")
+            ]
+        else:
             lines = ["CSV SCAN " + (", ".join(columns) if columns else "*")]
+            condition = (
+                " IF FULLY TYPED"
+                if not columns and not self._options["schema"]
+                else ""
+            )
             if limit is not None:
                 kind = "MATCH LIMIT" if end else "ROW LIMIT"
-                condition = (
-                    " IF FULLY TYPED"
-                    if not columns and not self._options["schema"]
-                    else ""
-                )
                 lines.append(f"{kind} {limit}{condition}")
             elif end:
-                lines.append("STREAM THROUGH AGG")
-        for op, args, _ in steps:
-            lines.append(
-                f"TOP_K {args[0]}" if op == "_sort_prefix" else op.upper()
-            )
+                target = steps[end - 1][0]
+                target = (
+                    "TOP_K" if target == "_sort_prefix" else target.upper()
+                )
+                lines.append(f"STREAM THROUGH {target}{condition}")
+        for op, args, kwargs in steps:
+            if op == "join":
+                lines.append(f"{kwargs['how'].upper()} JOIN")
+                right = args[0].explain(optimized=optimized)
+                lines.extend("  " + line for line in right.splitlines())
+                lines.append("END JOIN")
+                continue
+            name = "TOP_K" if op == "_sort_prefix" else op.upper()
+            if name in ("TOP_K", "BOTTOM_K"):
+                name += f" {args[0]}"
+            lines.append(name)
         return "\n".join(lines)
 
     def collect(self) -> DataFrame:
         """Execute the plan with fresh state on every call."""
-        steps = self._optimized_steps()
+        return self._collect(False)
+
+    def collect_schema(self) -> dict[str, str]:
+        """Resolve the ordered output schema without collecting result rows."""
+        return self._collect(True).schema
+
+    def _collect(self, schema_only):
+        steps, columns, end, limit = self._prepare()
         frame = self._source
-        if self._options is not None:
-            columns, end, limit = _plan(steps, self._options)
+        if self._options is None:
+            if columns:
+                frame = frame._take_columns(columns)
+            if schema_only:
+                frame = frame.head(0)
+            elif not steps:
+                return frame._clone()
+        elif schema_only:
+            frame = _read_csv(
+                frame, columns=columns, schema_only=True, **self._options
+            )
+        else:
             sink = None
             if end:
-                sink = (
-                    _Groups(steps[:end])
-                    if limit is None
-                    else _Matches(steps[: end - 1], limit)
-                )
+                if limit is not None:
+                    sink = _Matches(steps[: end - 1], limit)
+                elif steps[end - 1][0] == "agg":
+                    sink = _Groups(steps[:end])
+                else:
+                    sink = _TopK(steps[:end])
             frame = _read_csv(
                 frame, columns=columns, sink=sink, limit=limit, **self._options
             )
             if frame is None:
                 frame = sink.finish()
                 steps = steps[end:]
-        return execute(frame, steps)
+        return execute(frame, steps, schema_only=schema_only)
 
 
 class LazyGroupBy:
@@ -160,197 +268,24 @@ class LazyGroupBy:
         return self._query._append("agg", columns, named_columns)
 
 
-def _inputs(expr, names):
-    """Only allow operations whose result depends on the current row."""
-    if not isinstance(expr, Expr):
-        return False
-    if expr._op == "col":
-        names[expr._args[0]] = None
-        return True
-    if expr._op == "lit":
-        return True
-    if expr._op == "alias":
-        return _inputs(expr._args[0], names)
-    if expr._op not in (
-        "add",
-        "sub",
-        "mul",
-        "div",
-        "mod",
-        "floordiv",
-        "eq",
-        "ne",
-        "lt",
-        "le",
-        "gt",
-        "ge",
-        "and",
-        "or",
-        "not",
-        "is_null",
-        "is_not_null",
-    ):
-        return False
-    return all(_inputs(arg, names) for arg in expr._args)
+class _TopK:
+    """Rank the previous winners before the next batch to preserve ties."""
 
+    def __init__(self, steps):
+        self.prefix = steps[:-1]
+        self.rank = steps[-1:]
+        self.winners = None
+        # Avoid repeatedly sorting a large survivor set for a tiny new batch.
+        self.batch_size = max(2048, 2 * steps[-1][1][0])
 
-def _filter_inputs(args, kwargs, names):
-    if not all(_inputs(expr, names) for expr in args):
-        return False
-    if any(
-        isinstance(v, Expr) and not _inputs(v, names) for v in kwargs.values()
-    ):
-        return False
-    names.update(kwargs)
-    return True
+    def consume(self, batch):
+        frame = execute(batch, self.prefix)
+        if self.winners is not None:
+            frame = concat([self.winners, frame])
+        self.winners = execute(frame, self.rank)
 
-
-def _prune_projections(steps, end, schema):
-    """Trace a row-wise selection back through aliases and sibling expressions."""
-    # Resolve each expression against its input, even when its output will
-    # be pruned. A missing column or duplicate alias must still fail.
-    projections = {}
-    for i, (op, args, kwargs) in enumerate(steps[:end]):
-        if op == "filter":
-            continue
-        outputs = {}
-        types = {}
-        for expr in _projection_inputs(args, kwargs):
-            deps = {}
-            if not _inputs(expr, deps) or any(
-                name not in schema or not _valid_dtype(schema[name])
-                for name in deps
-            ):
-                return steps
-            name = _output_name(expr)
-            if name in outputs:
-                raise ValueError(f"duplicate output column {name!r}")
-            outputs[name] = (expr, deps)
-            types[name] = _compile(expr, schema)[0]
-        if not outputs:
-            return steps
-        projections[i] = outputs
-        schema = {**schema, **types} if op == "with_columns" else types
-
-    needed = dict.fromkeys(schema)
-    result = list(steps)
-    for i in reversed(range(end)):
-        op, args, kwargs = steps[i]
-        if op == "filter":
-            if not _filter_inputs(args, kwargs, needed):
-                return steps
-            continue
-        outputs = projections[i]
-        keep = []
-        inputs = {}
-        for name in needed:
-            if name in outputs:
-                expr, deps = outputs[name]
-                keep.append(expr)
-                inputs.update(deps)
-            elif op == "with_columns":
-                keep.append(_column(name))
-                inputs[name] = None
-            else:
-                return steps
-        # A scalar-only select would collapse the original row count.
-        if not inputs:
-            return steps
-        result[i] = ("select", tuple(keep), {})
-        needed = inputs
-    # The preceding projection already emits the columns in requested order.
-    if result[end - 2][0] == "select" and all(
-        expr._op == "col" for expr in result[end - 1][1]
-    ):
-        result.pop(end - 1)
-    return tuple(result)
-
-
-def _reductions(args, kwargs):
-    result = []
-    for expr in _expressions(args, kwargs):
-        original = expr
-        while expr._op == "alias":
-            expr = expr._args[0]
-        if expr._op == "len":
-            column = None
-        elif (
-            expr._op in ("sum", "mean", "count") and expr._args[0]._op == "col"
-        ):
-            column = expr._args[0]._args[0]
-        else:
-            return None
-        result.append((_output_name(original), expr._op, column))
-    return result
-
-
-def _plan(steps, options):
-    """Return source columns, steps executed in batches, and preview limit."""
-    names = {}
-    projection = None
-    filtered = False
-    types = dict(options["schema"] or {})
-    types.update(options["schema_overrides"])
-    for i, (op, args, kwargs) in enumerate(steps):
-        if op == "filter":
-            if not _filter_inputs(args, kwargs, names):
-                break
-            filtered = True
-        elif op == "select":
-            selected = {}
-            if (
-                not all(
-                    _inputs(expr, selected)
-                    for expr in _projection_inputs(args, kwargs)
-                )
-                or not selected
-            ):
-                break
-            names.update(selected)
-            # Later references are to the projected schema, possibly aliases.
-            if projection is None:
-                projection = list(names)
-        elif op == "head":
-            limit = args[0]
-            if type(limit) is not int or limit < 0:
-                break
-            if not options["has_header"] and not options["schema"]:
-                break
-            # A bare scan with only overrides needs the header to verify coverage.
-            if not types or any(
-                name not in types or not _valid_dtype(types[name])
-                for name in (projection or options["schema"] or ())
-            ):
-                break
-            source_limit = options["n_rows"]
-            if type(source_limit) is int and source_limit >= 0:
-                limit = min(limit, source_limit)
-            return projection, i + 1 if filtered else 0, limit
-        elif (
-            op == "group_by"
-            and args
-            and all(isinstance(k, str) for k in args)
-            and len(kwargs) == 1
-        ):
-            _, columns, named = steps[i + 1]
-            reductions = _reductions(columns, named)
-            if reductions is None:
-                break
-            names.update(dict.fromkeys(args))
-            for _, _, column in reductions:
-                if column is not None:
-                    names[column] = None
-            projection = projection or list(names)
-            # Without a header or schema the first nonblank record sets the width.
-            if (options["has_header"] or options["schema"]) and all(
-                name in types and _valid_dtype(types[name])
-                for name in projection
-            ):
-                return projection, i + 2, None
-            break
-        else:
-            break
-    return projection, 0, None
+    def finish(self):
+        return self.winners
 
 
 class _Matches:
@@ -381,6 +316,9 @@ class _Groups:
 
     def __init__(self, steps):
         self.prefix = steps[:-2]
+        self.predicate = _group_predicate(self.prefix)
+        if self.predicate is not None:
+            self.prefix = self.prefix[1:]
         self.group = steps[-2:]
         self.keys = steps[-2][1]
         self.reductions = _reductions(*steps[-1][1:])
@@ -389,19 +327,22 @@ class _Groups:
         self.readers = {}
 
     def consume(self, batch):
+        selected = None
+        if self.predicate is not None:
+            selected = _predicate_indices(batch, self.predicate)
+            if len(selected) == batch.height:
+                selected = None
         frame = execute(batch, self.prefix)
         if self.result is None:
             # Compile once to validate names and types even on empty input.
             self.result = execute(frame.head(0), self.group)
             self.readers = {
-                name: _column_reduction(
-                    op, column, frame.schema.get(column), partial=True
-                )
-                for name, op, column in self.reductions
+                name: _batch_reduction(expr, column, frame._schema)
+                for name, expr, column in self.reductions
             }
         data = self.result._columns
-        keys = [(frame.schema[k], frame._columns[k]) for k in self.keys]
-        groups = _group_indices(keys, frame.height)
+        keys = [(frame._schema[k], frame._columns[k]) for k in self.keys]
+        groups = _group_indices(keys, frame.height, selected)
         for key, rows in groups.items():
             index = self.indices.get(key)
             if index is None:
@@ -419,13 +360,13 @@ class _Groups:
 
     def finish(self):
         data = self.result._columns
-        for name, op, _ in self.reductions:
-            if op == "mean":
+        for name, expr, _ in self.reductions:
+            if expr._op == "mean":
                 data[name] = [
                     total / count if count else None
                     for total, count in data[name]
                 ]
-            elif op == "sum" and self.result.schema[name] == Int64:
+            elif expr._op == "sum" and self.result.schema[name] == Int64:
                 for total in data[name]:
                     _check_int(total)
         return _frame(data, self.result.schema, len(self.indices))

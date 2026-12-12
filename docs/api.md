@@ -572,11 +572,20 @@ product. Ordinary equality joins use a key index.
 
 ### Lazy queries
 
-`frame.lazy()` and `pk.scan_csv(source, *, has_header=True, separator=",",
-schema=None, schema_overrides=None, null_values=None, n_rows=None)` return a
-`LazyFrame`. The source can be a path or UTF-8 bytes. Each `collect()` runs
-the query again and returns a dataframe. A path is reopened each time.
-Use `explain()` to inspect the plan without reading the file.
+Use `frame.lazy()` to defer operations on an existing dataframe.
+`pk.LazyFrame(data=None, schema=None, *, schema_overrides=None, orient=None)`
+constructs an in-memory dataframe immediately and defers the query. If
+`data` is already a Piko dataframe, pass it without constructor options.
+
+`pk.scan_csv(source, *, has_header=True, separator=",", schema=None,
+schema_overrides=None, null_values=None, n_rows=None)` defers a CSV read
+from a path, UTF-8 bytes or a nonempty list of paths or byte strings.
+The source must be reusable. Each `collect()` runs the query again,
+reopening paths and returning a dataframe. Piko caches
+the optimized plan and starts each execution with fresh accumulators.
+Use `explain()` for the optimized plan or `explain(optimized=False)` for the
+original operations. Both work without opening files. The text format is
+specific to Piko.
 
 ```python
 orders = b"country,status,cents\nDE,paid,900\nGB,void,200\nDE,paid,300\n"
@@ -590,14 +599,31 @@ query = (
     .sort("revenue", descending=True)
     .head(10)
 )
+assert query.collect_schema() == {"country": pk.String, "revenue": pk.Int64}
 assert query.collect().rows() == [("DE", 1200)]
 ```
 
-Piko supports a subset of the Polars lazy API. Chain `filter`, `select`,
-`with_columns`, `group_by(...).agg(...)`, `sort`, and `head` with their
-eager arguments. Groups keep first-seen order. A CSV scan can skip storing
-and converting unused columns when a simple selection or aggregation
-identifies the inputs. CSV syntax and row width are checked on parsed records.
+`collect_schema()` returns an ordered dictionary of column names and Piko
+dtypes. Polars returns a `Schema` object. Piko resolves expressions on empty
+inputs and reads the CSV header to check column names. It reads data records
+when it needs to infer a required type. Conversions, mask lengths and join
+key uniqueness can still fail during `collect()`.
+
+Chain `filter`, `select`, `with_columns`, `group_by(...).agg(...)`, `sort`
+and `head` with their eager arguments. `limit(n=5)` is an alias for `head`.
+Piko accepts non-negative limits. Groups keep first-seen order.
+`join(other, ...)` takes another `LazyFrame` and supports the same keys,
+join types, validation and ordering options as `DataFrame.join`. Each
+branch is optimized independently. Both branches materialize at the join.
+Polars execution options such as `allow_parallel` are unsupported.
+
+```python
+regions = pk.LazyFrame({"country": ["DE", "GB"], "region": ["EU", "UK"]})
+report = query.join(regions, on="country", how="left", maintain_order="left")
+assert report.collect().rows() == [("DE", 1200, "EU")]
+```
+
+#### Projection and predicate pushdown
 
 A final `select` can prune unused expressions from earlier row-wise
 `with_columns` and `select` calls, including across simple filters.
@@ -616,12 +642,47 @@ result = (
 assert result.rows() == [(4, 5), (7, 8)]
 ```
 
-As in Polars, siblings read the same input schema. Piko skips the unused
+Sibling expressions read the same input schema. Piko skips the unused
 `total` calculation but still rejects missing input names and duplicate
 outputs. Piko reports both cases with `ValueError`. Polars uses
-`ColumnNotFoundError` and `ComputeError` for these cases. The rewrite requires known input types. Unresolved CSV types,
-selectors and operations that might change row counts use the original
-plan when the optimizer cannot establish the dependencies.
+`ColumnNotFoundError` and `ComputeError` for these cases. Pruning requires
+known input types and explicit column dependencies.
+
+Piko can move a row-wise filter ahead of a `select` or `with_columns`
+when its inputs pass through unchanged or have simple aliases. For example,
+`items.lazy().with_columns(total=pk.col("price") * pk.col("qty")).filter(qty=2)`
+computes the total only for rows with quantity two. Arithmetic errors in
+discarded rows can go unreported. A replacement used in a predicate,
+a materialized mask, a shift, a window or an aggregate can prevent this
+rewrite. Filters stay on their original side of limits, sorts and joins.
+
+#### CSV execution
+
+For multiple files, pass an explicit list in the desired order. Piko opens
+one file at a time. Each nonempty file must have the same ordered header
+when `has_header=True`. A quoted field must end in the file where it began.
+The optional `n_rows` limit, type inference, filtering, grouping and ranking
+apply across the combined records. An early preview can finish without
+opening later files. Header checks apply only to files the query opens.
+
+```python
+parts = [b"team,n\nA,2\nB,4\n", b"team,n\nA,3\n"]
+totals = (
+    pk.scan_csv(parts, schema={"team": pk.String, "n": pk.Int64})
+    .group_by("team", maintain_order=True)
+    .agg(total=pk.col("n").sum())
+)
+assert totals.collect().rows() == [("A", 5), ("B", 4)]
+```
+
+On Monty 1.7.0 the first read of a mounted file can allocate the entire
+file, even for a short preview. Split large inputs into smaller files and
+pass their paths to `scan_csv` to limit that cost. Passing byte strings
+keeps the input bytes in memory throughout the query.
+
+A simple selection or aggregation can identify the inputs to read.
+Piko skips storing and converting unused columns. CSV syntax and row width
+are still checked on parsed records.
 
 For a typed CSV scan, `head(n)` can stop parsing after the first `n` rows
 (`ROW LIMIT`) or the first `n` matches after simple row-wise filters
@@ -633,25 +694,36 @@ Use a full read to validate the entire file.
 Declare all required columns using `schema` or `schema_overrides`.
 `IF FULLY TYPED` means the reader checks coverage against the header at
 collection time. Headerless previews require a full schema for early stopping.
-If a required type must be inferred, or a sort, aggregate or window precedes
-the preview, Piko keeps the full input available to that operation.
+A required type that needs inference forces a full read up to `n_rows`.
+A sort, aggregation or window before a preview can require every input row.
 
-`STREAM THROUGH AGG` in the plan means the reader processes up to 2,048
-rows at a time and retains totals per group. Declare all required input
-types using `schema` or `schema_overrides`. For headerless data, supply
-`schema`. The streaming path accepts simple row-wise filters and selections
-followed by grouping on column names with direct column `sum()`, `mean()`,
-`count()`, or `pk.len()`. Operations after grouping run on the result.
-Queries requiring type inference, a sort before grouping, or other unsupported
-streaming operations materialize the input and use eager evaluation.
+`STREAM THROUGH AGG` means the reader processes up to 2,048 rows at a time
+and retains state for each group. The streaming path accepts simple row-wise
+filters and selections followed by grouping on column names with direct
+column `sum()`, `mean()`, `count()`, `min()`, `max()`, `first()`, `last()` or
+`pk.len()`. Both endpoints support `ignore_nulls=True`. Operations after
+grouping run on the result. Row-wise `with_columns` can also stream when
+a full schema or preceding selection establishes the input columns.
+Unsupported operations materialize the input and use eager evaluation.
+
 When `head(k)` immediately follows `sort(...)`, the lazy plan shows
 `TOP_K k`. Piko ranks row indices in batches and gathers only the requested
 rows. It preserves stable ties, computed keys, per-key directions and
 `sort`'s null placement. For example, `frame.lazy().sort("score",
 descending=True).head(10).collect()` keeps nulls first by default.
 Use `nulls_last=True` to match eager `top_k(10, by="score")`.
-A CSV sort still reads the entire input because later rows can outrank
-earlier ones. Large limits can fit the whole input in one sorting batch.
+
+Lazy `top_k(k, *, by, reverse=False)` and `bottom_k(k, *, by, reverse=False)`
+use the eager methods' non-null preference and stable tie ordering. Polars
+does not guarantee the output order of those methods. Add an explicit
+`sort` for portable ordering.
+
+`STREAM THROUGH TOP_K` and `STREAM THROUGH BOTTOM_K` use typed CSV batches of up to
+`max(2048, 2 * k)` records with row-wise sort keys. Each batch competes
+with up to `k` earlier winners. Earlier rows win ties. This reads the full
+input because a later row can outrank the current winners. Large limits
+can fit the whole input in one batch. Sort keys that depend on other rows,
+such as shifts, require materialization.
 
 ### Text input and output
 
@@ -671,7 +743,8 @@ with a string, a sequence of strings, or a mapping of column names to
 strings. Matching fields are null before type inference. `n_rows` limits
 the number of data records parsed and used for inference, including for
 headerless files. Supply a schema to declare types when reading zero rows.
-Paths and streams with sized reads use bounded read-ahead. For binary input,
+Piko requests bounded blocks from paths and streams with sized reads.
+The underlying runtime may buffer more data. For binary input,
 UTF-8 decoding stops at the last requested record. Fields may exceed 128 KiB.
 
 The readers accept a leading UTF-8 byte order mark. CSV rejects unclosed

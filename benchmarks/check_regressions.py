@@ -67,6 +67,37 @@ def check_top_k_memory():
         assert peak < 4 * n, f"{name} allocated indices for the whole table"
 
 
+def check_csv_memory():
+    """Fixed k and group count should bound memory as the input grows."""
+    schema = {"k": pk.String, "n": pk.Int64, "ok": pk.Boolean}
+    peaks = {}
+    for size in (8_192, 131_072):
+        block = b"A,1,true\nA,999,false\nB,5,true\nA,2,true\n"
+        data = b"k,n,ok\n" + block * (size // 4) + b"Z,99,true\n"
+        scan = pk.scan_csv(data, schema=schema).filter("ok")
+        ranked = scan.sort("n", descending=True).head(10)
+        grouped = scan.group_by("k", maintain_order=True).agg(
+            low=pk.col("n").min(), high=pk.col("n").max()
+        )
+        for name, query, expected in (
+            ("top-k", ranked, [("Z", 99, True)] + [("B", 5, True)] * 9),
+            ("groups", grouped, [("A", 1, 2), ("B", 5, 5), ("Z", 99, 99)]),
+        ):
+            # Exclude the caller's input bytes from the measurement.
+            tracemalloc.start()
+            try:
+                result = query.collect()
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            assert result.rows() == expected
+            print(f"CSV {name} on {size + 1:,} rows peaked at {peak:,} bytes")
+            baseline = peaks.setdefault(name, peak)
+            assert peak < 3 * baseline, (
+                f"CSV {name} memory grew with input size"
+            )
+
+
 def check_predicate_join_scaling():
     for op in ("eq", "gt"):
         samples = []
@@ -106,5 +137,6 @@ if __name__ == "__main__":
     check_cross_join()
     check_window_scaling()
     check_top_k_memory()
+    check_csv_memory()
     check_predicate_join_scaling()
     check_ndjson_memory()

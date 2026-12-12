@@ -1,13 +1,14 @@
 # Lazy execution roadmap
 
 The first goal is to make common queries as fast as a carefully written eager
-query while keeping large inputs usable in Monty. Typed previews now stop early.
-Grouped CSV totals now finish within 1% of tuned eager on the two benchmark files.
+query while keeping large inputs usable in Monty. See the [API reference](api.md#lazy-queries)
+for the current rules. Measurements below describe the implementation at
+each milestone. Small differences on a developer machine can be noise.
 
 ## Baseline
 
-The [prototype](api.md#lazy-queries) defers execution, projects CSV columns
-and streams some typed grouped reductions. The following measurements
+The initial prototype deferred execution, projected CSV columns
+and streamed some typed grouped reductions. The following measurements
 cover CSV scans in Monty 1.7.0 before limit pushdown.
 
 | Query | Memory cap | Eager | Tuned eager | Lazy |
@@ -105,9 +106,10 @@ modes at 64 MB. These CSV workloads have only two groups.
 
 - Measure parsing, conversion, filtering and aggregation separately. Vary
   filter selectivity, group count and batch size on CPython and Monty.
-- Resolve expressions and column positions once per schema. For simple
-  filters, update accumulators from matching row indices without copying
-  filtered frames. Preserve nulls, first-seen order and overflow checks.
+- Resolve expressions and column positions once per schema. The streaming
+  path now uses matching row indices directly when a single row-wise filter
+  precedes grouping, optionally with plain column selections. Computed
+  projections still evaluate on filtered frames.
 
 **Acceptance** — Keep the 300,000-row query within 22 MB in Monty.
 Target parity with tuned eager at 64 MB on both grouped workloads. Track
@@ -160,15 +162,112 @@ include lazy planning at collection and exclude input construction.
 Planning can cost more than it saves when all outputs are needed.
 Track the existing five-operation pipeline alongside the wide workload.
 
-### Further rewrites
+### Predicate pushdown and plan reuse (implemented)
 
-Move filters earlier only when their inputs and observable results are
-unchanged. Check nulls, overwrites, partial expressions and aggregation
-boundaries against Polars on both CPython and Monty.
+The planner moves row-wise filters through independent computations and
+direct aliases. It tracks columns needed by both the filter and the output
+so a narrow selection can still avoid copying unused columns. A changed
+filter input, materialized mask, shift, aggregation or window can prevent
+the rewrite. See `explain(optimized=False)` for the original order.
 
-## 4. Expand coverage based on workloads
+A reusable query caches the optimized steps and input column selection.
+Each collection reads the current data and starts with fresh state. This
+matters for small tables where planning can dominate execution.
 
-Consider more streaming reductions, then lazy joins and windows. For each
-addition, document when the plan materializes data, test the fallback and
-measure a representative query. Keep timing targets advisory until repeated
-runs on a fixed runner establish normal variance.
+Run `uv run --locked --with pydantic-monty==1.7.0 python benchmarks/predicate_pushdown.py`.
+The eager query multiplies price and quantity before filtering, then
+selects the identifier and total. Tuned eager filters first. The benchmark
+checks that all four paths agree and rotates their execution order over
+nine rounds. Each cell reports the median of three run medians in
+microseconds per query after warmup. Input and expression construction
+are outside the timed section.
+
+| Runtime | Rows | Retained | Eager | Tuned eager | Collect existing plan | Build and collect |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPython | 100 | 1% | 20.6 | 15.2 | 14.7 | 26.2 |
+| CPython | 100,000 | 1% | 4,814 | 1,370 | 1,351 | 1,395 |
+| CPython | 100,000 | 10% | 5,131 | 1,989 | 2,001 | 2,013 |
+| CPython | 100,000 | 50% | 6,601 | 4,557 | 4,440 | 4,541 |
+| CPython | 100,000 | 100% | 5,346 | 5,103 | 5,228 | 5,266 |
+| Monty 1.7.0 | 100 | 1% | 78.9 | 58.5 | 56.2 | 102.6 |
+| Monty 1.7.0 | 100,000 | 1% | 18,628 | 6,827 | 6,867 | 7,045 |
+| Monty 1.7.0 | 100,000 | 10% | 19,832 | 9,309 | 8,954 | 9,056 |
+| Monty 1.7.0 | 100,000 | 50% | 24,887 | 17,845 | 17,919 | 17,960 |
+| Monty 1.7.0 | 100,000 | 100% | 18,720 | 18,805 | 18,650 | 18,840 |
+
+At 1% retention on 100,000 rows, building and collecting was 3.4× as fast
+as ordinary eager on CPython and 2.6× on Monty. Tuned eager already performs
+the operations in this order. A filter keeping every row reuses the input
+columns, explaining why 100% retention can cost less than 50%.
+
+For a small one-off query, eager still has an advantage. The five-operation
+benchmark above also shows this tradeoff across three runs. Against
+commit `1cacdb4`, reusing the 16-row query reduced collection time from 23.7 to 16.8 µs on CPython and
+91.8 to 63.9 µs on Monty. Rebuilding each time increased the cost from
+25.1 to 29.3 µs and 97.7 to 109.0 µs, respectively. On 10,000 rows the
+build-and-collect medians increased by 0.4% on CPython and 2.9% on Monty.
+
+## 4. Streaming rankings and reductions, deferred joins (implemented)
+
+A typed CSV scan can keep the best rows seen so far for `sort(...).head(k)`,
+`top_k` and `bottom_k`. Earlier rows win ties across batches. Grouped
+`min`, `max`, `first` and `last` carry one value per group and expression.
+Endpoint tests cover both null-preserving and null-skipping modes.
+
+A lazy join plans each branch separately and materializes both inputs
+at the join. Grouping before the join can shrink the materialized input.
+The CSV benchmark checks this by computing four reductions per country
+and joining a two-row currency lookup. `collect_schema()` resolves the
+output types without performing the join on data rows.
+
+Run `uv run --locked --with pydantic-monty==1.7.0 python benchmarks/lazy_csv.py`.
+Times are in milliseconds on Monty 1.7.0. Each cell is the median of
+three run medians using the same method as the baseline. For ranking,
+tuned eager projects the two output columns at read time and calls
+`top_k` directly. Lazy uses a projected
+`sort(...).head(10)` with nulls last.
+
+| Query | Rows | Memory cap | Eager | Tuned eager | Lazy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Top ten | 300,000 | 22 MB | Exceeded | Exceeded | 543 |
+| Paid totals | 300,000 | 22 MB | Exceeded | Exceeded | 620 |
+| Four reductions and a join | 300,000 | 22 MB | Exceeded | Exceeded | 577 |
+| Top ten | 300,000 | 64 MB | 837 | 536 | 543 |
+| Paid totals | 300,000 | 64 MB | 888 | 628 | 622 |
+| Four reductions and a join | 300,000 | 64 MB | 862 | 579 | 580 |
+| Paid totals, 24 columns | 30,000 | 64 MB | 641 | 98 | 98 |
+
+Streaming integer minima and maxima use the same direct column reader
+as eager aggregation. Switching from generic per-row comparisons to that
+reader reduced the group-and-join time from 1,017 ms in an initial run to 580 ms at 64 MB.
+The lookup and number of groups are small. A join with two large inputs
+still has to hold both sides in memory.
+
+### Memory and partitioned inputs
+
+For a fixed top ten and three groups, increasing the file from 8,193
+to 524,289 records kept peak CPython allocations near 0.5 MB for each
+query. This local `tracemalloc` check measured collection from disk.
+Wider columns, larger values of k, or more groups need more memory.
+Run `uv run --locked python benchmarks/check_regressions.py` for a smaller
+check using input bytes allocated before tracing. With 16 times as many
+records, top-k peaked near 364 KB and grouping near 352 KB at both sizes.
+
+In Monty 1.7.0 a single-byte read from a 20,447,249-byte mounted file
+requested a file-sized allocation. Even a one-row preview exceeded the
+22 MB cap. Passing an ordered list of 16 smaller paths let the same
+2,097,153 rows fit under the cap. The partition check in
+`benchmarks/lazy_csv.py` runs a preview, a top-k and a grouped query in
+one session. Limits and reduction state span file boundaries.
+
+## 5. Next measurements and optimizations
+
+1. Measure projection pushdown through joins on wide inputs. Preserve
+   suffixes, coalesced keys, null matching and key validation. Verify
+   both branch schemas before skipping input columns.
+2. Profile CSV type inference and conversion separately. Measure
+   partially declared schemas and high group counts under the same memory
+   caps used for the fully typed workloads.
+3. Benchmark windows in lazy projections. Restrict any streaming rewrite
+   to operations with known bounds and compare results at batch boundaries
+   against eager Piko and Polars.

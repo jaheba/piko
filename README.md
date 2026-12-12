@@ -36,9 +36,11 @@ assert revenue.to_dicts() == [
 ]
 ```
 
-Use `orders.lazy()` to defer a query or `pk.scan_csv(path)` to defer reading a file.
-Call `collect()` to get a dataframe. With declared column types, Piko can
-[stream grouped CSV totals](docs/api.md#lazy-queries) in batches.
+Start a [lazy query](docs/api.md#lazy-queries) with `orders.lazy()`,
+`pk.LazyFrame(data)` or `pk.scan_csv(path)`. Use `collect_schema()` to inspect
+the output types and `collect()` to get a dataframe. With declared column
+types, Piko can stream grouped CSV reductions and sorted previews in batches.
+Pass an ordered list of paths to `pk.scan_csv` to process partitioned data.
 
 ## Dataframe operations
 

@@ -1,0 +1,365 @@
+"""Plan row-wise rewrites, source projection and streaming boundaries."""
+
+from piko._eval import _compile
+from piko._execution import _expressions, _projection_inputs
+from piko._expr import Expr, _column, _output_name
+from piko._schema import _valid_dtype
+
+
+def _plan(steps, source, options):
+    """Return executable steps, input columns, streaming end and read limit."""
+    if options is not None:
+        types = dict(options["schema"] or {})
+        types.update(options["schema_overrides"])
+        steps = _optimize(steps, types)
+        return steps, *_scan(steps, options, types)
+
+    schema = source._schema
+    steps = _optimize(steps, schema)
+    if len(steps) > 1 and steps[0][0] == "filter":
+        # A pushed filter should not copy columns a later select discards.
+        names, _, _ = _scan(steps, None, schema)
+        if (
+            names
+            and len(names) < len(schema)
+            and all(name in schema for name in names)
+        ):
+            return steps, names, 0, None
+    return steps, None, 0, None
+
+
+def _optimize(steps, schema):
+    if len(steps) < 2:
+        return steps
+    # Move predicates first so that columns used only by the filter
+    # are no longer carried through later projections.
+    steps = _rewrite(steps)
+    end = 0
+    seen_projection = False
+    for i, (op, _, _) in enumerate(steps):
+        if op in ("select", "with_columns"):
+            if op == "select" and seen_projection:
+                end = i + 1
+            seen_projection = True
+        elif op != "filter":
+            break
+    return _prune_projections(steps, end, schema) if end else steps
+
+
+def _inputs(expr, names):
+    """Only allow operations whose result depends on the current row."""
+    if not isinstance(expr, Expr):
+        return False
+    if expr._op == "col":
+        names[expr._args[0]] = None
+        return True
+    if expr._op == "lit":
+        return True
+    if expr._op == "alias":
+        return _inputs(expr._args[0], names)
+    if expr._op not in (
+        "add",
+        "sub",
+        "mul",
+        "div",
+        "mod",
+        "floordiv",
+        "eq",
+        "ne",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "and",
+        "or",
+        "not",
+        "is_null",
+        "is_not_null",
+    ):
+        return False
+    return all(_inputs(arg, names) for arg in expr._args)
+
+
+def _rewrite(steps):
+    """Keep the original plan intact for reuse and unoptimized explain()."""
+    result = []
+    for step in steps:
+        op, args, _ = step
+        if op == "head" and result and result[-1][0] == "sort":
+            n = args[0]
+            if type(n) is int and n >= 0:
+                _, keys, options = result[-1]
+                result[-1] = ("_sort_prefix", (n, *keys), options)
+                continue
+        if op == "filter":
+            # Never cross another filter, a limit, ordering or a group boundary.
+            pos = len(result)
+            while pos and result[pos - 1][0] in ("select", "with_columns"):
+                pushed = _through_projection(step, result[pos - 1])
+                if pushed is None:
+                    break
+                step = pushed
+                pos -= 1
+            result.insert(pos, step)
+        else:
+            result.append(step)
+    return tuple(result)
+
+
+def _predicates(args, kwargs):
+    predicates = [
+        _column(arg) if isinstance(arg, str) else arg for arg in args
+    ]
+    predicates.extend(
+        _column(name).eq(value) for name, value in kwargs.items()
+    )
+    return predicates
+
+
+def _group_predicate(prefix):
+    """Keep row indices when only direct column selections follow a filter."""
+    if not prefix or prefix[0][0] != "filter":
+        return None
+    tests = _predicates(*prefix[0][1:])
+    if len(tests) != 1:
+        return None
+    for op, args, kwargs in prefix[1:]:
+        if op != "select" or not all(
+            expr._op == "col" for expr in _projection_inputs(args, kwargs)
+        ):
+            return None
+    return tests[0]
+
+
+def _through_projection(step, projection):
+    """Move a row predicate only through columns it can read unchanged."""
+    _, args, kwargs = step
+    predicates = _predicates(args, kwargs)
+    required = {}
+    if not all(_inputs(expr, required) for expr in predicates) or not required:
+        return None
+
+    op, columns, named = projection
+    outputs = {}
+    sources = {}
+    for expr in _projection_inputs(columns, named):
+        if not _inputs(expr, sources):
+            return None
+        name = _output_name(expr)
+        if name in outputs:
+            return None
+        while expr._op == "alias":
+            expr = expr._args[0]
+        outputs[name] = expr
+    if op == "select" and not sources:
+        # A scalar-only selection produces a single row.
+        return None
+
+    aliases = {}
+    for name in required:
+        if name not in outputs:
+            if op == "select":
+                return None
+            continue
+        expr = outputs[name]
+        if expr._op != "col":
+            return None
+        if expr._args[0] != name:
+            aliases[name] = expr
+    if not aliases:
+        return step
+    return (
+        "filter",
+        tuple(_rename_columns(expr, aliases) for expr in predicates),
+        {},
+    )
+
+
+def _rename_columns(expr, aliases):
+    if expr._op == "col":
+        return aliases.get(expr._args[0], expr)
+    if expr._op == "lit":
+        return expr
+    return Expr(
+        expr._op,
+        *(
+            _rename_columns(arg, aliases) if isinstance(arg, Expr) else arg
+            for arg in expr._args
+        ),
+    )
+
+
+def _filter_inputs(args, kwargs, names):
+    if not kwargs and len(args) == 1 and isinstance(args[0], Expr):
+        return _inputs(args[0], names)
+    return all(_inputs(expr, names) for expr in _predicates(args, kwargs))
+
+
+def _prune_projections(steps, end, schema):
+    """Trace a row-wise selection back through aliases and sibling expressions."""
+    # Resolve each expression against its input, even when its output will
+    # be pruned. A missing column or duplicate alias must still fail.
+    projections = {}
+    for i, (op, args, kwargs) in enumerate(steps[:end]):
+        if op == "filter":
+            continue
+        outputs = {}
+        types = {}
+        for expr in _projection_inputs(args, kwargs):
+            deps = {}
+            if not _inputs(expr, deps) or any(
+                name not in schema or not _valid_dtype(schema[name])
+                for name in deps
+            ):
+                return steps
+            name = _output_name(expr)
+            if name in outputs:
+                raise ValueError(f"duplicate output column {name!r}")
+            outputs[name] = (expr, deps)
+            types[name] = _compile(expr, schema)[0]
+        if not outputs:
+            return steps
+        projections[i] = outputs
+        schema = {**schema, **types} if op == "with_columns" else types
+
+    needed = dict.fromkeys(schema)
+    result = list(steps)
+    for i in reversed(range(end)):
+        op, args, kwargs = steps[i]
+        if op == "filter":
+            if i and not _filter_inputs(args, kwargs, needed):
+                return steps
+            continue
+        outputs = projections[i]
+        keep = []
+        inputs = {}
+        for name in needed:
+            if name in outputs:
+                expr, deps = outputs[name]
+                keep.append(expr)
+                inputs.update(deps)
+            elif op == "with_columns":
+                keep.append(_column(name))
+                inputs[name] = None
+            else:
+                return steps
+        # A scalar-only select would collapse the original row count.
+        if not inputs:
+            return steps
+        result[i] = ("select", tuple(keep), {})
+        needed = inputs
+    # The preceding projection already emits the columns in requested order.
+    if result[end - 2][0] == "select" and all(
+        expr._op == "col" for expr in result[end - 1][1]
+    ):
+        result.pop(end - 1)
+    return tuple(result)
+
+
+def _reductions(args, kwargs):
+    result = []
+    for expr in _expressions(args, kwargs):
+        original = expr
+        while expr._op == "alias":
+            expr = expr._args[0]
+        if expr._op == "len":
+            column = None
+        elif (
+            expr._op in ("sum", "mean", "count", "min", "max", "first", "last")
+            and expr._args[0]._op == "col"
+        ):
+            column = expr._args[0]._args[0]
+        else:
+            return None
+        result.append((_output_name(original), expr, column))
+    return result
+
+
+def _scan(steps, options, types):
+    """Return source columns, steps executed in batches, and preview limit."""
+    names = {}
+    projection = None
+    filtered = False
+    for i, (op, args, kwargs) in enumerate(steps):
+        if op == "filter":
+            if not _filter_inputs(args, kwargs, names):
+                break
+            filtered = True
+        elif op == "with_columns" and options is not None:
+            # Unless a preceding select already fixed the inputs, the
+            # output may include every column of the original source.
+            if not all(
+                _inputs(expr, {}) for expr in _projection_inputs(args, kwargs)
+            ):
+                break
+            if projection is None:
+                if not options["schema"]:
+                    break
+                projection = list(options["schema"])
+        elif op == "select":
+            selected = {}
+            if (
+                not all(
+                    _inputs(expr, selected)
+                    for expr in _projection_inputs(args, kwargs)
+                )
+                or not selected
+            ):
+                break
+            # Keep projection order stable when filters move ahead of a select.
+            # Later references belong to the projected schema, possibly aliases.
+            if projection is None:
+                selected.update(names)
+                projection = list(selected)
+                if options is None:
+                    break
+        elif options is None:
+            break
+        elif op in ("head", "_sort_prefix", "top_k", "bottom_k"):
+            limit = args[0]
+            if type(limit) is not int or limit < 0:
+                break
+            if not options["has_header"] and not options["schema"]:
+                break
+            # A bare scan with only overrides needs the header to verify coverage.
+            if not types or any(
+                name not in types or not _valid_dtype(types[name])
+                for name in (projection or options["schema"] or ())
+            ):
+                break
+            if op != "head":
+                # Ranking requires every record. Only the sort keys can be
+                # recomputed on a smaller set, so they must be row-local.
+                keys = args[1:] if op == "_sort_prefix" else (kwargs["by"],)
+                if not all(_inputs(expr, {}) for expr in _expressions(keys)):
+                    break
+                return projection, i + 1, None
+            source_limit = options["n_rows"]
+            if type(source_limit) is int and source_limit >= 0:
+                limit = min(limit, source_limit)
+            return projection, i + 1 if filtered else 0, limit
+        elif (
+            op == "group_by"
+            and args
+            and all(isinstance(k, str) for k in args)
+            and len(kwargs) == 1
+        ):
+            _, columns, named = steps[i + 1]
+            reductions = _reductions(columns, named)
+            if reductions is None:
+                break
+            names.update(dict.fromkeys(args))
+            for _, _, column in reductions:
+                if column is not None:
+                    names[column] = None
+            projection = projection or list(names)
+            # Without a header or schema the first nonblank record sets the width.
+            if (options["has_header"] or options["schema"]) and all(
+                name in types and _valid_dtype(types[name])
+                for name in projection
+            ):
+                return projection, i + 2, None
+            break
+        else:
+            break
+    return projection, 0, None

@@ -357,6 +357,7 @@ class DataFrame:
         schema: dict[str, str],
         *,
         height: int | None = None,
+        schema_only: bool = False,
     ) -> DataFrame:
         """Evaluate expressions against the original frame and update the output columns."""
         if not expressions:
@@ -382,8 +383,15 @@ class DataFrame:
                     dtype, values, scalar = expr.dtype, expr._values, False
                 else:
                     dtype, values, scalar = evaluate(
-                        expr, self._columns, self._schema, self._height
+                        expr,
+                        self._columns,
+                        self._schema,
+                        self._height,
+                        schema_only=schema_only,
                     )
+                if schema_only:
+                    schema[name], columns[name] = dtype, []
+                    continue
                 if scalar:
                     scalar_names.append(name)
                 elif height is None:
@@ -539,6 +547,11 @@ class DataFrame:
             for name, values in self._columns.items()
         }
         return _frame(columns, self._schema, len(rows))
+
+    def _clone(self) -> DataFrame:
+        # Transformations do not mutate columns. Give the result independent
+        # public metadata while sharing the unchanged column buffers.
+        return _frame(self._columns, self._schema, self._height)
 
     def _slice_rows(self, rows: slice) -> DataFrame:
         columns = {

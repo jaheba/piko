@@ -120,25 +120,29 @@ def filter(
         _column(name).eq(value) for name, value in constraints.items()
     )
     if not tests:
-        return self._slice_rows(slice(None))
+        return self._clone()
     if len(tests) == 1 and isinstance(tests[0], (Series, list, tuple)):
         mask = _filter_mask(tests[0], self._height)
         if len(mask) == 1:
-            return self._slice_rows(slice(None if mask[0] else 0))
+            return self._clone() if mask[0] else self.head(0)
+        kept = mask.count(True)
+        if kept == self._height:
+            return self._clone()
         columns = {
             name: list(compress(values, mask))
             for name, values in self._columns.items()
         }
         from piko._frame import _frame
 
-        return _frame(columns, self._schema, mask.count(True))
+        return _frame(columns, self._schema, kept)
 
     rows = _predicate_indices(self, tests[0])
     for predicate in tests[1:]:
         # Evaluate all predicates against the input, including aggregates.
         keep = set(_predicate_indices(self, predicate))
         rows = [row for row in rows if row in keep]
-    return self._take(rows)
+    # Filter indices are unique and in input order.
+    return self._clone() if len(rows) == self._height else self._take(rows)
 
 
 def _predicate_indices(self: piko.DataFrame, predicate):
@@ -221,11 +225,55 @@ def head(self: piko.DataFrame, n: int = 5) -> piko.DataFrame:
     """Return up to the first `n` rows, where `n` is a non-negative integer."""
     if type(n) is not int or n < 0:
         raise ValueError("head expects a non-negative integer")
-    return self._slice_rows(slice(0, min(n, self._height)))
+    if n >= self._height:
+        return self._clone()
+    return self._slice_rows(slice(0, n))
 
 
-def execute(frame, steps):
+def _schema_arg(value, *, mask=False):
+    """Match materialized inputs to the empty frame used for schema checks."""
+    if isinstance(value, Series):
+        return Series(value.name, [], dtype=value.dtype)
+    if isinstance(value, (tuple, list)):
+        if mask and all(v is None or type(v) is bool for v in value):
+            return []
+        return tuple(_schema_arg(v) for v in value)
+    if isinstance(value, Expr) and _contains_op(value, ("materialized",)):
+        if value._op == "materialized":
+            return Expr("materialized", value._args[0], value._args[1], [])
+        return Expr(
+            value._op,
+            *(
+                _schema_arg(arg) if isinstance(arg, Expr) else arg
+                for arg in value._args
+            ),
+        )
+    return value
+
+
+def execute(frame, steps, *, schema_only=False):
     """Run a materialized plan or batch, preserving operation order."""
     for operation, args, kwargs in steps:
-        frame = getattr(frame, operation)(*args, **kwargs)
+        if schema_only and operation not in ("select", "with_columns", "agg"):
+            args = tuple(
+                _schema_arg(arg, mask=operation == "filter") for arg in args
+            )
+            kwargs = {key: _schema_arg(arg) for key, arg in kwargs.items()}
+        if operation == "join":
+            frame = frame.join(args[0]._collect(schema_only), **kwargs)
+        elif schema_only and operation in ("select", "with_columns"):
+            expressions = _projection_inputs(args, kwargs)
+            if operation == "select" and not expressions:
+                frame = piko.DataFrame({})
+            else:
+                extend = operation == "with_columns"
+                frame = frame._project(
+                    expressions,
+                    frame._columns.copy() if extend else {},
+                    frame._schema.copy() if extend else {},
+                    height=0,
+                    schema_only=True,
+                )
+        else:
+            frame = getattr(frame, operation)(*args, **kwargs)
     return frame
