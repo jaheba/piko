@@ -1,6 +1,6 @@
 """Low 32 bits of unseeded XXH64 for optional Zstandard frame checksums."""
 
-from piko_parquet._compact import Reader
+from piko.parquet._compact import Reader
 
 _MASK = (1 << 64) - 1
 _P1 = 0x9E3779B185EBCA87

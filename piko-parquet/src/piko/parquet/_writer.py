@@ -3,9 +3,8 @@
 import json
 from pathlib import Path
 
-import piko as pk
-from piko_parquet import _gzip, _lz, _snappy, _zstd
-from piko_parquet._compact import (
+from piko.parquet import _gzip, _lz, _snappy, _zstd
+from piko.parquet._compact import (
     BINARY,
     I32,
     I64,
@@ -14,7 +13,7 @@ from piko_parquet._compact import (
     little,
     record,
 )
-from piko_parquet._encoding import (
+from piko.parquet._encoding import (
     DELTA_BINARY_PACKED,
     MAX_PAGE_ROWS,
     PLAIN,
@@ -24,8 +23,10 @@ from piko_parquet._encoding import (
     encode_plain,
     encode_runs,
 )
-from piko_parquet._nested import for_write, shred
-from piko_parquet._statistics import statistics
+from piko.parquet._nested import for_write, shred
+from piko.parquet._statistics import statistics
+
+import piko as pk
 
 _CODECS = {"uncompressed": 0, "snappy": 1, "gzip": 2, "zstd": 6, "lz4": 7}
 

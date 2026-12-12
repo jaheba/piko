@@ -1,7 +1,7 @@
 """Zstandard frames for Parquet pages, following RFC 8878."""
 
-from piko_parquet._compact import Reader, buffer, little
-from piko_parquet._entropy import (
+from piko.parquet._compact import Reader, buffer, little
+from piko.parquet._entropy import (
     DEFAULTS,
     ReverseBits,
     distribution,
@@ -237,7 +237,7 @@ def decompress(data, size, dictionary=None):
     if history:
         out = out[history:]
     if flags & 4:
-        from piko_parquet._checksum import checksum
+        from piko.parquet._checksum import checksum
 
         if source.uint(4) != checksum(bytes(out)):
             raise ValueError("invalid Zstandard checksum")

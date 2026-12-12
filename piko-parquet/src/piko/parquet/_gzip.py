@@ -1,7 +1,7 @@
 """Gzip members with stored, fixed and dynamic DEFLATE blocks (RFCs 1951/1952)."""
 
-from piko_parquet._compact import Reader, buffer, little, struct, word32
-from piko_parquet._lz import matches
+from piko.parquet._compact import Reader, buffer, little, struct, word32
+from piko.parquet._lz import matches
 
 
 def _crc_table():

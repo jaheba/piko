@@ -1,6 +1,6 @@
 """Finite state entropy and canonical Huffman decoding for Zstandard (RFC 8878)."""
 
-from piko_parquet._compact import Reader, buffer, word32
+from piko.parquet._compact import Reader, buffer, word32
 
 
 class ReverseBits:

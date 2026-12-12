@@ -1,6 +1,6 @@
 """Raw Snappy blocks. Parquet provides page boundaries instead of framing."""
 
-from piko_parquet._compact import Reader, buffer, little, varint
+from piko.parquet._compact import Reader, buffer, little, varint
 
 
 def decompress(data, size):

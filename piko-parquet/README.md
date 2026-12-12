@@ -1,15 +1,16 @@
-# piko-parquet
+# piko.parquet
 
 Read and write Parquet tables in pure Python on CPython and Monty.
 The only runtime dependency is Piko. The package implements Parquet
 metadata, page encodings, Snappy, Gzip, LZ4 and Zstandard in Python.
 
+The `piko-parquet` distribution provides the `piko.parquet` subpackage.
 From the Piko repository root, run `uv sync --locked` to install both local
 packages. Use `uv build --package piko-parquet` to build this package alone.
 
 ```python
 import piko as pk
-import piko_parquet as pq
+import piko.parquet as pq
 
 orders = pk.DataFrame({"team": ["A", "B", None], "count": [1, 2, 3]})
 data = pq.write_parquet(orders, compression="zstd")
@@ -21,7 +22,7 @@ and `pk.scan_parquet()`. Use a lazy scan to select columns, filter row
 groups using their statistics or group rows across several files.
 
 ```python
-query = pk.scan_parquet(data).filter(pk.col("count").gt(1)).select("team")
+query = pq.scan_parquet(data).filter(pk.col("count").gt(1)).select("team")
 assert query.collect().rows() == [("B",), (None,)]
 ```
 
@@ -39,7 +40,7 @@ assert query.collect().rows() == [("B",), (None,)]
   columns can use delta encoding. Legacy list and INT96 writes are opt-in. See the [API reference](https://jaheba.github.io/piko/api/#parquet-input-and-output)
   for type representations, dictionary inputs and format limits.
 
-For Monty, mount `piko-parquet/src/piko_parquet` at `/data/piko_parquet`
+For Monty, mount `piko-parquet/src/piko/parquet` at `/data/piko/parquet`
 alongside Piko's `src` mounted at `/data`.
 
 ## Benchmarks

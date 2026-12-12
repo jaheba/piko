@@ -32,12 +32,12 @@ from piko._values import _cast
 def _parquet():
     # Keep the optional package out of ordinary Piko imports and Monty mounts.
     try:
-        import piko_parquet
+        import piko.parquet as pq
     except ModuleNotFoundError as error:
         raise ImportError(
             "Parquet I/O requires the piko-parquet package"
         ) from error
-    return piko_parquet
+    return pq
 
 
 def read_parquet(

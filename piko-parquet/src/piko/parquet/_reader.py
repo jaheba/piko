@@ -3,11 +3,9 @@
 import json
 from pathlib import Path
 
-import piko as pk
-from piko._frame import _frame
-from piko_parquet import _gzip, _lz, _snappy, _zstd
-from piko_parquet._compact import Reader
-from piko_parquet._encoding import (
+from piko.parquet import _gzip, _lz, _snappy, _zstd
+from piko.parquet._compact import Reader
+from piko.parquet._encoding import (
     BIT_PACKED,
     MAX_PAGE_ROWS,
     PLAIN,
@@ -17,8 +15,11 @@ from piko_parquet._encoding import (
     decode_runs,
     decode_values,
 )
-from piko_parquet._nested import Levels, assemble, for_read, schema_roots
-from piko_parquet._statistics import excluded
+from piko.parquet._nested import Levels, assemble, for_read, schema_roots
+from piko.parquet._statistics import excluded
+
+import piko as pk
+from piko._frame import _frame
 
 
 def _decompress(data, size, codec, zstd_dict):

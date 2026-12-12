@@ -74,7 +74,7 @@ assert result.rows() == [(4, 5.0), (9, 7.0)]
   aggregate over calendar and elapsed-time windows.
   Export rows as Python values, CSV, or JSON.
 - **Read and write Parquet.** The optional [piko-parquet](https://github.com/jaheba/piko/tree/main/piko-parquet)
-  package supports lazy scans, nested lists, structs, maps, decimals, binary
+  distribution provides `piko.parquet` for lazy scans, nested lists, structs, maps, decimals, binary
   columns and nanosecond timestamps on CPython and Monty. See the [Parquet API](https://jaheba.github.io/piko/api/#parquet-input-and-output).
 
 The usage guide shows how to run Piko on CPython and how to mount it in a

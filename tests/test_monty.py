@@ -33,8 +33,8 @@ def monty():
 def parquet_mount():
     runtime = pytest.importorskip("pydantic_monty")
     with runtime.MountDir(
-        host_path=ROOT / "piko-parquet/src/piko_parquet",
-        virtual_path="/data/piko_parquet",
+        host_path=ROOT / "piko-parquet/src/piko/parquet",
+        virtual_path="/data/piko/parquet",
         mode="read-only",
     ) as parquet:
         yield parquet
@@ -60,6 +60,8 @@ def test_optional_parquet_mount(monty, parquet_mount, tmp_path):
         session.feed_run(
             "import piko as pk\n"
             "frame = pk.DataFrame({'a': ['東京', None, 'Île']})\n"
+            "import piko.parquet as pq\n"
+            "assert pq.scan_parquet(pq.write_parquet(frame)).collect().rows() == frame.rows()\n"
             "frame.write_parquet('/exports/a.parquet', compression='snappy')\n"
             "assert pk.read_parquet('/exports/a.parquet').rows() == frame.rows()\n"
             "arrow = pk.read_parquet('/data/tests/compat/pyarrow_v2.parquet')\n"

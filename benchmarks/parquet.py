@@ -260,7 +260,7 @@ def main():
             print("Monty", monty.__version__)
             for path, target in [
                 (ROOT / "src", "/data"),
-                (ROOT / "piko-parquet/src/piko_parquet", "/data/piko_parquet"),
+                (ROOT / "piko-parquet/src/piko/parquet", "/data/piko/parquet"),
                 (directory, "/input"),
             ]:
                 mounts.append(

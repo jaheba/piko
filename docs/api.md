@@ -1028,9 +1028,14 @@ bytes and can refer to a writable Monty mount.
 
 ### Parquet input and output
 
-The optional `piko-parquet` package implements Parquet in pure Python. In
-a source checkout, `uv sync --locked` installs both packages. On Monty,
-mount `piko-parquet/src/piko_parquet` at `/data/piko_parquet` alongside
+The optional `piko-parquet` distribution provides the pure-Python
+`piko.parquet` subpackage. Use `import piko.parquet as pq` to call
+`pq.read_parquet(source)`, `pq.scan_parquet(source)` or
+`pq.write_parquet(frame, file=None)` directly. The Piko functions and
+frame method below use the same implementation.
+
+In a source checkout, `uv sync --locked` installs both packages. On Monty,
+mount `piko-parquet/src/piko/parquet` at `/data/piko/parquet` alongside
 the regular Piko mount at `/data`.
 
 ```python

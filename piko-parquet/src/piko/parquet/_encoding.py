@@ -3,9 +3,7 @@
 from datetime import date, timedelta
 from math import copysign, frexp, isinf, isnan, ldexp
 
-import piko as pk
-from piko._decimal import _decimal_integer, _decimal_spec, _decimal_value
-from piko_parquet._compact import (
+from piko.parquet._compact import (
     _INT_BYTES,
     Reader,
     buffer,
@@ -14,7 +12,7 @@ from piko_parquet._compact import (
     varint,
     zigzag,
 )
-from piko_parquet._types import (
+from piko.parquet._types import (
     BOOLEAN,
     BYTE_ARRAY,
     DOUBLE,
@@ -25,6 +23,9 @@ from piko_parquet._types import (
     INT96,
     physical_type,
 )
+
+import piko as pk
+from piko._decimal import _decimal_integer, _decimal_spec, _decimal_value
 
 _FORMAT = {
     pk.Int8: "i",

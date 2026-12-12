@@ -1,8 +1,9 @@
 """Physical Parquet types and their logical annotations."""
 
+from piko.parquet._compact import BYTE, FALSE, I32, STRUCT, TRUE, record
+
 import piko as pk
 from piko._decimal import _decimal_spec
-from piko_parquet._compact import BYTE, FALSE, I32, STRUCT, TRUE, record
 
 BOOLEAN, INT32, INT64, INT96, FLOAT, DOUBLE, BYTE_ARRAY, FIXED = range(8)
 _INTEGERS = (

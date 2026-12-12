@@ -9,6 +9,16 @@ import polars as pl
 import pytest
 
 
+def test_parquet_subpackage(piko):
+    import piko.parquet as pq
+
+    frame = piko.DataFrame({"n": [2, None, 4]})
+    data = pq.write_parquet(frame, compression="zstd")
+    assert pq.read_parquet(data).rows() == frame.rows()
+    assert pq.scan_parquet(data).head(1).collect().rows() == [(2,)]
+    assert piko.read_parquet(data).rows() == frame.rows()
+
+
 @pytest.mark.parametrize(
     "compression", ["uncompressed", "snappy", "zstd", "gzip", "lz4"]
 )
@@ -192,7 +202,7 @@ def test_parquet_zstandard_frames():
     from compression import zstd
     from random import Random
 
-    from piko_parquet import _zstd
+    from piko.parquet import _zstd
 
     random = Random(53)
     for data in (
@@ -243,7 +253,7 @@ def test_parquet_seekable_metadata_only(piko):
 def test_parquet_zstandard_checksum():
     from compression import zstd
 
-    from piko_parquet import _zstd
+    from piko.parquet import _zstd
 
     raw = bytes(range(255)) * 3
     frame = zstd.compress(
@@ -322,7 +332,7 @@ def test_parquet_split_list_pages(piko):
 def test_parquet_zstandard_external_dictionary(piko):
     from compression import zstd
 
-    from piko_parquet import _zstd
+    from piko.parquet import _zstd
 
     samples = [
         (f"{i} Paris Berlin London {i * i} " * 8).encode() for i in range(200)
@@ -366,7 +376,7 @@ def test_parquet_external_column_chunks(piko):
 
 
 def test_parquet_unannotated_repeated_field(piko):
-    from piko_parquet._nested import Levels, assemble, for_read
+    from piko.parquet._nested import Levels, assemble, for_read
 
     # A legacy field declared as "repeated int32 xs" has no LIST wrapper.
     node = for_read([{5: 1}, {1: 1, 3: 2, 4: b"xs"}], (1, 0))
@@ -382,10 +392,10 @@ def test_parquet_unannotated_repeated_field(piko):
 def test_parquet_byte_array_decimals_and_bit_packed_levels(piko):
     from decimal import Decimal
 
-    from piko_parquet._compact import Reader
-    from piko_parquet._encoding import BIT_PACKED, PLAIN, decode_values
-    from piko_parquet._reader import _levels
-    from piko_parquet._types import BYTE_ARRAY
+    from piko.parquet._compact import Reader
+    from piko.parquet._encoding import BIT_PACKED, PLAIN, decode_values
+    from piko.parquet._reader import _levels
+    from piko.parquet._types import BYTE_ARRAY
 
     data = b"\x01\0\0\0\xff\x02\0\0\0\0\x80"
     assert decode_values(
@@ -398,7 +408,7 @@ def test_parquet_gzip_blocks():
     import gzip
     from random import Random
 
-    from piko_parquet import _gzip
+    from piko.parquet import _gzip
 
     random = Random(42)
     raw = random.randbytes(1024) + b"table" * 6000
@@ -415,7 +425,7 @@ def test_parquet_gzip_read_ahead_across_blocks_and_members():
     import zlib
     from random import Random
 
-    from piko_parquet import _gzip
+    from piko.parquet import _gzip
 
     random = Random(534)
     # A sync flush inserts a byte-aligned stored block. The following
@@ -440,8 +450,8 @@ def test_parquet_gzip_read_ahead_across_blocks_and_members():
 
 
 def test_parquet_zstandard_short_huffman_tail():
-    from piko_parquet._compact import Reader
-    from piko_parquet._entropy import huffman
+    from piko.parquet._compact import Reader
+    from piko.parquet._entropy import huffman
 
     # Codes 0, 10 and 11. One bit is enough for the first symbol, even
     # though the table uses two bits for its index.
@@ -454,7 +464,7 @@ def test_parquet_zstandard_short_huffman_tail():
 
 
 def test_parquet_physical_decode_validates_narrow_types(piko):
-    from piko_parquet._nested import Levels, assemble, for_read
+    from piko.parquet._nested import Levels, assemble, for_read
 
     # An INT32 physical value can overflow an INT8 logical annotation.
     node = for_read([{5: 1}, {1: 1, 3: 1, 4: b"x", 6: 15}], (1, 0))
@@ -466,9 +476,9 @@ def test_parquet_physical_decode_validates_narrow_types(piko):
 
 
 def test_parquet_plain_runtime_paths_agree(piko, monkeypatch):
-    from piko_parquet import _encoding
-    from piko_parquet._compact import Reader
-    from piko_parquet._types import INT32, INT96, physical_type
+    from piko.parquet import _encoding
+    from piko.parquet._compact import Reader
+    from piko.parquet._types import INT32, INT96, physical_type
 
     cases = [
         (piko.Int32, [-(2**31), 0, 2**31 - 1]),
@@ -504,7 +514,7 @@ def test_parquet_plain_runtime_paths_agree(piko, monkeypatch):
 
 
 def test_parquet_snappy_overlapping_and_truncated_copies():
-    from piko_parquet import _snappy
+    from piko.parquet import _snappy
 
     # One literal followed by an overlapping match of length four.
     for copy in (b"\x01\x01", b"\x0e\x01\0", b"\x0f\x01\0\0\0"):
@@ -515,8 +525,8 @@ def test_parquet_snappy_overlapping_and_truncated_copies():
 
 
 def test_parquet_compressed_page_encodings(piko):
-    from piko_parquet._encoding import DELTA_BINARY_PACKED, PLAIN
-    from piko_parquet._reader import ParquetFile
+    from piko.parquet._encoding import DELTA_BINARY_PACKED, PLAIN
+    from piko.parquet._reader import ParquetFile
 
     # The tail page is short. The second column has deltas that cannot
     # fit a signed 64-bit integer even though its values all fit.
@@ -536,7 +546,7 @@ def test_parquet_compressed_page_encodings(piko):
 
 
 def test_parquet_filter_without_stats_reads_columns_once(piko, monkeypatch):
-    from piko_parquet import _reader
+    from piko.parquet import _reader
 
     stream = BytesIO()
     pl.DataFrame(

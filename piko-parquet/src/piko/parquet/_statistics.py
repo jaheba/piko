@@ -1,8 +1,9 @@
 """Conservative row-group pruning for flat scalar comparisons."""
 
+from piko.parquet._compact import BINARY, I64, Reader, record
+from piko.parquet._encoding import decode_plain, encode_plain
+
 import piko as pk
-from piko_parquet._compact import BINARY, I64, Reader, record
-from piko_parquet._encoding import decode_plain, encode_plain
 
 
 def statistics(leaf):

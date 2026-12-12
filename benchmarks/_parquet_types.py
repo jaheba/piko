@@ -172,8 +172,8 @@ def validate_zstd(data, dictionary, expected):
     # page payloads with the stdlib Zstandard decoder as well as Piko.
     from compression import zstd
 
-    from piko_parquet._compact import Reader
-    from piko_parquet._reader import ParquetFile
+    from piko.parquet._compact import Reader
+    from piko.parquet._reader import ParquetFile
 
     trained = zstd.ZstdDict(dictionary)
     for group in ParquetFile(data).groups:

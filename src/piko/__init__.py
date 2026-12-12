@@ -63,6 +63,15 @@ from piko.selectors import Selector as Selector
 from piko.selectors import all as all
 from piko.selectors import exclude as exclude
 
+# Editable installs put piko.parquet under a separate source root.
+# Monty uses a nested mount and resolves the subpackage directly.
+try:
+    from pkgutil import extend_path as _extend_path
+except ModuleNotFoundError:
+    pass
+else:
+    __path__ = _extend_path(__path__, __name__)
+
 __all__ = [
     "Binary",
     "Boolean",

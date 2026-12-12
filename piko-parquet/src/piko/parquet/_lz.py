@@ -1,6 +1,6 @@
 """LZ77 matches shared by the LZ4 block and DEFLATE encoders."""
 
-from piko_parquet._compact import Reader, buffer, little
+from piko.parquet._compact import Reader, buffer, little
 
 
 def matches(data, window, limit, tail):

@@ -2,11 +2,12 @@
 
 from datetime import datetime, timedelta, timezone
 
+from piko.parquet._compact import BINARY, I32, STRUCT, record
+from piko.parquet._types import INT96, annotation, physical_type, read_type
+
 import piko as pk
 from piko._decimal import _decimal_spec
 from piko._schema import _input_column, _name, _nanoseconds, _struct_fields
-from piko_parquet._compact import BINARY, I32, STRUCT, record
-from piko_parquet._types import INT96, annotation, physical_type, read_type
 
 
 def _epoch(utc):
