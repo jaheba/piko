@@ -82,6 +82,47 @@ def test_outlier_loss(loss, scale):
     numpy.testing.assert_allclose(r.x.tolist(), q.x, atol=2e-5)
 
 
+@pytest.mark.parametrize("loss", ["soft_l1", "huber", "cauchy"])
+def test_large_robust_residual(loss):
+    # The initial cost and gradient are finite, even though squaring
+    # the residual would overflow. The exact minimizer is one step away.
+    def fit(limit):
+        return optimize.least_squares(
+            lambda x: [1e200 * (x[0] - 1)],
+            [0.0],
+            jac=lambda x: [[1e200]],
+            loss=loss,
+            max_nfev=limit,
+        )
+
+    initial = fit(1)
+    assert not initial.success
+    assert initial.cost == pytest.approx(
+        math.log(1e200) if loss == "cauchy" else 1e200
+    )
+    assert initial.grad[0] == pytest.approx(
+        -1.0 if loss == "cauchy" else -1e200
+    )
+    result = fit(10)
+    assert result.success and result.x[0] == 1
+    assert result.cost == 0
+
+
+@pytest.mark.parametrize("loss", ["soft_l1", "huber", "cauchy", "arctan"])
+def test_large_loss_scale_preserves_quadratic_limit(loss):
+    result = optimize.least_squares(
+        lambda x: [x[0] - 2], [0.0], loss=loss, f_scale=1e200, max_nfev=1
+    )
+    assert result.cost == 2 and result.grad[0] == pytest.approx(-2)
+
+
+def test_linear_loss_overflow():
+    fit = optimize.least_squares(lambda x: [1.5e154], [0.0])
+    assert fit.cost == pytest.approx(1.125e308)
+    unrepresentable = optimize.least_squares(lambda x: [1e200], [0.0])
+    assert not unrepresentable.success
+
+
 def test_under_and_overdetermined():
     for shape in ((3, 7), (7, 3), (4, 4)):
         rng = numpy.random.default_rng(42)

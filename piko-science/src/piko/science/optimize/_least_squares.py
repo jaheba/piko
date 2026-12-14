@@ -29,41 +29,86 @@ _MESSAGES = {
 }
 
 
-def _loss(name, t):
-    # Return rho(t²), its first derivative and the curvature multiplier
-    # rho'(t²)+2*t²*rho''(t²) for the residual Jacobian.
-    z = t * t
-    if name == "soft_l1":
-        root = math.hypot(1.0, t)
-        return 2 * (z / (root + 1)), 1 / root, (1 / root) ** 3
-    if name == "huber":
-        if abs(t) <= 1:
-            return z, 1.0, 1.0
-        return 2 * abs(t) - 1, 1 / abs(t), 0.0
-    if name == "cauchy":
-        first = 1 / (1 + z)
-        return math.log1p(z), first, first * (2 * first - 1)
-    first = 1 / (1 + z * z)
-    return math.atan(z), first, first * (4 * first - 3)
-
-
-def _cost(values, loss, scale):
-    if loss == "linear":
-        return 0.5 * math.sumprod(values, values)
-    return 0.5 * scale * scale * sum(_loss(loss, v / scale)[0] for v in values)
-
-
-def _linearize(values, cols, loss, scale):
-    if loss == "linear":
-        return values, cols
-    adjusted = []
-    factors = []
-    for value in values:
-        _, weight, curvature = _loss(loss, value / scale)
+def _loss(name, value, scale):
+    # Return cost, adjusted residual and Jacobian multiplier. Their product
+    # (residual times multiplier) is the derivative in the original units.
+    magnitude = abs(value)
+    if magnitude <= scale:
+        z = (value / scale) ** 2
+        if name == "huber" or not z:
+            return 0.5 * value * value, value, 1.0
+        if name == "soft_l1":
+            root = math.sqrt(1 + z)
+            first = 1 / root
+            curvature = first**3
+            cost = (value / (root + 1)) * value
+        elif name == "cauchy":
+            first = 1 / (1 + z)
+            curvature = first * (2 * first - 1)
+            cost = (0.5 * value * (math.log1p(z) / z)) * value
+        else:
+            first = 1 / (1 + z * z)
+            curvature = first * (4 * first - 3)
+            cost = (0.5 * value * (math.atan(z) / z)) * value
         factor = math.sqrt(max(_EPS, curvature))
+        return cost, value * first / factor, factor
+
+    # In the tails work with the reciprocal ratio. Even when the squared
+    # weight underflows, its square root can still give a usable step.
+    r = scale / magnitude
+    z = r * r
+    if name == "huber":
+        cost = scale * (magnitude - 0.5 * scale)
+        weight = math.sqrt(r) if r else math.sqrt(scale) / math.sqrt(magnitude)
+        curvature = 0.0
+    elif name == "soft_l1":
+        root = math.sqrt(1 + z)
+        cost = (scale / (root + r)) * magnitude
+        weight = (
+            math.sqrt(r / root)
+            if r
+            else math.sqrt(scale) / math.sqrt(magnitude)
+        )
+        curvature = (r / root) ** 3
+    elif name == "cauchy":
+        log_ratio = (
+            -math.log(r) if r else math.log(magnitude) - math.log(scale)
+        )
+        cost = scale * (scale * (log_ratio + 0.5 * math.log1p(z)))
+        weight = r / math.sqrt(1 + z)
+        curvature = 0.0
+    else:
+        cost = 0.5 * scale * math.atan2(1.0, z) * scale
+        weight = z / math.sqrt(1 + z * z)
+        curvature = 0.0
+    # Bound the curvature floor by the Gauss-Newton weight. A fixed
+    # floor can otherwise force a vanishing step on a very large outlier.
+    factor = min(weight, math.sqrt(max(_EPS, curvature)))
+    adjusted = (
+        value * weight
+        if factor == weight
+        else value * weight * (weight / factor)
+    )
+    return cost, adjusted, factor
+
+
+def _evaluate_loss(values, loss, scale):
+    if loss == "linear":
+        cost = 0.5 * math.sumprod(values, values)
+        if math.isinf(cost):
+            norm = math.hypot(*values)
+            cost = 0.5 * norm * norm
+        return cost, values, None
+
+    # Retain the adjusted residuals and row scales for accepted trials
+    # so the next Jacobian evaluation does not repeat the loss calculation.
+    costs, adjusted, factors = [], [], []
+    for value in values:
+        cost, residual, factor = _loss(loss, value, scale)
+        costs.append(cost)
         factors.append(factor)
-        adjusted.append(value * weight / factor)
-    return adjusted, [[v * w for v, w in zip(col, factors)] for col in cols]
+        adjusted.append(residual)
+    return sum(costs), adjusted, factors
 
 
 def _strict(x, low, high):
@@ -301,19 +346,20 @@ def iterate(
         raise ValueError("LM requires at least as many residuals as variables")
     if not all(map(math.isfinite, values)):
         raise ValueError("Residuals are not finite at the initial point")
-    cost = _cost(values, loss, f_scale)
+    cost, residual, factors = _evaluate_loss(values, loss, f_scale)
     nfev, njev = 1, 0
     status = radius = None
     step = []
     while True:
         cols = problem.jacobian(x, values)
         njev += 1
-        residual, cols = _linearize(values, cols, loss, f_scale)
+        if factors is not None:
+            cols = [[v * w for v, w in zip(col, factors)] for col in cols]
         gradient = [math.sumprod(col, residual) for col in cols]
         optimality = _optimality(x, low, high, gradient, cols, values, lm)
         if status is not None:
             break
-        if optimality < gtol or not optimality:
+        if (optimality < gtol or not optimality) and math.isfinite(cost):
             status = 1
             break
         if nfev >= limit:
@@ -353,11 +399,12 @@ def iterate(
             trial = _strict([v + d for v, d in zip(x, step)], low, high)
             candidate = problem.residual(trial)
             nfev += 1
-            new_cost = (
-                _cost(candidate, loss, f_scale)
-                if all(map(math.isfinite, candidate))
-                else math.inf
-            )
+            if all(map(math.isfinite, candidate)):
+                new_cost, new_residual, new_factors = _evaluate_loss(
+                    candidate, loss, f_scale
+                )
+            else:
+                new_cost = math.inf
             improvement = cost - new_cost
             ratio = improvement / predicted if predicted > 0 else 0.0
             if ratio < 0.25:
@@ -367,12 +414,13 @@ def iterate(
 
             cost_done = improvement < ftol * cost and ratio > 0.25
             step_done = math.hypot(*step) < xtol * (xtol + math.hypot(*x))
-            if cost_done or step_done:
+            if (cost_done or step_done) and math.isfinite(cost):
                 status = (
                     4 if cost_done and step_done else 2 if cost_done else 3
                 )
             if improvement > 0:
                 x, values, cost = trial, candidate, new_cost
+                residual, factors = new_residual, new_factors
                 if callback is not None:
                     try:
                         callback(_array(x))

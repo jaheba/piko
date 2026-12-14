@@ -1500,6 +1500,8 @@ the returned `OptimizeResult`.
 - `method="trf"` supports bounds, variable scaling and the linear, soft L1,
   Huber, Cauchy and arctangent losses. Pass `callback(x)` to observe
   accepted steps. Raising `StopIteration` stops the fit.
+  For extreme outliers, Piko limits the curvature used in the step to
+  the robust weight so that a large residual can still move the fit.
 - `method="lm"` uses damped least squares for unconstrained problems with
   linear loss and at least as many residuals as variables.
   A pivoted QR factorization gives the full step when possible.
