@@ -283,6 +283,26 @@ def test_trimmed_ttest_ignores_outliers_when_choosing_origin():
     assert result == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("factor", [1.0, 2.0**500, 2.0**-500])
+def test_ttest_translates_interval_endpoints_after_adding_margin(factor):
+    origin = 2**53 * factor
+    x = [0, 0, 2] * 8
+    shifted = [origin + v * factor for v in x]
+    reference = stats.ttest_1samp(x, 0).confidence_interval()
+    expected = tuple(origin + factor * v for v in reference)
+    assert expected[0] != expected[1]
+    result = stats.ttest_1samp(shifted, origin)
+    assert result.confidence_interval() == expected
+    # In a batch only the first slice is near the population mean.
+    other = [v * factor for v in x]
+    batch = stats.ttest_1samp([shifted, other], origin, axis=1)
+    for endpoint, a, b in zip(
+        batch.confidence_interval(), expected, reference
+    ):
+        assert endpoint[0] == a
+        assert endpoint[1] / factor == pytest.approx(b)
+
+
 def test_ttest_translation_preserves_mean_interval_and_distant_spread():
     a = [1000, 1002, 1004]
     centered = stats.ttest_1samp([0, 2, 4], 0).confidence_interval()

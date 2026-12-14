@@ -33,29 +33,38 @@ class TtestResult(namedtuple("TtestResult", "statistic pvalue")):
         if self._alternative == "two-sided":
             probability /= 2
 
-        def interval(df, mean, se, exponent):
+        def interval(df, mean, se, exponent, origin):
             if math.isnan(df):
                 return math.nan, math.nan
             delta = student_isf(probability, df) * se
             low = -math.inf if self._alternative == "less" else mean - delta
             high = math.inf if self._alternative == "greater" else mean + delta
-            return restore_scale(low, int(exponent)), restore_scale(
-                high, int(exponent)
+            # Restoring the offset before adding the margin would round
+            # away the fractional part of a large sample mean.
+            return restore_scale(origin + low, int(exponent)), restore_scale(
+                origin + high, int(exponent)
             )
 
         if not hasattr(self.df, "shape") or not self.df.shape:
             return _ConfidenceInterval(
-                *interval(self.df, self._estimate, self._error, self._exponent)
+                *interval(
+                    self.df,
+                    self._estimate,
+                    self._error,
+                    self._exponent,
+                    self._origin,
+                )
             )
         lows, highs = [], []
-        for df, mean, se, exponent in zip(
+        for df, mean, se, exponent, origin in zip(
             self.df._flat(),
             self._estimate._flat(),
             self._error._flat(),
             self._exponent._flat(),
+            self._origin._flat(),
             strict=True,
         ):
-            low, high = interval(df, mean, se, exponent)
+            low, high = interval(df, mean, se, exponent, origin)
             lows.append(low)
             highs.append(high)
         return _ConfidenceInterval(
@@ -74,24 +83,24 @@ def _statistic(difference, error):
 def _results(vectors, estimates, alternative, keepdims):
     # Form the ratio and interval endpoints in scaled units. The mean
     # difference and standard error may each exceed the float range.
-    columns = [[] for _ in range(6)]
-    for difference, mean, error, df, exponent in estimates:
+    columns = [[] for _ in range(7)]
+    for difference, mean, error, df, exponent, origin in estimates:
         statistic = _statistic(difference, error)
         probability = student_pvalue(statistic, df, alternative)
         for column, value in zip(
             columns,
-            (statistic, probability, df, mean, error, exponent),
+            (statistic, probability, df, mean, error, exponent, origin),
             strict=True,
         ):
             column.append(float(value))
-    t, p, df, means, errors, exponents = [
+    t, p, df, means, errors, exponents, origins = [
         vectors.reduced(c, keepdims) for c in columns
     ]
     result = TtestResult(t, p)
     result.df = df
     result._alternative = alternative
     result._estimate, result._error = means, errors
-    result._exponent = exponents
+    result._exponent, result._origin = exponents, origins
     return result
 
 
@@ -104,9 +113,9 @@ def _near(row, origin):
 
 def _one_sample(sample, exponent=0, popmean=0):
     if not sample or any(map(math.isnan, sample)):
-        return math.nan, math.nan, math.nan, math.nan, 0
+        return math.nan, math.nan, math.nan, math.nan, 0, 0
     if len(sample) == 1:
-        return sample[0] - popmean, float(sample[0]), math.nan, 0, exponent
+        return sample[0] - popmean, float(sample[0]), math.nan, 0, exponent, 0
     shifted = popmean and math.isfinite(popmean) and _near(sample, popmean)
     if shifted:
         sample = [v - popmean for v in sample]
@@ -117,10 +126,11 @@ def _one_sample(sample, exponent=0, popmean=0):
     difference = mean if shifted else mean - target
     return (
         difference,
-        mean + target if shifted else mean,
+        mean,
         std / math.sqrt(len(sample)),
         len(sample) - 1,
         exponent + shift,
+        target if shifted else 0,
     )
 
 
@@ -264,7 +274,7 @@ def ttest_ind(
             difference, error, df = _two_samples(
                 *_summary(x, left), *_summary(y, right), equal_var
             )
-            yield difference, difference, error, df, exponent
+            yield difference, difference, error, df, exponent, 0
 
     return _results(xs, estimates(), alternative, keepdims)
 
