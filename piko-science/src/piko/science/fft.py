@@ -6,7 +6,13 @@ import operator
 from piko.np._array import _axes
 from piko.science._axis import Vectors, floats, numeric_array, real_array
 from piko.science._fast_len import next_fast_len, prev_fast_len
-from piko.science._fft import forward, inverse, real_forward, real_inverse
+from piko.science._fft import (
+    forward,
+    input_scale,
+    inverse,
+    real_forward,
+    real_inverse,
+)
 from piko.science._trig import kernel as _trig_kernel
 
 __all__ = [
@@ -78,6 +84,11 @@ def _transform(
             row = row[:size]
         elif len(row) < size:
             row += (0.0,) * (size - len(row))
+        multiplier = (
+            input_scale(row) if a.dtype in ("float64", "complex128") else 1.0
+        )
+        if multiplier != 1.0:
+            row = [v * multiplier for v in row]
         if real:
             if hermitian and reverse:
                 row = [v.conjugate() for v in row]
@@ -86,8 +97,9 @@ def _transform(
                 values = [v.conjugate() for v in values]
         else:
             values = inverse(row) if backward else forward(row)
-        if scale != 1:
-            data.extend(v * scale for v in values)
+        output_scale = scale / multiplier
+        if output_scale != 1:
+            data.extend(v * output_scale for v in values)
         else:
             data.extend(values)
     single = a.dtype in ("float32", "complex64")

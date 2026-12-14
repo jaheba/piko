@@ -5,6 +5,22 @@ import math
 from functools import lru_cache
 
 
+def input_scale(values):
+    """Choose a binary multiplier to keep extreme FFT intermediates in range."""
+    try:
+        peak = max(map(abs, values), default=0.0)
+    except OverflowError:
+        # A complex magnitude can exceed the float range with finite parts.
+        return 2.0**-480
+    # Leave room for a spectrum product and an unnormalized inverse.
+    # Both the multiplier and its square have finite reciprocals.
+    if peak > 1e140:
+        return 2.0**-480
+    if 0 < peak < 1e-140:
+        return 2.0**480
+    return 1.0
+
+
 def _twiddles(n):
     angle = -math.tau / n
     return tuple(cmath.rect(1.0, angle * k) for k in range(n // 2))
@@ -180,8 +196,13 @@ def forward(values):
 
 
 def inverse(values):
-    """Unnormalized inverse DFT by conjugate symmetry."""
-    return [z.conjugate() for z in forward([v.conjugate() for v in values])]
+    """Unnormalized inverse DFT by reversing the frequency indices."""
+    # The inverse uses forward bins 0, n-1, ..., 1. Reorder the private
+    # output in place to avoid two conjugated copies of the signal.
+    out = forward(values)
+    out.reverse()
+    out.insert(0, out.pop())
+    return out
 
 
 def real_forward(values):

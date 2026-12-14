@@ -45,6 +45,25 @@ def test_nd_trig(name, kind, dtype):
     )
 
 
+@pytest.mark.parametrize("n", [4, 23, 60])
+@pytest.mark.parametrize("name", ["fft", "ifft", "rfft", "irfft"])
+def test_extreme_normalization(n, name):
+    size = n // 2 + 1 if name == "irfft" else n
+    values = numpy.linspace(0.5, 1, size)
+    norm = "backward" if name.startswith("i") else "forward"
+    expected = getattr(reference, name)(values, n=n, norm=norm)
+    for scale in (1e308, 1e-310):
+        result = getattr(fft, name)(values * scale, n=n, norm=norm)
+        # Scale components separately to avoid overflowing a complex reciprocal.
+        data = numpy.array(result.tolist())
+        numpy.testing.assert_allclose(
+            data.real / scale, expected.real, atol=1e-12
+        )
+        numpy.testing.assert_allclose(
+            data.imag / scale, expected.imag, atol=1e-12
+        )
+
+
 def test_trig_errors():
     with pytest.raises(ValueError):
         fft.dct([1], type=1)
