@@ -4,6 +4,7 @@ import math
 from bisect import bisect_left, bisect_right
 from itertools import pairwise
 
+from piko.np._array import _offsets
 from piko.science._axis import Vectors, floats, numeric_array, real_array
 from piko.science.interpolate._polynomial import _knots, _restore, _steps
 from piko.science.interpolate._splines import CubicSpline
@@ -60,6 +61,8 @@ class interp1d:
         self.axis = vectors.axis
         self._outer = vectors.outer
         self._kind = kind
+        if kind in ("nearest", "nearest-up"):
+            self._midpoints = [a / 2 + b / 2 for a, b in pairwise(knots)]
         if kind == "cubic":
             if len(knots) < 4:
                 raise ValueError(
@@ -106,7 +109,6 @@ class interp1d:
         kind = self._kind
         last = len(knots) - 1
         if kind in ("nearest", "nearest-up"):
-            midpoints = [a / 2 + b / 2 for a, b in pairwise(knots)]
             search = bisect_left if kind == "nearest" else bisect_right
         indices, weights, overrides = [], [], []
         for j, t in enumerate(points._flat()):
@@ -125,9 +127,14 @@ class interp1d:
             if kind in ("linear", "slinear"):
                 i = bisect_right(knots, t, 1, last) - 1
                 indices.append(i)
-                weights.append((t - knots[i]) / (knots[i + 1] - knots[i]))
+                left, right = knots[i], knots[i + 1]
+                width = right - left
+                if math.isinf(width):
+                    weights.append((t / 2 - left / 2) / (right / 2 - left / 2))
+                else:
+                    weights.append((t - left) / width)
             elif kind in ("nearest", "nearest-up"):
-                indices.append(search(midpoints, t))
+                indices.append(search(self._midpoints, t))
             elif kind == "next":
                 indices.append(min(last, bisect_left(knots, t)))
             elif kind != "cubic":
@@ -145,14 +152,28 @@ class interp1d:
             return result
         data = []
         vectors = Vectors.along(self.y, self.axis)
-        for column, row in enumerate(vectors):
+        # Gather only the selected samples. Iterating over entire rows
+        # would copy every knot even for a single query.
+        source = vectors.array
+        samples = source._data
+        stride = source._strides[-1]
+        offsets = _offsets(vectors.outer, source._strides[:-1], source._offset)
+        for column, offset in enumerate(offsets):
             if kind in ("linear", "slinear"):
-                values = [
-                    row[i] + w * (row[i + 1] - row[i])
-                    for i, w in zip(indices, weights)
-                ]
+                values = []
+                for i, w in zip(indices, weights):
+                    pos = offset + i * stride
+                    a, b = samples[pos], samples[pos + stride]
+                    if w == 0:
+                        values.append(a)
+                    elif w == 1:
+                        values.append(b)
+                    elif 0 < w < 1:
+                        values.append((1 - w) * a + w * b)
+                    else:
+                        values.append(a + w * (b - a))
             else:
-                values = [row[i] for i in indices]
+                values = [samples[offset + i * stride] for i in indices]
             for j, value in overrides:
                 values[j] = math.nan if value is None else value[column]
             data.extend(values)

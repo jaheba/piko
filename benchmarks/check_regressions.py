@@ -344,16 +344,20 @@ def check_linkage_workspace():
 def check_spline_workspace():
     x = np.arange(32768, dtype="float64")
     spline = interpolate.CubicSpline(x, x)
+    linear = interpolate.interp1d(x, x)
+    nearest = interpolate.interp1d(x, x, kind="nearest")
     tracemalloc.start()
     try:
         value = spline(123.25)
         slope = spline(123.25, nu=1)
+        assert linear(123.25).item() == 123.25
+        assert nearest(123.25).item() == 123.0
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
     assert value.item() == 123.25 and slope.item() == 1
-    print(f"Scalar spline queries used {peak:,} bytes at peak")
-    assert peak < 65536, "Scalar queries copied spline coefficients"
+    print(f"Scalar interpolation queries used {peak:,} bytes at peak")
+    assert peak < 65536, "Scalar queries copied interpolation data"
 
 
 def check_spatial_search():

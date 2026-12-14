@@ -127,6 +127,34 @@ def test_interp1d(kind, axis, fill):
         check(f(points), oracle(points))
 
 
+@pytest.mark.parametrize("kind", ["linear", "nearest", "nearest-up", "next"])
+def test_interp1d_strided_samples(kind):
+    y = np.arange(60, dtype="float64").reshape(3, 5, 4)[::-1, ::-1, 1::2]
+    x = list(range(5))
+    f = interpolate.interp1d(
+        x, y, kind=kind, axis=1, copy=False, fill_value="extrapolate"
+    )
+    points = [-1, 0, 0.5, 2.5, 4, 5]
+    for value in (0, 17):
+        y[1, 0, 0] = value
+        oracle = reference.interp1d(
+            x,
+            numpy.array(y.tolist()),
+            kind=kind,
+            axis=1,
+            fill_value="extrapolate",
+        )
+        check(f(points), oracle(points))
+
+
+def test_interp1d_extreme_endpoints():
+    x = [-1e308, 1e308]
+    f = interpolate.interp1d(x, x)
+    assert f([*x, 0]).tolist() == [*x, 0.0]
+    f = interpolate.interp1d([0, 1], [1e308, 1.0])
+    assert f(1).item() == 1.0
+
+
 @pytest.mark.parametrize(
     "kind", ["periodic", "mixed", "left", "right", "derivatives"]
 )
