@@ -140,8 +140,12 @@ def test_covariance_conditioning():
     rng = numpy.random.default_rng(33)
     x = rng.normal(size=(21, 3))
     x[:, 2] = x[:, 1] + 1e-10 * x[:, 2]
-    # QR whitening independently avoids squaring the condition number.
-    q, _ = numpy.linalg.qr(x - x.mean(axis=0))
+    # Mahalanobis distance is invariant under invertible column operations.
+    # Recover the small independent component before centering so that
+    # roundoff in the reference QR cannot dominate the error being tested.
+    basis = x.copy()
+    basis[:, 2] = (x[:, 2] - x[:, 1]) * 1e10
+    q, _ = numpy.linalg.qr(basis - basis.mean(axis=0))
     expected = reference.pdist(q) * numpy.sqrt(20.0)
     actual = distance.pdist(x.tolist(), "mahalanobis")
     numpy.testing.assert_allclose(actual.tolist(), expected, atol=2.0e-5)

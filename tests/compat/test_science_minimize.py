@@ -214,7 +214,25 @@ def test_box_fit(jac, memory):
     assert result.success, result.message
     assert result.fun == pytest.approx(expected.cost, rel=1e-10)
     numpy.testing.assert_allclose(result.x.tolist(), expected.x, atol=2e-6)
-    assert 0 < result.hess_inv.n_corrs <= memory
+    # A line-search restart can clear the history on the final step.
+    inverse = result.hess_inv
+    assert 0 <= inverse.n_corrs <= memory
+    if not inverse.n_corrs:
+        numpy.testing.assert_array_equal(
+            inverse.todense().tolist(), numpy.eye(12)
+        )
+
+
+def test_lbfgsb_retains_curvature():
+    result = optimize.minimize(
+        lambda x: (x[0] ** 2, [2 * x[0]]),
+        [3.0],
+        jac=True,
+        bounds=[(-5.0, 5.0)],
+    )
+    assert result.success
+    assert result.hess_inv.n_corrs > 0
+    assert result.hess_inv.matvec([1.0])[0] == pytest.approx(0.5)
 
 
 def test_reduced_space_step_with_flat_directions():

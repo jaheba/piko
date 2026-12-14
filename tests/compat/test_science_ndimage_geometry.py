@@ -189,10 +189,23 @@ def test_invalid_coordinate_arrays():
 @pytest.mark.parametrize("angle", [30, 45, 60, 120])
 def test_half_pixel_rotation(angle):
     a = numpy.arange(13 * 8, dtype=float).reshape(13, 8)
-    check(
-        ndimage.rotate(a.tolist(), angle, order=0),
-        reference.rotate(a, angle, order=0),
-    )
+    actual = ndimage.rotate(a.tolist(), angle, order=0, cval=-1)
+    expected = reference.rotate(a, angle, order=0, cval=-1)
+    assert actual.shape == expected.shape
+    assert actual.dtype == str(expected.dtype)
+    values = numpy.asarray(actual.tolist())
+    # Fused and separate multiply-adds can round a half-pixel either way.
+    # At every disagreement both answers must be nearest source pixels.
+    radians = numpy.deg2rad(angle)
+    c, s = numpy.cos(radians), numpy.sin(radians)
+    center = (numpy.array(a.shape) - 1) / 2
+    out_center = (numpy.array(expected.shape) - 1) / 2
+    for index in numpy.argwhere(values != expected):
+        point = center + numpy.array([[c, s], [-s, c]]) @ (index - out_center)
+        for pixel in (values[tuple(index)], expected[tuple(index)]):
+            assert 0 <= pixel < a.size and pixel.is_integer()
+            row, col = divmod(int(pixel), a.shape[1])
+            assert numpy.all(numpy.abs(point - [row, col]) <= 0.5 + 1e-14)
 
 
 def test_short_axes_do_not_require_full_padding():

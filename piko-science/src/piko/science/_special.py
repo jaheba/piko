@@ -79,7 +79,17 @@ def _ndtri_exp(y):
     if not y <= 0:
         return math.nan
     if y > -math.log(2):
-        return -_ndtri(-math.expm1(y))
+        p = -math.expm1(y)
+        x = -_ndtri(p)
+        if 20 < x < math.inf:
+            # One Newton step on log survival recovers lost quantile bits.
+            # Form the residual before rounding the large quadratic term.
+            mills = _mills_series(1 / x / x) / x
+            residual = math.fma(-0.5 * x, x, -math.log(p)) + math.log(
+                mills / math.sqrt(2 * math.pi)
+            )
+            x += residual * mills
+        return x
     if y >= -700:
         return _ndtri(math.exp(y))
     if y == -math.inf:

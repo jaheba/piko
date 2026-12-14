@@ -842,7 +842,9 @@ for angles in degrees. Rotation expands the output by default. Choose
 
 These functions support nearest-neighbor (`order=0`), linear
 (`order=1`) and spline interpolation through order five. Cubic
-interpolation is the default. `spline_filter` and `spline_filter1d`
+interpolation is the default. At exact half-pixel boundaries, nearest-neighbor
+rotation can select a different tied pixel from SciPy because of floating-point
+rounding. `spline_filter` and `spline_filter1d`
 compute coefficients for reuse with `prefilter=False`. Use the same
 boundary mode for both operations. The automatic prefilter adds padding
 in `nearest` and `grid-constant` modes. `grid-wrap` is periodic, while

@@ -153,7 +153,19 @@ def test_logsumexp_duplicate_axes():
 
 
 def test_scaled_normal_tails():
-    x = numpy.array([-1e300, -1e20, -1e8, -2000.0, -701.0, -1e-200, -1e-310])
+    x = numpy.array(
+        [
+            -1e300,
+            -1e20,
+            -1e8,
+            -2000.0,
+            -701.0,
+            -1e-180,
+            -1e-200,
+            -1e-251,
+            -1e-310,
+        ]
+    )
     check(special.ndtri_exp(x), reference.ndtri_exp(x))
     check(special.log_ndtr(special.ndtri_exp(x)), x)
     x = numpy.array([-27.0, -26.6, 9.99, 10.0, 50.0, 1e100])
