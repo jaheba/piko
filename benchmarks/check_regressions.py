@@ -254,6 +254,23 @@ def check_sparse_workspace():
     assert peak < 256 * 1024, "Sparse multiplication allocated dense workspace"
 
 
+def check_lsqr_workspace():
+    n = 1024
+    a = sparse.diags_array(
+        [1.0] * 65, offsets=list(range(-32, 33)), shape=(n, n), format="csr"
+    )
+    b = np.ones(n)
+    tracemalloc.start()
+    try:
+        result = sparse.linalg.lsqr(a, b, iter_lim=2)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result[2] == 2
+    print(f"LSQR used {peak / n:.1f} bytes per row at peak")
+    assert peak < 768 * n, "LSQR copied the sparse transpose"
+
+
 def check_exponential_workspace():
     # A full exponential would take at least 128 MiB at this size.
     n = 4096
@@ -400,6 +417,7 @@ if __name__ == "__main__":
     check_banded_workspace()
     check_selected_eigenvectors()
     check_sparse_workspace()
+    check_lsqr_workspace()
     check_exponential_workspace()
     check_limited_memory()
     check_hessian_products()

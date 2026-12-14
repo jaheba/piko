@@ -2,11 +2,12 @@
 
 import math
 import operator
+from functools import partial
 
 from piko.np._array import _result, _view
 from piko.np._dtype import _promote
 from piko.science._axis import numeric_array
-from piko.science.sparse._arithmetic import _arrays, matvec
+from piko.science.sparse._arithmetic import _arrays, column_matvec, matvec
 from piko.science.sparse._arrays import issparse
 from piko.science.sparse._storage import dimensions, numeric_dtype
 
@@ -275,6 +276,21 @@ def kernel(op, dtype, adjoint=False):
     if a is None:
         f = op.rmatvec if adjoint else op.matvec
         return lambda x: list(f(_result(x, (len(x),), dtype))._flat())
+    if issparse(a) and a.format in ("csr", "csc"):
+        # CSR buffers also describe the transpose in CSC format. Conjugate
+        # vectors for an adjoint product to avoid copying all stored entries.
+        parts = _arrays(a)
+        rows = a.shape[1 if adjoint else 0]
+        if (a.format == "csr") != adjoint:
+            product = partial(matvec, parts)
+        else:
+            product = partial(column_matvec, parts, rows)
+
+        if adjoint and a.dtype.kind == "c":
+            return lambda x: [
+                v.conjugate() for v in product([u.conjugate() for u in x])
+            ]
+        return product
     if adjoint:
         a = _conj(a.T)
     if issparse(a):

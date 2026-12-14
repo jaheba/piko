@@ -247,7 +247,7 @@ def test_gmres_breakdown():
 @pytest.mark.parametrize("shape", [(16, 6), (6, 16), (10, 10)])
 @pytest.mark.parametrize("damp", [0.0, 0.75])
 @pytest.mark.parametrize("complex_data", [False, True])
-@pytest.mark.parametrize("fmt", ["csr", "callback", "dense"])
+@pytest.mark.parametrize("fmt", ["csr", "csc", "callback", "dense"])
 def test_lsqr(shape, damp, complex_data, fmt):
     rng = np.random.default_rng(42)
     a = rng.normal(size=shape)
@@ -262,7 +262,11 @@ def test_lsqr(shape, damp, complex_data, fmt):
             a.shape, lambda v: matrix @ v, lambda v: h @ v, dtype=matrix.dtype
         )
     else:
-        op = matrix if fmt == "dense" else sparse.csr_array(matrix)
+        op = (
+            matrix
+            if fmt == "dense"
+            else sparse.csr_array(matrix).asformat(fmt)
+        )
     kw = {"atol": 1.0e-11, "btol": 1.0e-11, "damp": damp, "calc_var": True}
     result = la.lsqr(op, b.tolist(), x0=x0.tolist(), **kw)
     expected = ref.lsqr(a, b, x0=x0, **kw)

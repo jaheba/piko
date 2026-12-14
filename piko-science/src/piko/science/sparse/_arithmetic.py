@@ -173,6 +173,19 @@ def matvec(a, x):
     return result
 
 
+def column_matvec(a, rows, x):
+    """Accumulate CSC columns without building a row-compressed copy."""
+    idx, ptr, data = a
+    result = [0.0] * rows
+    ends = iter(ptr)
+    start = next(ends)
+    for value, end in zip(x, ends):
+        for k in range(start, end):
+            result[idx[k]] += data[k] * value
+        start = end
+    return result
+
+
 def _dense_product(a, b):
     dtype = _promote(a.dtype, b.dtype)
     shape = a.shape[:-1] + b.shape[1:]
