@@ -81,7 +81,7 @@ def gmres(
     restart = 20 if restart is None else operator.index(restart)
     if restart < 1:
         raise ValueError("restart must be positive")
-    r = s.residual()
+    r = s.verified_residual()
     if s.norm(r) <= s.tol:
         return s.array(), 0
     restart = min(restart, len(r))
@@ -119,6 +119,13 @@ def gmres(
         _update(s.x, basis, columns, g)
         r = s.residual()
         norm = s.norm(r)
+        # Retain full precision between restarts. At convergence check
+        # the rounded solution that the caller will actually receive.
+        if norm <= s.tol and (
+            s.dtype.name in ("float32", "complex64") or s.scale != 1.0
+        ):
+            r = s.verified_residual()
+            norm = s.norm(r)
         if callback_type == "x":
             callback(s.array())
         if norm <= s.tol:

@@ -215,6 +215,17 @@ def test_gmres_restarts(complex_data, restart, mode):
         np.testing.assert_allclose(p_history[-1].tolist(), x.tolist())
 
 
+@pytest.mark.parametrize("dtype", ["float32", "complex64"])
+@pytest.mark.parametrize("initial", [None, [1 / 3]])
+def test_gmres_output_precision(dtype, initial):
+    a = pnp.array([[3.0]], dtype=dtype)
+    b = pnp.ones(1, dtype=dtype)
+    x, status = la.gmres(a, b, x0=initial, rtol=1e-12, maxiter=5)
+    assert abs(3 * x.item() - 1) > 1e-12
+    assert status > 0
+    assert la.gmres(a, b, x0=initial, rtol=1e-6)[1] == 0
+
+
 def test_gmres_breakdown():
     x, status = la.gmres(pnp.zeros((2, 2)), [1.0, 2.0], maxiter=5)
     assert status == 5 and x.tolist() == [0.0, 0.0]
