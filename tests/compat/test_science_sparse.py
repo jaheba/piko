@@ -230,6 +230,33 @@ def test_products(name, dtype):
 
 
 @pytest.mark.parametrize("name", FORMATS)
+@pytest.mark.parametrize("dtype", ["bool", "int8", "uint8"])
+@pytest.mark.parametrize("out_dtype", [None, "float64"])
+def test_full_sum_coalesces_in_storage_dtype(name, dtype, out_dtype):
+    values = [127, 127, 3]
+    if name == "coo_array":
+        raw = values, ([0, 0, 0], [1, 1, 1])
+    else:
+        raw = values, [1, 1, 1], [0, 3, 3]
+    a, b = pair(name, raw, shape=(2, 2), dtype=dtype)
+    assert a.mean() == b.mean()
+    for axis in (0, 1):
+        equal(a.sum(axis=axis), b.sum(axis=axis))
+    assert a.nnz == b.nnz == 3
+    expected = b.sum(dtype=out_dtype)
+    assert a.sum(dtype=out_dtype) == expected
+    assert a.nnz == b.nnz == 1
+    assert a.tocsr().sum(dtype=out_dtype) == expected
+
+
+@pytest.mark.parametrize("axis", [None, 0, -1])
+def test_vector_sum_coalesces_duplicates(axis):
+    a, b = pair("coo_array", ([True, True], ([0, 0],)), shape=(2,))
+    assert a.sum(axis=axis) == b.sum(axis=axis) == 1
+    assert a.nnz == b.nnz == 1
+
+
+@pytest.mark.parametrize("name", FORMATS)
 def test_product_shapes_and_duplicates(name):
     a, b = pair(name, RAW)
     u, v = pair("csr_array", [1, 0, 2, 2])

@@ -628,7 +628,9 @@ assert b[:, 2].toarray().tolist() == [0, 4]
 - `nnz` and `size` include stored zeros and duplicates. Use
   `count_nonzero()` for a mathematical count and `find(a)` for the
   row, column and value vectors. `sum_duplicates()` merges entries in
-  place. `eliminate_zeros()` removes explicit zeros outside DIA storage.
+  place. A full `sum()` also merges duplicates in place using the storage
+  dtype before summing in the requested dtype. `eliminate_zeros()` removes
+  explicit zeros outside DIA storage.
 - Convert with `asformat`, `tocoo`, `tocsr`, `tocsc`, `todia` and
   `toarray`. Conversions and transposes can share buffers. Use `copy()`
   for independent storage. `toarray()` allocates the full dense shape.

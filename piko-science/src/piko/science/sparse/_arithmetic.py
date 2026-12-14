@@ -127,6 +127,10 @@ def reduce_sum(a, axis, dtype, out, mean=False):
     if axis is not None:
         axis = _axis_index(axis, a.ndim)
     if axis is None or a.ndim == 1:
+        # SciPy's full sum merges duplicates in storage dtype before
+        # widening the accumulator. Axis sums and means promote first.
+        if not mean:
+            a.sum_duplicates()
         shape = ()
         values = [sum(a.data._flat())]
         n = math.prod(a.shape)
