@@ -16,9 +16,10 @@ Each optional package installs the matching core version automatically.
 | --- | --- | --- |
 | `piko-piko` | DataFrames, Series and lazy queries | CPython and Monty |
 | `piko-np` | Numeric arrays and dataframe conversions | CPython |
+| `piko-science` | Statistics, dense and sparse linear algebra, signal and image processing, interpolation, integration, clustering, distances, special functions and optimization | CPython |
 | `piko-parquet` | Parquet reads, writes and lazy scans | CPython and Monty |
 
-To install all three together, run `python -m pip install piko-np piko-parquet`.
+To install all four together, run `python -m pip install piko-science piko-parquet`.
 For Monty, see the [mount instructions](https://jaheba.github.io/piko/usage/#run-a-query-in-monty).
 
 ## Example
@@ -73,6 +74,23 @@ result = frame.with_columns(y=y).filter(y > 3)
 assert result.rows() == [(4, 5.0), (9, 7.0)]
 ```
 
+## Scientific computing on CPython
+
+The optional [piko-science](piko-science) package implements a
+[subset of the SciPy API](https://jaheba.github.io/piko/api/#scientific-computing)
+using Piko arrays. It installs `piko-np` automatically.
+
+```python
+from piko import np
+from piko.science import signal, stats
+
+samples = np.array([0, 2, 0, 1, 0, 5, 0])
+peaks, info = signal.find_peaks(samples, prominence=2)
+assert peaks.tolist() == [1, 5]
+assert info["prominences"].tolist() == [2.0, 5.0]
+assert stats.rankdata(samples[peaks]).tolist() == [1.0, 2.0]
+```
+
 ## Dataframe operations
 
 - **Build and inspect tables.** Construct a frame from column lists or row
@@ -100,7 +118,7 @@ method options. [Usage guide](https://jaheba.github.io/piko/usage/) ·
 
 ## Develop from a checkout
 
-Run `uv sync --locked` from the repository root to install all three
+Run `uv sync --locked` from the repository root to install all four
 workspace members and the development tools. Run `uv run --locked pytest`
 to test them together.
 
@@ -108,18 +126,19 @@ to test them together.
 | --- | --- | --- |
 | `piko-piko` | [piko/src/piko](piko/src/piko) | `import piko as pk` |
 | `piko-np` | [piko-np/src/piko/np](piko-np/src/piko/np) | `from piko import np` |
+| `piko-science` | [piko-science/src/piko/science](piko-science/src/piko/science) | `from piko.science import stats, signal` |
 | `piko-parquet` | [piko-parquet/src/piko/parquet](piko-parquet/src/piko/parquet) | `import piko.parquet as pq` |
 
 Use `uv build --all-packages` to build all distributions or
 `uv build --package piko-piko` to build only core.
 
-Both ty and Pyright need all three packages under the same `piko/` directory.
+Both ty and Pyright need all four packages under the same `piko/` directory.
 To check the stubs from a checkout without changing your editable environment,
 run the following command. The fresh build picks up edits to `.pyi` files.
 
 ```sh
 uv run --locked --isolated --no-editable --no-cache --no-dev --with ty ty check \
-  piko/src/piko/*.pyi piko-*/src/piko/*/*.pyi tests/test_typing.py examples/*.py
+  piko/src/piko/*.pyi piko-*/src/piko/*/*.pyi piko-science/src/piko/science/*/*.pyi tests/test_typing.py examples/*.py
 ```
 
 ## Preview the documentation
@@ -133,3 +152,8 @@ uvx --from mkdocs==1.6.1 --with pymdown-extensions==10.21.3 --with pygments mkdo
 ```
 
 Open [the local preview](http://127.0.0.1:8000/piko/). Rebuild the notebook assets after changing the notebook or its bundled Python sources.
+
+---
+
+NumPy is a trademark of NumFOCUS. SciPy is a trademark of Enthought, Inc.
+Piko is an independent project.

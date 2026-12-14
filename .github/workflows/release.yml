@@ -79,8 +79,25 @@ jobs:
           enable-cache: false
       - run: uv publish --trusted-publishing always dist/piko_parquet-*
 
+  publish-science:
+    needs: publish-core-and-np
+    runs-on: ubuntu-latest
+    environment: pypi-science
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.12'
+          enable-cache: false
+      - run: uv publish --trusted-publishing always dist/piko_science-*
+
   release-assets:
-    needs: publish-parquet
+    needs: [publish-parquet, publish-science]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -5,7 +5,12 @@ from functools import partial
 from statistics import median
 from timeit import repeat
 
+from piko.science import linalg, optimize, signal, sparse
+from piko.science.cluster import hierarchy
+from piko.science.spatial import KDTree
+
 import piko as pk
+from piko import np
 
 
 def check_cross_join():
@@ -156,7 +161,211 @@ def check_ndjson_memory():
     assert peak < 2 * retained, "NDJSON retained excess intermediate records"
 
 
+def check_resampling_memory():
+    # Keep input and output lengths fixed while changing the intermediate
+    # sampling rate. Inserting zeros explicitly would cost millions of slots.
+    x = np.arange(4096, dtype="float64")
+    peaks = []
+    for up in (8, 1024):
+        tracemalloc.start()
+        try:
+            y = signal.upfirdn([1.0, 2.0, 3.0], x, up=up, down=up)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert y.tolist() == x.tolist()
+        peaks.append(peak)
+    print(
+        f"128× higher intermediate rate used {peaks[1] / peaks[0]:.2f}× the memory"
+    )
+    assert peaks[1] < 4 * peaks[0], "Resampling allocated the upsampled vector"
+
+
+def check_hessian_products():
+    # A dense identity Hessian would need over 128 MiB of pointers.
+    n = 4096
+
+    def objective(x):
+        values = x.tolist()
+        return 0.5 * sum(v * v for v in values), values
+
+    tracemalloc.start()
+    try:
+        fit = optimize.minimize(
+            objective,
+            [1.0] * n,
+            method="trust-ncg",
+            jac=True,
+            hessp=lambda x, p: p,
+            options={"initial_trust_radius": 128.0},
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert fit.success and fit.nit == 1 and fit.fun == 0 and fit.nhev == 1
+    print(f"Trust-region CG used {peak / n:.1f} bytes per variable at peak")
+    assert peak < 2048 * n, "Trust-region CG allocated a dense Hessian"
+
+
+def check_limited_memory():
+    # Six iterations fill the correction history. A dense inverse Hessian
+    # would need over 128 MiB of pointers alone at this dimension.
+    n = 4096
+
+    def objective(x):
+        values = x.tolist()
+        gradient = [(i % 8 + 1) * v for i, v in enumerate(values)]
+        return 0.5 * sum(a * b for a, b in zip(values, gradient)), gradient
+
+    tracemalloc.start()
+    try:
+        fit = optimize.minimize(
+            objective,
+            [1.0] * n,
+            jac=True,
+            bounds=[(-0.5, 2.0)] * n,
+            options={"maxiter": 6, "maxcor": 4},
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert fit.nit == 6 and fit.hess_inv.n_corrs == 4
+    assert fit.fun < 0.1
+    print(f"L-BFGS-B used {peak / n:.1f} bytes per variable at peak")
+    assert peak < 4096 * n, "L-BFGS-B allocated excess workspace"
+
+
+def check_sparse_workspace():
+    # A pointer or accumulator for every logical column would cost at
+    # least 8 MiB even though only two rows and columns are occupied.
+    n = 2**20
+    a = sparse.csr_array(([2.0, 3.0], ([0, 1], [n - 1, 2])), shape=(2, n))
+    b = a.T
+    tracemalloc.start()
+    try:
+        product = a @ b
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert product.diagonal().tolist() == [4.0, 9.0]
+    print(
+        f"Sparse product with {n:,} inner entries used {peak:,} bytes at peak"
+    )
+    assert peak < 256 * 1024, "Sparse multiplication allocated dense workspace"
+
+
+def check_exponential_workspace():
+    # A full exponential would take at least 128 MiB at this size.
+    n = 4096
+    matrix = sparse.diags_array(
+        [1.0, -2.0, 1.0], offsets=[-1, 0, 1], shape=(n, n), format="csr"
+    )
+    b = np.ones(n)
+    tracemalloc.start()
+    try:
+        x = sparse.linalg.expm_multiply(matrix, b)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert abs(x[n // 2] - 1.0) < 1e-14 and 0 < x[0] < 1
+    print(f"Exponential action used {peak / n:.1f} bytes per row at peak")
+    assert peak < 1024 * n, "Exponential action allocated excess workspace"
+
+
+def check_selected_eigenvectors():
+    # A small spectral slice should store only the requested vectors.
+    n = 2048
+    diagonal = np.full(n, 2.0)
+    off = np.full(n - 1, -1.0)
+    tracemalloc.start()
+    try:
+        w, v = linalg.eigh_tridiagonal(
+            diagonal, off, select="i", select_range=(0, 1)
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert v.shape == (n, 2) and 0 < w[0] < w[1] < 1e-5
+    print(
+        f"Two selected eigenvectors used {peak / n:.1f} bytes per row at peak"
+    )
+    assert peak < 1024 * n, "Eigensolver allocated a full basis"
+
+
+def check_banded_workspace():
+    # A packed three-diagonal solve should only need a handful of vectors.
+    n = 4096
+    bands = np.array([[-1.0] * n, [4.0] * n, [-1.0] * n])
+    b = np.ones(n)
+    tracemalloc.start()
+    try:
+        x = linalg.solve_banded((1, 1), bands, b)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert abs(x[n // 2] - 0.5) < 1e-14
+    print(f"Tridiagonal solve used {peak / n:.1f} bytes per row at peak")
+    assert peak < 512 * n, "Banded solve allocated excess workspace"
+
+
+def check_linkage_workspace():
+    # A packed pairwise matrix alone would cost over 4 MB for this input.
+    n = 1024
+    x = np.arange(2 * n, dtype="float64").reshape(n, 2)
+    tracemalloc.start()
+    try:
+        tree = hierarchy.single(x)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert tree.shape == (n - 1, 4) and tree[-1, 3] == n
+    print(f"Single linkage used {peak / n:.1f} bytes per observation at peak")
+    assert peak < 1536 * n, "Single linkage allocated pairwise workspace"
+
+
+def check_spatial_search():
+    # Keep the query batch fixed. A full distance scan grows in direct
+    # proportion to the indexed data even for this one-dimensional grid.
+    timings = []
+    queries = np.arange(128, dtype="float64").reshape(128, 1) + 0.25
+    for n in (1024, 32768):
+        tree = KDTree(np.arange(n).reshape(n, 1))
+        run = partial(tree.query, queries)
+        distances, indices = run()
+        assert indices.tolist() == list(range(128))
+        assert distances.tolist() == [0.25] * 128
+        timings.append(median(repeat(run, number=10, repeat=5)))
+    ratio = timings[1] / timings[0]
+    print(f"32× more indexed points took {ratio:.2f}× as long to query")
+    assert ratio < 12, "Nearest-neighbor queries scanned the full index"
+
+
+def check_prominence_scaling():
+    # All peaks tie, so a separate window scan per peak costs O(n²).
+    timings = []
+    for n in (2048, 16384):
+        x = np.asarray([0.0, 1.0] * (n // 2))
+        run = partial(signal.find_peaks, x, prominence=0.5, wlen=n // 4)
+        peaks, properties = run()
+        assert peaks.size == n // 2 - 1
+        assert properties["prominences"].min() == 1
+        timings.append(median(repeat(run, number=3, repeat=5)))
+    ratio = timings[1] / timings[0]
+    print(f"8× more samples and a window 8× wider took {ratio:.2f}× as long")
+    assert ratio < 32, "Prominence rescanned overlapping windows"
+
+
 if __name__ == "__main__":
+    check_spatial_search()
+    check_linkage_workspace()
+    check_banded_workspace()
+    check_selected_eigenvectors()
+    check_sparse_workspace()
+    check_exponential_workspace()
+    check_limited_memory()
+    check_hessian_products()
+    check_resampling_memory()
+    check_prominence_scaling()
     check_cross_join()
     check_window_scaling()
     check_top_k_memory()

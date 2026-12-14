@@ -1,11 +1,11 @@
-"""Public runtime documentation for the three Piko distributions."""
+"""Public runtime documentation for the Piko distributions."""
 
 from inspect import isclass, isroutine
 
 import piko.parquet as pq
 
 import piko as pk
-from piko import np
+from piko import np, science
 
 
 def _public_api():
@@ -18,6 +18,27 @@ def _public_api():
         np.linalg,
         np.ma,
         np.random,
+        science,
+        science.cluster,
+        science.cluster.hierarchy,
+        science.cluster.vq,
+        science.fft,
+        science.integrate,
+        science.interpolate,
+        science.linalg,
+        science.ndimage,
+        science.optimize,
+        science.signal,
+        science.signal.windows,
+        science.sparse,
+        science.sparse.csgraph,
+        science.sparse.linalg,
+        science.spatial,
+        science.spatial.distance,
+        science.spatial.transform,
+        science.special,
+        science.stats,
+        science.stats.contingency,
     )
     classes = set()
     for module in modules:
@@ -48,6 +69,19 @@ def _public_api():
         np.minimum,
         np.r_,
         np.ones(1).flags,
+        science.stats.binom,
+        science.stats.poisson,
+        science.stats.poisson(1.0),
+        science.stats.beta,
+        science.stats.gamma,
+        science.stats.chi2,
+        science.stats.expon,
+        science.stats.f,
+        science.stats.norm,
+        science.stats.t,
+        science.stats.t(5),
+        science.stats.pearsonr([1, 2, 3], [3, 1, 2]),
+        science.stats.ttest_1samp([1, 2, 3], 0),
     ):
         classes.add(type(obj))
 

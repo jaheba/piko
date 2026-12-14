@@ -1,0 +1,26 @@
+[project]
+name = "piko-science"
+version = "0.3.1"
+description = "Pure Python scientific computing for Piko on CPython"
+readme = "README.md"
+authors = [{ name = "Jasper Zschiegner", email = "piko@jaheba.dev" }]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+dependencies = ["piko-piko==0.3.1", "piko-np==0.3.1"]
+
+[project.urls]
+Documentation = "https://jaheba.github.io/piko/api/#scientific-computing"
+Repository = "https://github.com/jaheba/piko"
+Changelog = "https://github.com/jaheba/piko/blob/main/CHANGELOG.md"
+
+[tool.uv.sources]
+piko-piko = { workspace = true }
+piko-np = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.11.12,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "piko.science"

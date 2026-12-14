@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `piko-science` for statistics, dense and sparse linear algebra, special functions, Fourier transforms, signal and image processing, interpolation, numerical integration, clustering, nearest-neighbor search and optimization.
+
 ## 0.3.1
 
 All three packages now ship type stubs and public API docstrings. If you use

@@ -15,11 +15,14 @@ python -m pip install piko-piko
 ```
 
 For [numeric arrays](api.md#numeric-arrays) on CPython, install `piko-np`.
+For [scientific computing](api.md#scientific-computing) on CPython, install
+`piko-science`, which includes `piko-np` as a dependency. Try the
+[recipes for working with measurements](recipes.md#scientific-computing-on-cpython).
 For [Parquet I/O](api.md#parquet-input-and-output), install `piko-parquet`.
 Each extension installs its matching version of `piko-piko`.
 
 From a source checkout, run `uv sync --locked` at the repository root
-to install core and both extensions. Start Python with `uv run python`.
+to install core and all extensions. Start Python with `uv run python`.
 You can also [use the browser notebook](browser.md) without installing Python.
 
 ## Run a query in CPython

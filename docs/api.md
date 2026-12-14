@@ -230,6 +230,1391 @@ discard masks. Use `.filled(value)` to choose replacements explicitly.
 Series and DataFrame constructors and `pk.from_numpy` import masked
 cells as nulls and preserve numeric widths.
 
+## Scientific computing
+
+Install `piko-science` on CPython 3.14 or newer. This independent implementation
+of a subset of the SciPy API uses `piko.np` arrays. NumPy and SciPy are optional.
+See the [scientific computing recipes](recipes.md#scientific-computing-on-cpython)
+for examples that use dataframes.
+
+```python
+from piko import np
+from piko.science import signal, stats
+
+samples = np.array([0, 2, 0, 1, 0, 5, 0])
+peaks, info = signal.find_peaks(samples, prominence=2)
+assert peaks.tolist() == [1, 5]
+assert info["prominences"].tolist() == [2.0, 5.0]
+assert stats.rankdata(samples[peaks]).tolist() == [1.0, 2.0]
+```
+
+Use real numeric arrays, rectangular sequences or numeric Series. Masked
+inputs are unsupported. Linear algebra, Fourier transforms and selected
+signal functions also accept complex data. Calculations use Python floats. Results can
+differ in rounding, dtype promotion and warnings for degenerate samples.
+
+### Statistics
+
+Import `from piko.science import stats`. For functions accepting `nan_policy`,
+choose `"propagate"` (default), `"omit"` or `"raise"`. A single integer axis
+selects a dimension and `axis=None` combines all observations.
+
+For tightly clustered samples, Piko subtracts any residual mean from the
+centered values. This retains precision when the mean falls between
+representable numbers. Results such as z-scores and regression slopes may
+differ from SciPy when the offset is much larger than the spread.
+For extreme magnitudes, Piko rescales samples by powers of two before
+computing correlations, regression coefficients, t-tests and moments.
+For example, the variance below fits in a float even though the sum
+of squared deviations would overflow.
+
+```python
+import math
+from piko.science import stats
+
+values = [-1e154, 1e154, -1e154, 1e154]
+assert math.isclose(stats.moment(values, order=2), 1e308)
+assert stats.pearsonr(values, values).statistic == 1.0
+```
+
+| Function | Supported behavior |
+| --- | --- |
+| `describe`, `mode` | Sample size, extrema, mean, variance, skewness and kurtosis, or the smallest most frequent value and its count. Empty slices after omission use NaN for missing statistics. |
+| `kstat`, `kstatvar` | Unbiased cumulants through order four and variance estimates for the first two. |
+| `trim1`, `trimboth` | Drop a proportion of observations from one or both ends. Retained values are sorted. |
+| `tmean`, `tmin`, `tmax`, `tvar`, `tstd`, `tsem` | Summarize observations within value limits, with configurable endpoint inclusion. |
+| `skewtest`, `kurtosistest`, `normaltest`, `jarque_bera` | Assess skewness, kurtosis or departure from normality. The Jarque–Bera p-value uses the large-sample chi-square approximation. |
+| `kendalltau` | Kendall’s tau-b and tau-c. Exact tests require untied observations. The asymptotic method counts inversions in O(n log n) time. |
+| `wilcoxon` | Signed ranks of differences with Wilcox, Pratt or split-zero handling. Automatic selection counts sign permutations for small tied samples. Explicit asymptotic tests also return `zstatistic`. |
+| `rankdata` | One-based ranks with average, min, max, dense or ordinal ties. Flattens by default. |
+| `gmean`, `hmean`, `pmean` | Geometric, harmonic and finite power means for nonnegative data. Optional floating dtype and weights that broadcast with the data. |
+| `entropy` | Shannon entropy or relative entropy with automatic normalization and an optional logarithm base. |
+| `zmap`, `gzscore` | Standardize against a reference sample or compute z-scores of log-transformed data. |
+| `zscore` | Standardize along an axis with configurable `ddof`. Constant samples yield NaN. |
+| `sem`, `median_abs_deviation` | Standard error and median absolute deviation with optional retained dimensions. MAD supports the median center and numeric or normal scale. |
+| `iqr`, `trim_mean`, `percentileofscore` | Percentile ranges with linear, nearest, midpoint, lower or higher interpolation, symmetric trimming and percentile ranks within a reference vector. |
+| `moment`, `skew`, `kurtosis`, `variation` | Single integer moment about the mean or a scalar center, skewness and kurtosis with optional bias correction, and signed coefficient of variation. |
+| `pearsonr` | Correlation and analytic p-value, with Fisher confidence intervals. |
+| `spearmanr` | Rank correlations for two or more variables. Missing observations can be dropped per pair. |
+| `ranksums`, `mannwhitneyu` | Independent sample rank tests. Mann–Whitney supports exact, asymptotic and automatic p-values. The exact method assumes no ties. |
+| `kruskal`, `tiecorrect` | Kruskal–Wallis test for two or more groups and a variance correction for a vector of ranks. |
+| `f_oneway` | Compare group means using one-way ANOVA or Welch’s ANOVA (`equal_var=False`). |
+| `bartlett`, `levene` | Compare group variances. Levene’s test accepts median, mean and trimmed centers. Trimming affects only the center. |
+| `linregress` | Least-squares slope, intercept, correlation, p-value and both standard errors. |
+| `ttest_1samp`, `ttest_rel` | Compare a sample to a scalar population mean or test paired differences. |
+| `ttest_ind`, `ttest_ind_from_stats` | Pooled or Welch tests. Raw samples support symmetric trimming and broadcast non-sample dimensions. Supply scalar summaries when using `ttest_ind_from_stats`. |
+| `binomtest` | Exact binomial test with integer success and trial counts. The result’s `proportion_ci()` method supports exact, Wilson and continuity-corrected Wilson intervals. |
+| `chi2_contingency`, `contingency.chi2_contingency` | Test independence in a frequency table. Returns the statistic, p-value, degrees of freedom and expected frequencies. |
+| `contingency.margins`, `contingency.expected_freq`, `contingency.association` | Marginal totals and expected frequencies for multidimensional tables. Nominal association for integer matrices supports Cramér, Tschuprow and Pearson coefficients. |
+| `fisher_exact` | Exact conditional test on a two-by-two table of nonnegative integer counts, returning the sample odds ratio and a one- or two-sided p-value. |
+| `bootstrap` | Percentile, basic and bias-corrected and accelerated (BCa) confidence intervals. Degenerate BCa estimates return NaN with a `DegenerateDataWarning`. |
+| `permutation_test` | Independent partitions, within-sample pairings, swaps between paired observations and one-sample sign changes. |
+| `false_discovery_control` | Benjamini–Hochberg and Benjamini–Yekutieli adjustments along an axis or across all p-values. |
+| `ks_1samp`, `ks_2samp`, `kstest` | Kolmogorov–Smirnov tests with location and sign. Supply observed data and a callable CDF, a continuous distribution name supported here (`kstest`), or a second sample. No sampling from generators. |
+| `ecdf` | Empirical distribution and survival functions for uncensored samples. Supports `evaluate` and linear or log-log Greenwood confidence intervals. No plotting. |
+| `wasserstein_distance`, `energy_distance` | Distances between one-dimensional distributions with optional nonnegative weights. |
+| `chisquare`, `power_divergence` | Category counts with uniform or supplied expected frequencies and scalar degrees-of-freedom adjustment. Choose a numeric power or a named divergence statistic. |
+
+Correlation, regression, binomial and t-tests accept `alternative="two-sided"`, `"less"` or `"greater"`.
+For Pearson correlation and linear regression, match the sample length along the selected axis. Other dimensions broadcast.
+Resampling methods are unsupported.
+
+KS tests assume continuous distributions. For one sample the finite distribution
+uses a matrix calculation for small problems and series approximations in
+the large-sample and tail regions. For two samples `auto` uses exact path
+probabilities up to 10,000 observations in each sample. Unequal lengths
+can require quadratic time. Use `method="asymp"` for faster estimates.
+
+Raw-sample t-tests return a statistic and p-value with additional
+`df` and `confidence_interval()` attributes. For independent groups,
+use `equal_var=False` for Welch’s test.
+
+```python
+from piko.science import stats
+
+before = [4, 8, 6, 9, 7]
+after = [3, 5, 6, 8, 6]
+result = stats.ttest_rel(before, after)
+assert result.df == 4
+low, high = result.confidence_interval()
+assert low < 1.2 < high
+```
+
+#### Resampling
+
+Supply one real scalar statistic per sample slice. Callbacks that accept
+`axis` receive batches with the sample dimension last. Set
+`vectorized=False` to call the statistic on individual 1D arrays.
+Set `batch` to control temporary storage. The default adapts to sample
+size. Use `rng` with an integer seed or a Piko generator for reproducible
+random draws. Random streams differ from SciPy's.
+
+```python
+from piko import np
+from piko.science import stats
+
+sample = [2., 4., 5., 8., 13.]
+result = stats.bootstrap((sample,), np.mean, n_resamples=999, rng=42)
+assert result.bootstrap_distribution.shape == (999,)
+low, high = result.confidence_interval
+assert low < np.mean(sample) < high
+
+test = stats.permutation_test(
+    (sample,), np.mean, permutation_type="samples", alternative="greater"
+)
+assert test.null_distribution.shape == (32,)
+assert test.pvalue == 1/32
+```
+
+With `paired=True`, bootstrap uses the same resampled indices for each
+input. To change confidence levels without drawing again, pass the
+previous result as `bootstrap_result` with `n_resamples=0`. Permutation
+tests enumerate all arrangements when `n_resamples` reaches their count.
+The returned null distribution has one entry per arrangement, so exact
+tests can require substantial memory. BCa intervals use the midpoint
+rank of the observed statistic among resamples. Small differences in
+callback arithmetic can change which values tie, especially with few
+observations, and can affect the resulting interval.
+
+#### Probability distributions
+
+Use `stats.norm` for a normal distribution or `stats.expon` for an exponential.
+Other location-scale families include `stats.uniform`, `stats.cauchy`,
+`stats.laplace`, `stats.logistic`, `stats.gumbel_r` and `stats.gumbel_l`.
+For nonnegative measurements, `stats.rayleigh` and `stats.halfnorm` have
+a lower support bound of `loc`. For `stats.lognorm(s, scale=exp(mu))`,
+`s` is the standard deviation and `mu` is the mean in log space.
+`stats.truncnorm(a, b)` uses standardized bounds. For limits `lo` and `hi`,
+pass `a=(lo-loc)/scale` and `b=(hi-loc)/scale`. Infinite bounds are allowed.
+`stats.t` and `stats.chi2` take positive degrees of freedom (`df`).
+`stats.gamma` takes a positive shape (`a`), `stats.beta` takes two (`a`, `b`),
+and `stats.f` takes numerator and denominator degrees of freedom (`dfn`, `dfd`).
+Pass `loc` and `scale` to an individual method or fix the parameters once.
+Scalar and array parameters broadcast with the query values.
+
+For reproducible draws, pass an integer seed or a Piko generator as
+`random_state`. The stream differs from NumPy's. Pass `size` by keyword
+on an unfrozen distribution. The requested shape must accommodate the
+broadcast parameters, e.g. `stats.norm.rvs(loc=[1, 2], size=(10, 2))`.
+
+For discrete counts, `stats.binom(n, p)` models successes in `n` independent
+trials and `stats.poisson(mu)` takes a nonnegative mean. Both accept `loc`
+and omit `scale`. As in SciPy, the discrete quantile at zero is one step
+below the lower support limit. Log probabilities can stay finite in
+extreme tails where SciPy 1.18 underflows to negative infinity.
+
+| Methods | Result |
+| --- | --- |
+| `pdf`, `logpdf` | Density or log density of a continuous distribution |
+| `entropy` | Differential entropy in nats for continuous distributions |
+| `rvs` | Draw samples with optional `size` and `random_state` |
+| `pmf`, `logpmf` | Probability mass or log mass of a discrete distribution |
+| `cdf`, `sf`, `logcdf`, `logsf` | Lower or upper tail probability, optionally in log space |
+| `ppf`, `isf`, `interval`, `support` | Quantiles, central intervals and support limits |
+| `mean`, `median`, `var`, `std`, `stats` | Summary statistics. Use `moments="mvsk"` to include skewness and excess kurtosis. |
+
+```python
+from piko.science import stats
+
+readings = stats.norm(loc=100, scale=5)
+assert readings.cdf(100) == 0.5
+assert readings.sf(140) > 0
+```
+
+#### Multivariate normals and density estimation
+
+`stats.multivariate_normal` accepts a mean vector and scalar, diagonal or
+full covariance. Query points have coordinates on the **last axis**.
+Use `pdf`, `logpdf`, `cdf`, `logcdf`, `entropy`, `marginal` and `rvs` directly
+or freeze the parameters to reuse the eigendecomposition. With
+`allow_singular=True`, densities use the nonzero eigenvalues and vanish
+outside the support. `fit` estimates mean and covariance from observations
+in rows and accepts `fix_mean` and `fix_cov`. SciPy covariance objects are
+unsupported.
+
+`stats.gaussian_kde` takes observations in **columns**. Set `weights`
+and select Scott's or Silverman's rule, a positive scalar bandwidth
+factor, or a callable. Use `set_bandwidth` to change it. The model
+requires nonsingular sample covariance. It supports `evaluate` (also
+`pdf` and direct calls), `logpdf`, `marginal`, `resample`, `integrate_box_1d`,
+`integrate_box`, `integrate_gaussian` and `integrate_kde`. The fitted model
+caches centered, whitened samples. Large batches of one-dimensional
+density queries reuse local polynomial expansions. Log densities use
+direct shifted sums even in the far tails.
+
+Box probabilities use `lower_limit` for the lower endpoints of a normal CDF.
+Independent dimensions factor out. Correlated blocks of two or three
+variables use deterministic quadrature. Larger blocks use randomly shifted
+Halton points. Supply `rng` for repeatability and `maxpts` to bound the number
+of points per block and query. The requested tolerances are estimates.
+Very small probabilities may lose relative accuracy or underflow before
+`logcdf` takes the logarithm. Random samples use Piko's generator and
+differ from SciPy for the same seed.
+
+```python
+from math import isclose
+from piko.science import stats
+
+cloud = stats.multivariate_normal(cov=[[1, 0.5], [0.5, 1]])
+assert isclose(cloud.cdf([0, 0]), 1 / 3)
+density = stats.gaussian_kde([-2, -1, 1, 2])
+assert isclose(density.integrate_box_1d(0, float("inf")), 0.5)
+```
+
+### Special functions
+
+Import `from piko.science import special`. Elementwise functions accept
+real scalars or broadcastable arrays. Functions with an `out` parameter accept a floating Piko array
+to store the result. Other NumPy ufunc keywords are unsupported.
+
+| Group | Functions |
+| --- | --- |
+| Logistic transforms | `expit`, `log_expit`, `logit` |
+| Kolmogorov and Smirnov survival functions and inverses | `kolmogorov`, `kolmogi`, `smirnov`, `smirnovi` |
+| Normal and Student probabilities | `ndtr`, `ndtri`, `ndtri_exp`, `log_ndtr`, `stdtr`, `stdtrit` |
+| Error functions | `erf`, `erfc`, `erfcx`, `erfinv`, `erfcinv` |
+| Gamma functions | `gamma`, `loggamma`, `rgamma`, `gammaln`, `gammasgn`, `multigammaln` (positive integer dimension), `gammainc`, `gammaincc`, `gammaincinv`, `gammainccinv` |
+| Bessel functions of orders zero and one | `j0`, `j1`, `y0`, `y1`, `i0`, `i1`, `k0`, `k1`. Use `i0e`, `i1e` to include a factor of exp(−abs(x)) and `k0e`, `k1e` to include exp(x). |
+| Elliptic integrals | `ellipk`, `ellipkm1`, `ellipe`, `ellipkinc`, `ellipeinc`. Use the parameter m, or its complement 1−m for `ellipkm1`. |
+| Jacobi elliptic functions | `ellipj(u, m)` for 0 ≤ m ≤ 1 returns sn, cn, dn and amplitude. Use a tuple of four arrays or `None` entries for `out`. |
+| Carlson symmetric integrals | `elliprc`, `elliprf`, `elliprd`, `elliprg`, `elliprj` for real arguments, including principal values for a negative final argument in RC and RJ |
+| Gamma derivatives | `digamma` (also `psi`), `polygamma` for integer orders 0 to 170 |
+| Zeta functions | `zeta(x)` for Riemann zeta, `zeta(x, q)` for Hurwitz zeta with x > 1, `zetac` for Riemann zeta minus one |
+| Combinatorics | `binom`, `comb`, `perm`, `factorial`, `factorial2`, `factorialk` |
+| Beta functions | `beta`, `betaln`, `betainc`, `betaincc`, `betaincinv`, `betainccinv` |
+| Entropy and logarithmic products | `entr`, `rel_entr`, `kl_div`, `xlogy`, `xlog1py` |
+
+Use `exact=True` with integer inputs to get exact factorials. Arrays use
+object storage when values exceed signed 64-bit range. Factorials support
+`extend="zero"` only. Exact `comb` and `perm` take scalar inputs. Use
+`binom` for the real extension, including fractional arguments.
+
+`zetac` retains small positive tails beyond the cutoff in SciPy 1.18.
+For odd integer exponents and negative half-integer shifts, `zeta`
+cancels opposite terms analytically to avoid loss of precision.
+
+For `gammaincinv` and `gammainccinv`, use a positive finite shape
+and probabilities in [0, 1]. Out-of-range probabilities give NaN.
+Large shapes use a uniform asymptotic expansion. Far from the mean,
+some results differ from SciPy 1.18 when its lower tail loses precision.
+
+`softmax`, `log_softmax` and `logsumexp` use all entries by default or
+an integer axis or tuple of axes. `logsumexp` supports broadcastable real weights
+`b`, `keepdims` and `return_sign`. Use `log_softmax` for log probabilities
+when the corresponding probabilities might underflow.
+
+```python
+from piko.science import special
+
+assert special.log_softmax([1000, 0]).tolist() == [0.0, -1000.0]
+```
+
+### Dense linear algebra
+
+Import `from piko.science import linalg`. Supply a real or complex matrix
+with two dimensions and a vector or matrix of right-hand sides. Inputs
+are checked for finite values by default. Overwrite flags are accepted
+as hints. The current solvers use private copies.
+
+| Function | Supported behavior |
+| --- | --- |
+| `norm`, `issymmetric`, `ishermitian` | Vector and matrix norms, including spectral and nuclear norms, and square matrix symmetry checks with optional tolerances. |
+| `solve`, `inv` | General, diagonal, upper or lower triangular, symmetric, Hermitian and positive-definite systems. Use `assume_a` to select the structure. For symmetric, Hermitian or positive-definite matrices, `lower` selects which triangle to read. |
+| `block_diag`, `fiedler` | Assemble a dense block diagonal matrix with broadcast batch axes or compute all pairwise absolute differences along a final axis. |
+| `hadamard`, `helmert`, `dft` | Construct a power-of-two Hadamard matrix, orthonormal contrasts or a dense Fourier matrix. For transforming data directly, use `fft.fft`. |
+| `hilbert`, `invhilbert`, `pascal`, `invpascal` | Construct Hilbert and Pascal matrices or their inverses. Exact integer results use object storage above order 14 for inverse Hilbert and 34 for Pascal matrices. |
+| `companion`, `fiedler_companion`, `leslie`, `convolution_matrix` | Build polynomial companions from descending coefficients, population projections or matrices for full, same or valid convolution. Input vectors occupy the final axis. |
+| `toeplitz`, `hankel`, `circulant` | Construct structured matrices from defining vectors. Toeplitz defaults to a conjugate first row and Hankel to a zero last row after the first entry. |
+| `solve_toeplitz`, `matmul_toeplitz` | Pass a column or a `(column, row)` pair. Levinson recursion requires nonsingular leading principal minors. Multiplication supports rectangular matrices and uses FFTs for large inputs. |
+| `solve_circulant` | Solve by Fourier diagonalization. Batch dimensions broadcast. Select `singular="lstsq"` to discard frequency components below the tolerance. |
+| `solve_banded` | Pass `(lower, upper)` and the packed diagonals with `ab[upper + i - j, j] = a[i, j]`. Partial pivoting stays within the lower band. |
+| `solveh_banded`, `cholesky_banded`, `cho_solve_banded` | Solve positive-definite Hermitian banded systems or reuse a packed Cholesky factor. The main diagonal is the last row in upper storage and the first row with `lower=True`. |
+| `solve_sylvester`, `solve_continuous_lyapunov`, `solve_discrete_lyapunov` | Solve matrix equations through Schur factors. The default discrete solver works directly in triangular coordinates. The optional bilinear transformation requires nonsingular A + I. Nearly singular triangular equations warn and perturb small denominators. |
+| `solve_triangular` | Solve a triangular system with optional unit diagonal, transpose or conjugate transpose. |
+| `sinm`, `cosm`, `tanm`, `sinhm`, `coshm`, `tanhm` | Trigonometric and hyperbolic matrix functions. These and `expm` accept batches with square matrices on the last two axes. |
+| `expm`, `expm_frechet` | Matrix exponential of a finite square matrix and its directional derivative. The default method differentiates the scaling and squaring algorithm. `method="blockEnlarge"` evaluates a doubled block matrix. |
+| `det` | Determinant of a square matrix with pivoting and exponent scaling. |
+| `lu`, `lu_factor`, `lu_solve` | Pivoted LU decomposition of rectangular matrices. Reuse packed factors to solve square systems, including transposed and conjugate-transposed systems. |
+| `hessenberg`, `schur`, `rsf2csf` | Unitary similarity reduction to upper Hessenberg, real quasi-triangular or complex triangular form. The columns of `Z` form an orthonormal basis. Schur sorting and explicit workspace sizes are unsupported. |
+| `eig`, `eigvals` | General eigenvalues with optional left and right eigenvectors. For a second matrix `b`, a pivoted LU solve reduces the problem to an ordinary one. Use a nonsingular, well-conditioned `b`. Homogeneous eigenvalues use a denominator of one. |
+| `eigh_tridiagonal`, `eigvalsh_tridiagonal` | Real symmetric matrices given by the diagonal and one adjacent diagonal. Select all eigenvalues, an inclusive index range (`select="i"`) or a value range open on the left (`select="v"`). Only the default driver is supported. |
+| `eigh`, `eigvalsh`, `pinvh` | Symmetric and Hermitian eigenproblems, eigenvalues alone and Hermitian pseudoinverses. Select by inclusive index range or by a value interval open on the left. Generalized problems accept a positive-definite second matrix and types 1–3. Only the default driver is supported. |
+| `polar`, `orthogonal_procrustes`, `subspace_angles` | Left or right polar decomposition, best unitary alignment and descending principal angles between column spaces. |
+| `sqrtm` | Principal matrix square root on the final two axes. A negative real eigenvalue can give complex output. A singular triangular problem with no principal root raises `LinAlgError`. |
+| `svd`, `svdvals`, `diagsvd` | Full or reduced singular value decomposition, singular values alone and rectangular diagonal matrices. |
+| `pinv`, `lstsq` | Moore–Penrose pseudoinverse and minimum-norm linear least squares. Rank thresholds discard small singular values. |
+| `orth`, `null_space` | Orthonormal bases for the column space and right null space. |
+| `qr_update`, `qr_insert`, `qr_delete` | Apply a rank-one or rank-k change, insert or delete rows or columns of full or economic QR factors. Givens rotations preserve triangular structure. |
+| `qr` | Full, economic, triangular-only or raw Householder factors. Optional column pivoting returns the permutation indices. Explicit workspace sizing is unsupported. |
+| `cholesky`, `cho_factor`, `cho_solve` | Upper or lower factors of positive-definite matrices and solves with those factors. |
+
+The singular value routines use one-sided Jacobi rotations and support
+only the default driver options. Singular vectors may differ by sign,
+phase or basis within repeated singular values. For overdetermined systems,
+`lstsq` returns the residual sum of squares per right-hand side or NaN
+when column rank is deficient. Other nonempty systems return an empty
+residual vector.
+
+A singular solve raises `linalg.LinAlgError`. A zero pivot in `lu_factor`
+issues `linalg.LinAlgWarning`. Condition number warnings are unsupported.
+
+```python
+import math
+from piko.science import linalg
+
+a = [[4.0, 1.0], [1.0, 3.0]]
+factor = linalg.cho_factor(a)
+first = linalg.cho_solve(factor, [6.0, 7.0])
+second = linalg.cho_solve(factor, [1.0, 3.0])
+assert math.isclose(first[0], 1.0)
+assert math.isclose(second[1], 1.0)
+```
+
+Fit a line using a column of ones for the intercept.
+
+```python
+import math
+from piko.science import linalg
+
+design = [[1, 0], [1, 1], [1, 2], [1, 3]]
+coef, residual, rank, singular = linalg.lstsq(design, [2, 5, 8, 11])
+assert rank == 2 and residual < 1e-20
+assert math.isclose(coef[0], 2.0) and math.isclose(coef[1], 3.0)
+```
+
+To get the two lowest modes of a chain with fixed endpoints, supply
+just the diagonal and the off-diagonal. For a small number of selected
+modes, Piko uses bisection and inverse iteration. With a fixed number
+of modes, the workspace grows linearly with the length of the chain.
+
+```python
+import math
+from piko.science import linalg
+
+n = 128
+values, modes = linalg.eigh_tridiagonal(
+    [2.0] * n, [-1.0] * (n - 1), select="i", select_range=(0, 1)
+)
+assert modes.shape == (n, 2)
+assert math.isclose(values[0], 4 * math.sin(math.pi / (2 * (n + 1))) ** 2)
+```
+
+### Sparse arrays
+
+Import `from piko.science import sparse`. The `sparray` base covers
+`coo_array` (coordinates), `csr_array` (compressed rows), `csc_array`
+(compressed columns) and `dia_array` (padded diagonals). All four support
+matrices. COO and CSR also support vectors. Use `issparse` to recognize
+these arrays. Legacy sparse matrix classes are unsupported.
+
+```python
+from piko.science import sparse
+
+# Two measurements contribute to the first cell.
+a = sparse.coo_array(([3, -1, 4], ([0, 0, 1], [0, 0, 2])), shape=(2, 3))
+assert a.nnz == 3
+b = a.tocsr()
+assert b.nnz == 2
+assert (b @ [1, 2, 3]).tolist() == [2, 12]
+assert b[:, 2].toarray().tolist() == [0, 4]
+```
+
+- Construct from a shape, dense values, another sparse array or storage
+  buffers. COO accepts `(data, coords)`. CSR and CSC also accept
+  `(data, indices, indptr)`. DIA uses `(data, offsets)` and a shape.
+- `nnz` and `size` include stored zeros and duplicates. Use
+  `count_nonzero()` for a mathematical count and `find(a)` for the
+  row, column and value vectors. `sum_duplicates()` merges entries in
+  place. `eliminate_zeros()` removes explicit zeros outside DIA storage.
+- Convert with `asformat`, `tocoo`, `tocsr`, `tocsc`, `todia` and
+  `toarray`. Conversions and transposes can share buffers. Use `copy()`
+  for independent storage. `toarray()` allocates the full dense shape.
+  `todia()` can also require substantial padding for widely spaced bands.
+- Use integer indices and basic slices on COO, CSR and CSC. Fancy indexing
+  and assignment are unsupported. Other operations include `astype`,
+  `reshape`, `transpose`, `diagonal`, `sum`, `mean`, `conjugate`,
+  `power`, `multiply`, `dot` and `@`. Put the sparse operand on the left
+  for dense products. Sparse elementwise operations require equal shapes.
+  Dense factors can broadcast to the sparse shape.
+- Construct matrices with `eye_array`, `diags_array`, `block_array`,
+  `block_diag`, `hstack`, `vstack` and `kron`. Pass `dtype=None` to
+  `diags_array` to preserve integer inputs. Choose an explicit format if
+  layout matters. For example, `kron` defaults to COO and products may
+  change formats. BSR storage is unsupported.
+
+#### Sparse linear algebra
+
+Use `sparse.linalg.is_sptriangular` and `spbandwidth` to inspect the
+storage pattern, including explicit zeros. `spsolve_triangular` solves
+lower or upper triangular systems with one or more dense right-hand
+sides. `norm` supports vector norms, the Frobenius norm and induced
+one and infinity norms. Singular value norms are unsupported.
+
+Use `spsolve` for square systems with dense or sparse right-hand sides.
+For repeated solves, `factorized` returns a callable and `splu` returns
+a `SuperLU` object exposing `solve`, `L`, `U`, `perm_r` and `perm_c`.
+The pure Python implementation uses threshold partial pivoting and
+automatic bandwidth reduction, or `permc_spec="NATURAL"` to preserve
+column order. Permutations and factor sparsity may differ from SciPy.
+External backends and their tuning options are unsupported. A singular
+system with a dense right-hand side triggers `MatrixRankWarning` and
+returns NaNs from `spsolve`. Use `inv` only if you need the inverse itself,
+which may have many more entries than the input.
+
+```python
+from piko.science import sparse
+
+a = sparse.csc_array([[0., 2.], [3., 1.]])
+factor = sparse.linalg.splu(a)
+assert factor.solve([2., 4.]).tolist() == [1., 1.]
+assert factor.solve([3., 5.], trans="T").tolist() == [2., 1.]
+```
+
+`sparse.linalg.cg` solves Hermitian positive-definite systems.
+Use `bicgstab` or restarted `gmres` for general square systems. Each
+returns a solution and a status. Zero indicates convergence, a positive
+value indicates an iteration limit or failure to converge, and a negative
+value signals a breakdown. Pass an approximate inverse as `M` for
+preconditioning. `lsqr` handles rectangular least squares, optional
+damping and a starting point. Its ten results include the solution,
+stopping code, iteration count and residual estimates. Iteration logging
+is unsupported. Iteration counts and convergence diagnostics can differ
+from SciPy because the solvers use double-precision intermediates.
+
+```python
+from piko import np
+from piko.science import sparse
+
+a = sparse.diags_array([-1., 4., -1.], offsets=[-1, 0, 1], shape=(100, 100))
+b = np.ones(100)
+x, info = sparse.linalg.cg(a, b, rtol=1e-10)
+assert info == 0
+assert max(abs(a @ x - b).tolist()) < 1e-9
+```
+
+Use `aslinearoperator` to wrap a matrix or define a `LinearOperator`
+with a shape and a matrix-vector callback. Supply `rmatvec` for the
+adjoint when using `lsqr`. Operators support `.H`, `.T`, composition
+and sums. Set `dtype` to avoid an extra callback for type inference.
+
+```python
+from piko import np
+from piko.science.sparse.linalg import LinearOperator, lsqr
+
+# Fit a constant to three measurements without storing a design matrix.
+design = LinearOperator(
+    (3, 1), lambda x: np.ones(3) * x[0],
+    rmatvec=lambda y: np.array([y.sum()]), dtype=float,
+)
+estimate, status, *_ = lsqr(design, [2., 4., 9.])
+assert status == 2
+assert abs(estimate[0] - 5) < 1e-12
+```
+
+Use `sparse.linalg.expm_multiply(A, b)` to compute `exp(A) @ b` without
+forming the matrix exponential. Pass `start`, `stop` and `num` for a time
+grid. The leading output axis indexes time. A matrix right-hand side
+gives one solution per column. For a callback operator, pass `traceA` to
+avoid estimating the trace. Piko always returns dense output and rejects
+problems that require more than a million Taylor steps.
+
+```python
+from piko.science import sparse
+
+# Exchange between two compartments conserves the total amount.
+rates = sparse.csr_array([[-2., 1.], [2., -1.]])
+amount = sparse.linalg.expm_multiply(rates, [1., 0.], 0, 5, 51)
+assert amount.shape == (51, 2)
+assert max(abs(amount.sum(axis=1) - 1).tolist()) < 1e-12
+```
+
+#### Graph algorithms
+
+Import `from piko.science.sparse import csgraph`. Use a real square
+adjacency matrix, with edge weights at `[source, destination]`. A stored
+sparse zero is a valid edge. The default `csgraph_from_dense` treats
+values within `1e-8` of zero, infinities and NaNs as missing. To represent
+zero-cost edges in dense input, choose another `null_value`. Use
+`csgraph_to_dense` to fill absent edges explicitly.
+
+- `connected_components` finds weak or strong components. The
+  `breadth_first_order` and `depth_first_order` walks return visited
+  vertices and optionally predecessors. Build trees using
+  `breadth_first_tree`, `depth_first_tree` or `reconstruct_path`.
+  Undirected tree reconstruction uses the smaller nonzero weight,
+  or infinity if neither direction has a nonzero weight.
+  `minimum_spanning_tree` builds an undirected spanning forest.
+- `shortest_path` accepts methods `"D"` (`dijkstra`), `"BF"`
+  (`bellman_ford`), `"J"` (`johnson`) and `"FW"` (`floyd_warshall`).
+  Automatic selection uses Johnson for negative weights and Dijkstra
+  otherwise. Negative cycles raise `NegativeCycleError` in algorithms
+  supporting negative weights. Dijkstra rejects negative costs. Use
+  `indices` to limit the number of source rows and `min_only=True`
+  with Dijkstra for a single nearest-source search. Unreachable
+  distances are infinite. Missing predecessors use `-9999`.
+- `reverse_cuthill_mckee` returns an ordering for reducing matrix
+  bandwidth. Vertices with equal degrees can have different orderings.
+- `laplacian` accepts incoming or outgoing degrees, normalization and
+  symmetrization. Use `form="lo"` or `form="function"` for products
+  without building a separate Laplacian matrix.
+
+```python
+from piko.science import sparse
+from piko.science.sparse import csgraph
+
+routes = sparse.csr_array(([2, 8, 3], ([0, 0, 1], [1, 2, 2])), shape=(3, 3))
+cost, previous = csgraph.dijkstra(routes, indices=0, return_predecessors=True)
+assert cost.tolist() == [0., 2., 5.]
+assert previous.tolist() == [-9999, 0, 1]
+```
+
+### Fourier transforms
+
+Import `from piko.science import fft`. Fourier transforms return Piko arrays.
+Use `norm="backward"` (default), `"forward"` or `"ortho"`. Each transform
+runs on a single worker without a precomputed plan. The input stays
+unchanged even when `overwrite_x=True`.
+
+| Functions | Behavior |
+| --- | --- |
+| `dct`, `idct`, `dst`, `idst` | Discrete cosine and sine transforms and their inverses. Types I through IV are supported. Type II is the default. DCT-I requires at least two samples. |
+| `dctn`, `idctn`, `dstn`, `idstn` | Transform across selected dimensions with `s` and `axes`. For both one- and multidimensional transforms, `orthogonalize` defaults to true when `norm="ortho"`. |
+| `fft`, `ifft`, `rfft`, `irfft` | Forward and inverse complex transforms and one-sided transforms of real signals. Pass `n` to trim or zero-pad along an integer axis. Specify the original `n` when inverting an odd-length real signal. |
+| `fft2`, `ifft2`, `rfft2`, `irfft2` | Default to the last two axes. Pass `s` and `axes` to choose lengths and dimensions. |
+| `fftn`, `ifftn`, `rfftn`, `irfftn` | Default to every axis. Real transforms store only the nonnegative frequencies of the final selected axis. |
+| `hfft`, `ihfft`, `hfft2`, `ihfft2`, `hfftn`, `ihfftn` | Transform a one-sided Hermitian signal to a real spectrum or recover its nonredundant samples. Supply the full length explicitly for odd sizes. |
+| `next_fast_len`, `prev_fast_len` | Round a target up or down to a length with small prime factors. The complex convention uses 2, 3, 5, 7 and 11. For `real=True`, only 2, 3 and 5 are used. |
+| `fftfreq`, `rfftfreq` | Frequency bins for sample spacing `d`, using the default array backend. |
+| `fftshift`, `ifftshift` | Center or restore the frequency ordering on selected axes. |
+
+```python
+from piko.science import fft
+
+spectrum = fft.rfft([1, 0, -1, 0])
+assert spectrum.tolist() == [0j, 2+0j, 0j]
+assert fft.rfftfreq(4, d=0.25).tolist() == [0, 1, 2]
+```
+
+### Image filtering
+
+Import `from piko.science import ndimage`. Filters accept arrays of any
+rank. By default the result has the input dtype and intermediate passes
+use that same precision. Integer images can lose fractions at every
+pass. Pass `output="float64"` to preserve them, or supply a Piko array
+of the appropriate shape to write into it. Rounding near integer
+boundaries may depend on the platform.
+
+| Functions | Behavior |
+| --- | --- |
+| `correlate1d`, `convolve1d`, `correlate`, `convolve` | Apply a real or complex kernel. Correlation conjugates the weights. |
+| `gaussian_filter1d`, `gaussian_filter` | Gaussian smoothing and derivatives. Supply `sigma`, optional `order` and either `truncate` or an explicit `radius`. |
+| `uniform_filter1d`, `uniform_filter` | Moving averages with one window length per selected axis or a common size. |
+| `minimum_filter1d`, `maximum_filter1d`, `minimum_filter`, `maximum_filter` | Linear-time sliding extrema for rectangular windows. Multidimensional variants also accept a Boolean `footprint`. |
+| `rank_filter`, `median_filter`, `percentile_filter` | Select a sample within a rectangular window or footprint. Even-sized medians select the higher of the two middle samples. |
+| `prewitt`, `sobel`, `laplace` | Directional edges or the sum of centered second differences. |
+| `gaussian_laplace`, `gaussian_gradient_magnitude` | Second derivatives or gradient magnitude after smoothing. Gradient magnitude smooths all dimensions before combining selected derivatives. |
+
+Choose `mode="reflect"` (default, repeats the endpoint), `"mirror"`
+(reflects about the endpoint), `"nearest"`, `"wrap"` or `"constant"`
+with `cval`. The `grid-mirror`, `grid-wrap` and `grid-constant` aliases
+are also available. One-dimensional filters take `axis`. For
+multidimensional filters that accept `axes`, supply one entry per
+selected dimension for sequence parameters. Use real inputs for
+order statistics. NaN handling in neighborhood filters is unspecified.
+
+```python
+from piko.science import ndimage
+
+pixels = [[0, 0, 0], [0, 9, 0], [0, 0, 0]]
+mean = ndimage.uniform_filter(pixels, 3, output="float64")
+assert mean[1, 1] == 1
+assert ndimage.median_filter(pixels, size=3)[1, 1] == 0
+```
+
+#### Geometric transforms
+
+`map_coordinates` takes one coordinate array per input dimension.
+`affine_transform` maps output coordinates back to input coordinates
+with a diagonal vector, a square matrix and offset, or a homogeneous
+matrix. Use `shift` for translations, `zoom` for resizing and `rotate`
+for angles in degrees. Rotation expands the output by default. Choose
+`reshape=False` to preserve the original dimensions.
+
+These functions support nearest-neighbor (`order=0`), linear
+(`order=1`) and spline interpolation through order five. Cubic
+interpolation is the default. `spline_filter` and `spline_filter1d`
+compute coefficients for reuse with `prefilter=False`. Use the same
+boundary mode for both operations. The automatic prefilter adds padding
+in `nearest` and `grid-constant` modes. `grid-wrap` is periodic, while
+`wrap` overlaps the first and last samples.
+
+#### Binary morphology
+
+Use `generate_binary_structure(rank, connectivity)` to define neighbors
+and `iterate_structure` to expand a structuring element. By default,
+each sample connects to its immediate neighbors along each axis.
+
+- `binary_dilation`, `binary_erosion`, `binary_opening` and
+  `binary_closing` support a mask, border value, origin, selected axes
+  and iteration count. An iteration count below one repeats until stable.
+  A nonconvergent cycle raises `RuntimeError`. Both values of
+  `brute_force` use the same packed representation.
+- `binary_propagation` dilates to stability. `binary_fill_holes` fills
+  background disconnected from the exterior. `binary_hit_or_miss` checks
+  foreground and background patterns together. The latter two functions
+  return `None` when writing to a supplied output array.
+
+#### Connected components and measurements
+
+`ndimage.label` assigns positive integers to connected components of
+nonzero samples. Supply a centrosymmetric structure of width three per axis
+to change connectivity. The return value is a label array and the component
+count, or just the count when writing to a supplied array. `find_objects`
+returns a list indexed by label minus one with a bounding slice tuple or
+`None` for each label. Use `value_indices` for a dictionary of coordinates
+when integer values are sparse.
+
+```python
+from piko.science import ndimage
+
+image = [[2, 0, 4], [2, 0, 0]]
+labels, count = ndimage.label(image)
+assert count == 2
+assert ndimage.sum_labels(image, labels, [1, 2]).tolist() == [4.0, 4.0]
+assert ndimage.center_of_mass(image, labels, 1) == (0.5, 0.0)
+```
+
+`sum_labels`, `mean`, `median`, `variance`, `standard_deviation`,
+`center_of_mass`, `minimum`, `maximum`, `minimum_position`,
+`maximum_position` and `extrema` accept a label array and a scalar or
+vector of labels as `index`. Without an index, all positively labeled
+pixels form one group. Without labels the entire image forms one group.
+Missing groups give NaN for the median. Tied extrema can have different
+positions from SciPy.
+
+`distance_transform_edt` computes Euclidean distance to the nearest
+zero-valued pixel. Use `sampling` for per-axis spacing and
+`return_indices=True` to obtain nearest coordinates too. To reuse storage,
+supply a float64 `distances` array matching the input and/or an int32
+`indices` array with one additional leading dimension of length
+`input.ndim`. Only newly allocated outputs are returned.
+
+### Signal processing
+
+Import `from piko.science import signal`.
+
+| Function | Supported behavior |
+| --- | --- |
+| `convolve`, `correlate` | Equal-rank, nonempty arrays with full, same or valid output. Select `method="direct"`, `"fft"` or `"auto"`. Correlation conjugates the second input. |
+| `fftconvolve`, `oaconvolve` | Convolve along selected `axes` with broadcasting on other axes. Overlap-add splits the most asymmetric axis into blocks and reuses the kernel spectrum. |
+| `convolve2d`, `correlate2d` | Matrix inputs with `fill`, `wrap` or `symm` boundaries. With even kernel lengths, `correlate2d` centers `same` output one element later than `correlate`. |
+| `choose_conv_method`, `correlation_lags` | Estimate which algorithm to use without timing it, or compute lag indices for the selected mode. |
+| `periodogram`, `welch`, `csd`, `coherence` | Spectra and coherence for real or complex inputs. Use equal-shaped paired signals. Detrend each segment with `"constant"`, `"linear"` or `False`. Use mean or median aggregation for Welch and cross spectra. |
+| `hilbert` | Analytic signal from real samples with optional padding or truncation. |
+| `find_peaks` | Local maxima in a vector. Filter by plateau size, height, threshold, distance, prominence and width. Pass `(None, None)` for a property to measure it without filtering. Equal-height distance ties favor the rightmost candidate. |
+| `peak_prominences`, `peak_widths` | Peak geometry with optional `wlen`. Reuse the prominence tuple as `prominence_data` for widths. |
+| `firwin`, `kaiserord`, `kaiser_beta`, `kaiser_atten` | Design a linear-phase FIR filter with one or more bands, or estimate Kaiser parameters for the transition width. |
+| `czt`, `CZT`, `czt_points` | Evaluate a z transform on a spiral or the unit circle and inspect its sample locations. |
+| `zoom_fft`, `ZoomFFT` | Sample an evenly spaced frequency band along one axis. The upper endpoint is excluded by default. |
+| `resample` | Fourier resampling of periodic data, with optional times, frequency window and precomputed spectrum. |
+| `upfirdn`, `resample_poly` | Filter and convert sample rates by positive integer factors. Use constant, edge, reflect, symmetric, wrap, smooth or line padding. For real data, `resample_poly` also supports mean, median, minimum and maximum padding. |
+| `butter`, `cheby1`, `cheby2`, `ellip`, `iirfilter` | Design lowpass, highpass, bandpass and bandstop filters in coefficient (`"ba"`), root (`"zpk"`) or second-order section (`"sos"`) form. Supported families are Butterworth, Chebyshev types I and II, and elliptic. |
+| `buttord`, `cheb1ord`, `cheb2ord`, `ellipord`, `iirdesign` | Select the minimum order and critical frequencies or design the filter directly. Specify the maximum passband loss and minimum stopband attenuation in dB, with `0 < gpass < gstop`. |
+| `iirnotch`, `iirpeak`, `iircomb` | Design a notch, a resonant peak or a periodic series of either. The quality factor `Q` must be positive. Comb spacing must divide the sample rate evenly. |
+| `buttap`, `cheb1ap`, `cheb2ap`, `ellipap` | Get a normalized analog prototype. Specify passband ripple `rp` for type I or stopband attenuation `rs` for type II in dB. Elliptic designs take both. |
+| `lp2lp_zpk`, `lp2hp_zpk`, `lp2bp_zpk`, `lp2bs_zpk`, `bilinear_zpk` | Transform a proper analog prototype with positive frequencies. Frequency inversion requires nonzero roots. The bilinear map takes a sample rate and applies no prewarping. |
+| `zpk2tf`, `zpk2sos`, `sos2tf`, `sos2zpk` | Convert one system at a time. Real sections require conjugate root pairs. Analog and minimal sections may have leading zeros and are unsuitable for `sosfilt`. |
+| `normalize`, `tf2zpk`, `tf2sos` | Normalize coefficient vectors, find polynomial roots or form real sections. Negligible leading numerator terms trigger `BadCoefficients`. Repeated roots are ill-conditioned, so prefer direct section design where possible. |
+| `findfreqs`, `freqs`, `freqs_zpk` | Construct logarithmic grids or evaluate analog responses in radians per second. Supply a vector of frequencies to skip automatic grid selection. |
+| `group_delay` | Digital group delay in samples. Values at numerically singular frequencies are set to zero with a warning. |
+| `freqz`, `freqz_zpk`, `freqz_sos` | Evaluate a single digital filter on a uniform grid or at specified frequencies. Return double-precision frequencies and complex responses. |
+| `lfilter`, `sosfilt` | Apply a linear filter to floating-point or complex data along one axis. Supply `zi` to receive the final state with the output. |
+| `lfilter_zi`, `sosfilt_zi` | Compute delays for a steady unit step, ready to scale by the first sample. |
+| `filtfilt`, `sosfiltfilt` | Forward and backward filtering with odd, even, constant or no padding. Only the padding method is supported. |
+| `detrend` | Constant or linear trends along one axis. Integer breakpoints split a linear fit into segments. |
+| `savgol_coeffs`, `savgol_filter` | Savitzky–Golay smoothing and derivatives. Use convolution or dot-product coefficients and interp, mirror, nearest, wrap or constant boundaries. Only the default backend is supported. |
+
+#### Designing and applying filters
+
+For digital filters, supply `fs` to express cutoff frequencies in the same
+units as the sample rate. Otherwise, 1 represents half the sample rate.
+Prefer second-order sections for higher orders. When poles have equal
+radii, the section order can differ from SciPy's. Keep the same section
+order whenever you reuse filter state. For minimum-order bandstop designs,
+Piko balances the two transition bands analytically. The returned edges
+can differ slightly from SciPy's numerical search.
+
+```python
+import math
+from piko.science import signal
+
+sos = signal.butter(4, 10, fs=100, output="sos")
+frequencies, gain = signal.freqz_sos(sos, worN=[0, 10], fs=100)
+assert math.isclose(abs(gain[0]), 1.0)
+assert math.isclose(abs(gain[1]), math.sqrt(0.5))
+```
+
+To design from a specification, pass the passband and stopband edges
+as `wp` and `ws`. Here the component at 10 Hz loses at most 1 dB and
+the component at 20 Hz loses at least 40 dB.
+
+```python
+from piko.science import signal
+
+sos = signal.iirdesign(wp=10, ws=20, gpass=1, gstop=40, fs=100, output="sos")
+_, h = signal.freqz_sos(sos, worN=[10, 20], fs=100)
+assert abs(h[0]) >= 10 ** (-1 / 20) - 1e-12
+assert abs(h[1]) <= 0.01 + 1e-12
+```
+
+For `lfilter`, replace the sample axis length with
+`max(len(a), len(b)) - 1` to get the shape of the state. For `sosfilt`, use
+two delays and add a leading dimension for the section count. Pass the
+returned state into the next call to continue a stream.
+
+```python
+from piko.science import signal
+
+b, a = [0.5], [1.0, -0.5]
+initial = signal.lfilter_zi(b, a) * 2.0
+first, state = signal.lfilter(b, a, [2.0, 4.0], zi=initial)
+second, state = signal.lfilter(b, a, [5.0, 0.0], zi=state)
+assert first.tolist() + second.tolist() == [2.0, 3.0, 4.0, 2.0]
+```
+
+#### Changing the sample rate
+
+To inspect a narrow band repeatedly, prepare a `ZoomFFT` once for the
+input length and reuse it across frames. Increasing the number of bins
+samples the same spectrum more finely. Resolving closely spaced tones
+still requires a long enough observation.
+
+```python
+from piko.science import signal
+
+band = signal.ZoomFFT(128, [40, 60], 81, fs=256, endpoint=True)
+bins = band([1.0] + [0.0] * 127)
+assert bins.shape == band.points().shape == (81,)
+```
+
+Use `resample` to specify an exact output length for periodic samples.
+For nonperiodic data use `resample_poly` with a ratio of sample rates. Its
+default lowpass filter uses a Kaiser window. Pass a coefficient vector as
+`window` to supply a filter at the intermediate sampling rate.
+
+```python
+from piko.science import signal
+
+samples = [1.0, 0.0, -1.0, 0.0] * 100
+slower = signal.resample_poly(samples, up=3, down=4)
+assert slower.shape == (300,)
+periodic, times = signal.resample(samples, 200, t=[0.0, 0.25])
+assert times[1] == 0.5
+```
+
+#### Windows and spectra
+
+`signal.get_window(name, length)` defaults to periodic windows for Fourier
+analysis. Individual functions in `signal.windows` default to symmetric
+windows. Use `fftbins=False` or `sym=False` to change those defaults.
+Named windows include `boxcar`, `hann`, `hamming`, `blackman`,
+`blackmanharris`, `flattop`, `nuttall`, `bartlett`, `triang`, `cosine`,
+`tukey`, `gaussian` and `kaiser`. Supply shape parameters in a tuple,
+for example `("kaiser", 8.0)`. Use `windows.general_cosine` for custom
+coefficients.
+
+```python
+from piko import np
+from piko.science import signal
+
+samples = [1, 0, -1, 0] * 64
+frequencies, power = signal.welch(samples, fs=100, nperseg=64)
+assert frequencies[np.argmax(power)] == 25
+```
+
+Use `signal.stft` to retain one complex spectrum per frame. The frequency
+axis replaces the input sample axis and the new time axis comes last.
+`signal.istft` uses weighted overlap-add. Pass the original window,
+segment length, overlap, FFT length and scaling for reconstruction.
+Use `check_NOLA` to check that the squared windows cover every sample
+and `check_COLA` to check for a constant window sum.
+
+```python
+from piko import np
+from piko.science import signal
+
+x = np.arange(1000)
+assert signal.check_NOLA("hann", 128, 64)
+freq, time, frames = signal.stft(x, fs=8000, nperseg=128)
+_, restored = signal.istft(frames, fs=8000, nperseg=128)
+assert max(abs(a - b) for a, b in zip(restored[:1000], x)) < 1e-10
+```
+
+By default, the transform pads the end to complete the last frame.
+For complex input use two-sided spectra and `input_onesided=False` on
+inversion. For multidimensional outputs, the time vector returned by
+`istft` follows the first output dimension, as in SciPy. Use
+`signal.spectrogram` for complete frames only. Its modes include `psd`,
+`complex`, `magnitude`, `angle` and `phase`. These functions require
+nonempty sample axes and consistent spectrum sizes.
+
+### Interpolation
+
+Import `from piko.science import interpolate`. Univariate interpolators accept an
+integer axis and return a callable. Evaluating it replaces that axis with
+the shape of the query points. Use at least two distinct, finite knots.
+Interpolating cubic splines require strictly increasing sites and finite samples.
+`PPoly`, `CubicSpline`, `CubicHermiteSpline` and `interp1d` also accept
+complex samples. Coordinates must be real.
+
+| Constructor | Supported behavior |
+| --- | --- |
+| `interp1d` | Linear, nearest, nearest-up, previous, next, zero, slinear and cubic. Sorts knots by default. Choose a broadcastable fill, a pair of fills for the lower and upper sides, or `"extrapolate"`. The default axis is the last. |
+| `CubicSpline` | Not-a-knot, natural, clamped or periodic boundaries. For separate ends, pass a pair of boundary names or `(order, values)` entries specifying a first or second derivative. Periodic fits require matching endpoints and default to periodic extrapolation. |
+| `BarycentricInterpolator`, `barycentric_interpolate` | Polynomial interpolation at distinct real nodes. Reuse weights with `set_yi` or `wi`, and request derivatives with `derivative` or `derivatives`. The optional random seed is an integer. |
+| `Akima1DInterpolator` | Local cubic interpolation with `method="akima"` or `"makima"`. Defaults to no extrapolation. |
+| `CubicHermiteSpline` | Provide values and first derivatives at each knot. |
+| `PchipInterpolator` | Shape-preserving cubic interpolation with computed slopes. |
+| `PPoly` | Construct directly from local coefficients in descending degree order. |
+
+Splines and `PPoly` default to axis zero. Evaluate derivatives with
+`spline(x, nu=1)`, construct new polynomials with `derivative()` and
+`antiderivative()`, or compute a definite integral with `integrate(a, b)`.
+Choose `extrapolate=False` to return NaN outside the domain or
+`extrapolate="periodic"` to wrap queries into the original interval.
+
+```python
+from piko.science.interpolate import CubicSpline
+
+curve = CubicSpline([0, 1, 2, 3], [0, 1, 8, 27])
+assert curve([0.5, 1.5]).tolist() == [0.125, 3.375]
+assert curve.integrate(0, 3).item() == 20.25
+```
+
+#### B-splines
+
+`BSpline(t, c, k)` uses nondecreasing knots, coefficients and degree
+`k`. The base interval is `[t[k], t[-k-1]]`. Use `basis_element` for one
+basis function and `design_matrix` for a CSR array with `k+1` stored
+weights per query. `insert_knot` refines a nonperiodic spline. Evaluation,
+differentiation, integration and periodic extrapolation are supported.
+
+- `make_interp_spline` accepts explicit knots or constructs them using
+  the degree and boundary constraints. Select not-a-knot, clamped,
+  natural or periodic endpoints, or supply endpoint derivatives.
+  Periodic construction generates its own knots and preserves complex
+  coefficients. Some versions of SciPy discard the imaginary part there.
+- `make_lsq_spline` fits fixed knots with weighted banded QR. Each
+  residual is multiplied by its weight before squaring.
+  `method="norm-eq"` uses banded normal equations.
+- `make_smoothing_spline` fits a natural cubic to five or more real
+  observations. Each positive weight multiplies the squared residual.
+  Set `lam=0` for interpolation, increase it to smooth the curve, or
+  omit it for generalized cross-validation. Automatic selection can
+  differ from SciPy, especially for tightly spaced samples where Piko
+  searches on a logarithmic scale.
+
+```python
+from piko.science.interpolate import BSpline, make_interp_spline
+
+curve = make_interp_spline([0, 1, 2, 3], [0, 1, 8, 27])
+weights = BSpline.design_matrix([0.5, 1.5], curve.t, curve.k)
+assert weights.shape == (2, 4)
+assert abs((weights @ curve.c)[1] - 3.375) < 1e-12
+```
+
+#### Multidimensional interpolation
+
+Use `RegularGridInterpolator(points, values)` for repeated queries on a
+rectilinear grid, or `interpn(points, values, xi)` for a single call.
+Each coordinate vector must be strictly ascending or descending. Leading
+dimensions of `values` match the grids. Trailing dimensions allow multiple
+values per point. Choose `method="linear"` (default) or `"nearest"`.
+Integer samples are promoted to floating point, including on descending grids.
+Queries outside the grid raise by default. With `bounds_error=False`,
+the default fill is NaN. Set `fill_value=None` to extrapolate.
+
+Use `NearestNDInterpolator(x, y)` for scattered observations with at least
+two coordinates. Set `rescale=True` to scale each dimension to unit range.
+Pass `tree_options` at construction and search options such as
+`distance_upper_bound` at evaluation. Missing neighbors yield NaN.
+Both grid and scattered interpolators accept real coordinates on the last
+axis or as a tuple of broadcastable arrays, and real or complex samples.
+
+```python
+from piko.science.interpolate import RegularGridInterpolator
+
+surface = RegularGridInterpolator(([0, 1], [0, 2]), [[0, 2], [4, 6]])
+assert surface([[0.5, 1], [1, 2]]).tolist() == [3.0, 6.0]
+```
+
+### Numerical integration
+
+Import `from piko.science import integrate`. For sampled data the last axis
+is the default. Provide scalar spacing `dx`, a vector of coordinates `x` or
+coordinates matching the shape of the data.
+
+| Function | Supported behavior |
+| --- | --- |
+| `trapezoid`, `cumulative_trapezoid` | Integrate in the supplied order. For cumulative results, set `initial=0` to preserve the input shape. |
+| `simpson`, `cumulative_simpson` | Integrate quadratic segments, using trapezoids for two samples. Use distinct coordinates for Simpson integration and strictly increasing coordinates for its cumulative form. The cumulative form accepts a scalar initial value. |
+| `romb` | Romberg extrapolation for an equally spaced grid of `2**k + 1` samples. Table printing is unsupported. |
+| `fixed_quad` | Fixed-order Gauss-Legendre quadrature on a finite interval. The callback receives a Piko array and its last output dimension must match the order. |
+| `quad` | Adaptive scalar integration on finite or infinite intervals, with optional interior breakpoints on finite intervals. Set `complex_func=True` to integrate real and imaginary parts separately. Weighted integrals are unsupported. |
+| `quad_vec` | Integrate a fixed-shape real or complex array with shared sample points. Use `norm="2"`, `norm="max"` or a norm callback. Supports serial `gk15`, `gk21` and finite-interval `trapezoid` rules. |
+| `dblquad`, `tplquad`, `nquad` | Nested real integrals with fixed or variable bounds. Put the innermost variable first in the integrand and in `nquad` ranges and options. |
+
+`quad` returns the integral and an estimated absolute error. It uses a
+21-point Gauss-Kronrod rule on finite intervals and a 15-point rule for
+infinite bounds. It subdivides the interval with the largest estimated
+error and can extrapolate near algebraic endpoint singularities. Error
+estimates and evaluation counts can differ from SciPy’s. Narrow features
+can fall between all the samples. Pass their boundaries in `points`.
+
+By default `quad` emits `IntegrationWarning` if it exhausts the subdivision
+limit. With `full_output=True` it returns a diagnostics dictionary and
+appends a message on failure. For complex integrands the dictionary
+contains separate `real` and `imag` tuples. For `nquad` the diagnostics
+report the number of calls to the innermost function.
+
+```python
+import math
+from piko.science import integrate
+
+area, error = integrate.quad(math.sin, 0, math.pi)
+assert abs(area - 2) <= error
+
+# Area below y = x² over the unit interval.
+area, error = integrate.dblquad(lambda y, x: 1., 0, 1, 0, lambda x: x*x)
+assert abs(area - 1/3) <= error
+assert integrate.cumulative_trapezoid([0, 2, 4], initial=0).tolist() == [0, 1, 4]
+```
+
+For multiple related integrals, return one array from the callback.
+With `quad_vec`, `cache_size` limits the bytes used to retain subinterval
+values. Evicted values appear as NaNs in `info.integrals` and are
+recomputed when a subinterval needs further refinement.
+
+```python
+from piko import np
+from piko.science import integrate
+
+orders = np.arange(1, 5)
+values, error, info = integrate.quad_vec(
+    lambda x: x ** orders, 0, 1, full_output=True
+)
+assert info.success
+assert max(abs(values - 1 / (orders + 1)).tolist()) < 1e-12
+```
+
+#### Initial-value problems
+
+`solve_ivp(fun, t_span, y0)` integrates a first-order system with the
+adaptive `"RK45"` or `"RK23"` method. The derivative `fun(t, y)` receives
+a time and a Piko array. Return a vector of the same length. With
+`vectorized=True`, preserve the extra column dimension. Complex systems
+need complex initial values. Choose `rtol`, `atol`, `max_step` and
+`first_step` to control accuracy and step sizes. Implicit methods and
+Jacobian options are unsupported.
+
+Pass an ordered `t_eval` vector for specific output times or set
+`dense_output=True` to retain a callable interpolant as `result.sol`.
+The columns of `result.y` correspond to `result.t`. Inspect
+`result.success` and `result.message` before using a partial trajectory.
+For manual stepping, use `RK23` or `RK45` with `step()` and
+`dense_output()`.
+
+An event is a scalar function of time and state. Set its `direction`
+attribute to +1 or −1 to select a crossing direction. Set `terminal`
+to true or a positive occurrence count to stop. A single step can miss
+multiple crossings of the same event. Limit `max_step` when needed.
+
+```python
+import math
+from piko.science import integrate
+
+def half(t, y):
+    return y[0] - 0.5
+
+half.terminal = True
+result = integrate.solve_ivp(
+    lambda t, y: -y, (0, 3), [1.0], events=half, rtol=1e-8, atol=1e-10
+)
+assert result.success and result.status == 1
+assert math.isclose(result.t_events[0][0], math.log(2), abs_tol=1e-7)
+```
+
+### Clustering
+
+Use `from piko.science.cluster import hierarchy, vq` for agglomerative
+clustering and vector quantization. Supply finite observations, one per row.
+
+```python
+from piko.science.cluster import hierarchy, vq
+
+points = [[0., 0.], [1., 0.], [10., 0.], [12., 0.]]
+tree = hierarchy.ward(points)
+groups = hierarchy.fcluster(tree, 2, criterion="maxclust")
+assert hierarchy.is_isomorphic(groups, [0, 0, 1, 1])
+
+centers, labels = vq.kmeans2(points, [[0., 0.], [10., 0.]])
+assert centers.tolist() == [[0.5, 0.0], [11.0, 0.0]]
+codes, distances = vq.vq([[11.5, 0.0]], centers)
+assert codes.tolist() == [1] and distances.tolist() == [0.5]
+```
+
+The following functions belong to `hierarchy`. A linkage matrix has one
+Float64 row per merge, containing the two child IDs, merge distance and
+number of leaves. For `n` observations the merge at row `i` has ID `n + i`.
+The original leaves have IDs from 0 to `n - 1`.
+
+| Function | Supported behavior |
+| --- | --- |
+| `linkage` | Cluster a matrix of observations or a condensed vector from `spatial.distance.pdist`. A square matrix is treated as observations. Suspicious distance matrices emit `ClusterWarning`. |
+| `single`, `complete`, `average`, `weighted`, `ward`, `median`, `centroid` | Direct calls for the seven linkage methods. Ward, median and centroid need Euclidean distances. |
+| `to_tree`, `ClusterNode`, `leaves_list` | Traverse nodes or return observation IDs in tree order. Use `to_tree(Z, rd=True)` for the root and all nodes. |
+| `cophenet`, `maxdists` | Pairwise merge heights with optional correlation to the input distances, or the largest height in each subtree. |
+| `inconsistent`, `maxRstat`, `maxinconsts` | Inconsistency statistics to a chosen depth and subtree maxima. Singleton height samples have zero spread. |
+| `is_valid_linkage`, `is_valid_im`, `is_monotonic`, `num_obs_linkage`, `correspond` | Validate linkage or inconsistency data, check height order, and count or compare observations. Linkage validation checks leaf counts as well as indices. |
+| `to_mlab_linkage`, `from_mlab_linkage` | Convert between SciPy and three-column MATLAB linkage formats. |
+| `fcluster`, `fclusterdata` | Flat labels from a tree or observations. Supports distance, inconsistent and maxclust. With a tree, also supports monotone criteria and maxclust_monocrit. |
+| `cut_tree`, `leaders`, `is_isomorphic` | Return columns of labels for requested cluster counts or heights, find roots of flat clusters, or compare partitions independently of label numbers. Height cuts require monotonicity. |
+| `optimal_leaf_ordering` | Orient branches to minimize total adjacent distance without changing cluster membership. Also available as `linkage(..., optimal_ordering=True)`. |
+| `DisjointSet` | Incrementally merge sets of hashable elements, test connectivity and enumerate subsets. |
+
+Single linkage on Euclidean observations uses linear auxiliary space.
+The other methods use quadratic storage. Centroid, median and optimal
+ordering can take cubic time. Ties can change leaf order and label
+numbers. Compare flat assignments with `is_isomorphic`.
+
+In `vq`, `whiten` divides by feature standard deviations and leaves
+constant features unchanged. `vq.vq` returns the nearest code and
+Euclidean distance for each observation. `kmeans` returns centers
+and mean distance, dropping empty clusters. `kmeans2` returns centers
+and labels after a fixed number of updates. Initialize it with a
+matrix of centers, random observations (`points`), a Gaussian sample
+(`random`) or k-means++ (`++`). Empty clusters retain their old
+centers with a warning or raise `ClusterError` with `missing="raise"`.
+A seed reproduces Piko’s random stream. Supply explicit centers to
+compare against other implementations.
+
+### Spatial distances
+
+Import `from piko.science.spatial import distance`. Supply a vector to each
+argument of a scalar metric, or matrices with one observation per row for
+pairwise calculations. Use real inputs and nonnegative feature weights.
+
+| Function | Supported behavior |
+| --- | --- |
+| `pdist(X)` | Compute distances for row pairs with the first index smaller than the second. The output has `n * (n - 1) // 2` elements. |
+| `cdist(XA, XB)` | Compute a rectangular distance matrix between two sets of observations. |
+| `directed_hausdorff(u, v)` | Maximum nearest-neighbor distance from rows of `u` to rows of `v`, with both indices. Accepts an integer seed or Piko generator. Tied indices can differ from SciPy. |
+| `is_valid_dm`, `is_valid_y`, `num_obs_dm`, `num_obs_y` | Check the structure or recover the observation count of a distance matrix or condensed vector. |
+| `squareform(X)` | Convert between the condensed and symmetric representations. The default checks require symmetry and a zero diagonal. |
+
+Pass a callable or the name of a scalar metric to `pdist` or `cdist`. Both
+accept an optional contiguous Float64 output array. Supported metrics are
+`euclidean`, `sqeuclidean`, `minkowski`, `cityblock`, `chebyshev`, `cosine`,
+`correlation`, `canberra`, `braycurtis`, `hamming` and `jaccard`, plus the following.
+
+- `dice`, `rogerstanimoto`, `russellrao`, `sokalsneath` and `yule` take Boolean observations. Unweighted comparisons pack each row once.
+- `seuclidean` uses positive feature variances `V` and `mahalanobis` uses a positive definite inverse covariance `VI`. Omit these parameters in pairwise calls to estimate them from the combined observations. Mahalanobis estimation requires full column rank after centering.
+- `jensenshannon` normalizes nonnegative distributions with positive totals. Its standalone form also accepts `base`, `axis` and `keepdims`.
+
+```python
+from piko.science.spatial import distance
+
+pairs = distance.pdist([[0, 0], [3, 0], [3, 4]])
+assert pairs.tolist() == [3.0, 5.0, 4.0]
+assert distance.squareform(pairs)[0, 2] == 5.0
+```
+
+### Rotations and rigid transforms
+
+Use `piko.science.spatial.transform` for three-dimensional orientations and
+poses. A single rotation and a length-one batch have different shapes.
+Leading dimensions broadcast, with vector coordinates on the last axis.
+Composition `a * b` applies `b` first. Use `apply` to move points and `inv`
+to reverse a transformation. Constructors take a snapshot even with
+`copy=False`.
+
+| Class | Supported operations |
+| --- | --- |
+| `Rotation` | Convert between quaternions (scalar last by default), rotation vectors, matrices, modified Rodrigues parameters, Euler angles and Davenport angles. Use `magnitude`, `approx_equal`, powers, `mean`, `align_vectors`, `create_group` and `reduce`. |
+| `RigidTransform` | Build from a rotation, translation, both components, homogeneous matrix, exponential coordinates or dual quaternion. Convert back with `as_components`, `as_matrix`, `as_exp_coords` or `as_dual_quat`. Supports powers and `mean`. |
+| `Slerp` | Interpolate along shortest arcs at constant angular speed within each interval. Queries must lie between the first and last keyframes. |
+| `RotationSpline` | Fit cubic rotation vectors with a block tridiagonal solve. Evaluate orientations, body angular rates (`order=1`) or accelerations (`order=2`). The first and last polynomials extrapolate. Large changes over uneven intervals can leave acceleration discontinuities after the ten iteration limit. |
+
+Angles default to radians. Lowercase Euler sequences use fixed axes and
+uppercase sequences use moving axes. At gimbal lock, the reported angles
+are one of multiple equivalent representations. Quaternion signs and
+ties in symmetry reduction can differ from SciPy. Both transform types
+support `identity`, indexing and `concatenate`. `Rotation.random` uses Piko's
+random number generator.
+
+```python
+from math import isclose, pi
+from piko.science.spatial.transform import Rotation, RigidTransform, RotationSpline
+
+turns = Rotation.from_euler("z", [[0], [45], [90]], degrees=True)
+path = RotationSpline([0, 1, 2], turns)
+assert isclose(path(0.5, order=1)[2], pi / 4)
+pose = RigidTransform.from_components([1, 0, 0], path(2))
+point = pose.apply([1, 0, 0])
+assert isclose(point[0], 1) and isclose(point[1], 1)
+```
+
+### Nearest neighbors
+
+Use `spatial.KDTree` to index finite real coordinates, one point per row.
+The tree stores a snapshot even when `copy_data=False`. Build a new tree
+after changing the coordinates. Choose `leafsize`, `compact_nodes` and
+`balanced_tree` at construction. Queries accept a Minkowski order `p` from 1 through infinity.
+Use `boxsize` to give a periodic length per dimension or a scalar for all
+dimensions. Store points in [0, length) on periodic axes. A zero length
+keeps an axis nonperiodic. Query points wrap automatically. Two-tree
+operations require matching boxes. Only single-worker searches are supported.
+
+| Method | Result |
+| --- | --- |
+| `query(x, k=1)` | Distances and row indices, ordered by distance then index. Pass a sequence of one-based ranks to select neighbors. Missing neighbors have distance infinity and index `tree.n`. |
+| `query_ball_point(x, r)` | Indices within a nonnegative radius, or counts with `return_length=True`. A batch returns a Piko array. Radii broadcast across query points. |
+| `query_ball_tree(other, r)` | One list of indices in the other tree for each point in this tree. |
+| `query_pairs(r)` | Unordered pairs within the radius, each with its smaller index first. Use `output_type="ndarray"` to get an array instead of a set. |
+| `count_neighbors(other, r)` | Ordered pair counts for a scalar radius or a vector of radii. Supply weights for each tree. Use `cumulative=False` for separate bins with nondecreasing right edges. |
+
+The default `eps=0` requests exact searches. Positive `eps` permits approximate
+neighbors or radius matches. Equal-distance ties can differ from SciPy.
+
+```python
+from piko.science import spatial
+
+tree = spatial.KDTree([[0, 0], [3, 4], [3, 6]])
+distance, index = tree.query([3, 5.5])
+assert (distance, index) == (0.5, 2)
+assert tree.query_pairs(2) == {(1, 2)}
+```
+
+### Multivariable minimization
+
+`optimize.minimize(fun, x0)` passes a Piko vector to a scalar objective.
+Supply positional arguments via `args`. Inspect `success`, `message`,
+`x`, `fun` and `nfev` on the returned `OptimizeResult`.
+
+| Method | When to use it | Selected options |
+| --- | --- | --- |
+| `"BFGS"` | Smooth unconstrained functions. The default without bounds. | `gtol`, `xrtol`, `hess_inv0`, `c1`, `c2` |
+| `"CG"` | Nonlinear conjugate gradients without storing a dense inverse Hessian. | `gtol`, `norm`, `c1`, `c2` |
+| `"L-BFGS-B"` | Smooth functions with optional box constraints. The default with bounds. | `gtol`, `ftol`, `maxcor`, `maxfun`, `maxls` |
+| `"Powell"` | Derivative-free direction search with optional bounds. | `xtol`, `ftol`, `maxfev`, `direc` |
+| `"Newton-CG"` | Truncated Newton iteration with a line search. | `xtol`, `eps`, `c1`, `c2` |
+| `"trust-ncg"` | Trust region with conjugate gradient steps. Supports matrix-free products. | `gtol`, `eta`, `initial_trust_radius`, `max_trust_radius` |
+| `"dogleg"` | Trust region with a positive-definite dense Hessian. | Same trust-region options |
+| `"trust-exact"` | Dense trust-region solve by symmetric eigendecomposition, including negative curvature. | Same trust-region options |
+| `"Nelder-Mead"` | Derivative-free simplex search with optional box constraints. | `xatol`, `fatol`, `maxfev`, `initial_simplex`, `adaptive` |
+
+Pass one `(lower, upper)` pair per variable in `bounds`. Use `None`
+for an open end. BFGS, CG and L-BFGS-B accept a callable `jac`, `jac=True`
+for an objective returning `(value, gradient)`, or finite differences
+with `"2-point"` and `"3-point"`. To apply an L-BFGS-B inverse Hessian
+approximation, use `result.hess_inv @ vector`. The
+`LbfgsInvHessProduct` operator stores recent corrections and provides
+`matvec`, `matmat`, `dot` and `todense` methods.
+
+Newton-CG and the three trust-region methods require a callable
+`jac` or `jac=True`. Pass a symmetric real matrix via `hess(x, *args)`.
+Newton-CG and trust-ncg also accept `hessp(x, p, *args)` to compute
+a Hessian-vector product in place of forming a matrix. Newton-CG can
+estimate products from the gradient if both are omitted. These four
+methods support unconstrained problems only.
+
+Powell clips an infeasible starting point to the bounds. After a search
+along rotated directions stalls at a boundary, it rechecks the coordinate
+directions before accepting convergence.
+
+All methods accept `tol`, `options={"maxiter": ...}` and `callback(x)`.
+A callback with a single parameter named `intermediate_result` receives
+the current point and objective as a result object. Raise `StopIteration`
+to stop. General constraints, parallel workers and
+verbose output are unsupported. Iterates, function counts and termination
+diagnostics can differ from SciPy, especially near floating-point limits.
+
+```python
+from piko.science import optimize
+
+fit = optimize.minimize(
+    optimize.rosen, [-1.2, 1.0], jac=optimize.rosen_der, method="BFGS"
+)
+assert fit.success and fit.fun < 1e-10
+```
+
+`rosen` and `rosen_der` evaluate the Rosenbrock function and its gradient
+along the first axis. Use `rosen_hess` for the matrix or
+`rosen_hess_prod` for a linear-time matrix-vector product. Use at least
+two variables for derivatives. `approx_fprime` estimates a gradient or
+Jacobian by forward differences. `check_grad` checks all coordinate
+directions. `line_search` searches along a descent direction for a step
+satisfying the strong Wolfe conditions.
+
+### Constrained linear least squares
+
+`optimize.nnls(A, b)` fits nonnegative coefficients and returns
+`(coefficients, residual_norm)`. For general box constraints,
+`optimize.lsq_linear(A, b, bounds=(lower, upper))` accepts scalar or
+per-variable limits. Both functions require finite real data, a dense
+matrix and a single target vector. `nnls` also accepts a target column.
+
+`lsq_linear` supports the default reflective method and the active-set
+method `"bvls"`. The result includes `x`, `fun` (the residuals), `cost`
+(half the squared residual norm), `active_mask`, `unbounded_sol`,
+`optimality`, `nit`, `status`, `message` and `success`. Only the dense
+`"exact"` solver is available. Iteration counts, diagnostics and the
+choice among equally good fits can differ from SciPy.
+
+```python
+from piko.science import optimize
+
+x, error = optimize.nnls([[1, 0], [0, 1]], [3, -2])
+assert x.tolist() == [3.0, 0.0] and error == 2.0
+fit = optimize.lsq_linear([[1, 0], [0, 1]], [3, -2], (0, 2), method="bvls")
+assert fit.success and fit.x.tolist() == [2.0, 0.0]
+```
+
+### Nonlinear least squares
+
+`optimize.least_squares(fun, x0)` minimizes a sum of residual losses.
+The callback receives a real Piko vector and returns a scalar or vector of
+residuals. Supply a dense Jacobian callback or select `"2-point"` or
+`"3-point"` finite differences. Bounds are a pair of lower and upper
+limits, scalar or per parameter. Inspect `success`, `message`, `x`, `cost`,
+`fun`, `jac`, `grad`, `optimality`, `active_mask`, `nfev` and `njev` on
+the returned `OptimizeResult`.
+
+- `method="trf"` supports bounds, variable scaling and the linear, soft L1,
+  Huber, Cauchy and arctangent losses. Pass `callback(x)` to observe
+  accepted steps. Raising `StopIteration` stops the fit.
+- `method="lm"` uses damped least squares for unconstrained problems with
+  linear loss and at least as many residuals as variables.
+  A pivoted QR factorization gives the full step when possible.
+  Damping uses a singular value decomposition of the smaller triangular
+  factor.
+- Iterates, stopping criteria,
+  function counts and diagnostics can differ from SciPy's. Sparse solvers,
+  complex-step differentiation, parallel workers and verbose logs are
+  unsupported.
+
+`optimize.curve_fit(f, xdata, ydata)` returns fitted parameters and a
+covariance estimate for a real model `f(x, *parameters)`. Use a response
+vector matching the last dimension of the predictors. Supply `p0` for
+a model with a variable argument count. Provide a positive standard
+deviation, a vector of standard deviations or a positive-definite
+covariance matrix as `sigma`. A scalar standard deviation also works with
+an analytic Jacobian. Use `absolute_sigma=True` to skip residual scaling.
+Use `nan_policy="omit"` to drop incomplete observations. With
+`full_output=True`, the result also contains diagnostics, a message and
+a termination code. `OptimizeWarning` indicates an unavailable covariance
+estimate.
+
+```python
+import math
+from piko.science import optimize
+
+def line(x, slope, intercept):
+    return slope * x + intercept
+
+params, covariance = optimize.curve_fit(line, [0, 1, 2, 3], [2, 5, 8, 11])
+assert math.isclose(params[0], 3.0) and math.isclose(params[1], 2.0)
+assert covariance.shape == (2, 2)
+```
+
+### Linear assignment
+
+`optimize.linear_sum_assignment(cost_matrix, maximize=False)` returns
+sorted row indices and corresponding column indices. Each index can
+appear at most once. Rectangular inputs match the smaller side.
+Use positive infinity to prohibit a pairing when minimizing or negative
+infinity when maximizing. Infeasible problems raise `ValueError`.
+Tied solutions may select different pairs with the same total cost.
+
+```python
+from piko.science import optimize
+
+rows, cols = optimize.linear_sum_assignment([[4, 1, 3], [2, 0, 5]])
+assert rows.tolist() == [0, 1]
+assert cols.tolist() == [1, 0]
+```
+
+### Systems of equations
+
+Use `optimize.root(fun, x0)` for a square system. The default `"hybr"`
+method alternates scaled dogleg steps and rank-one updates to a QR
+factorization. Provide `jac` as a callable, return both residual and
+Jacobian with `jac=True`, or let the solver use forward differences.
+For a banded Jacobian, supply `options={"band": (lower, upper)}` to
+perturb disjoint columns together. Storage and factorization remain dense.
+Set `diag` to positive variable scales or leave it out for automatic
+scaling and a safeguard against large changes along flat directions.
+
+`optimize.fsolve` exposes the hybrid method with a separate `fprime`
+callback. It returns the solution vector. With `full_output=True`,
+it also returns a diagnostics dictionary, termination code and message.
+Code 1 indicates convergence.
+
+Use `optimize.root(..., method="lm")` or `optimize.leastsq` for a
+least-squares solution with at least as many equations as unknowns.
+`leastsq` returns the fitted vector and termination code (1–4 indicate
+success). With `full_output=True`, it returns the vector, unscaled
+parameter covariance or `None`, diagnostics, message and code.
+A successful least-squares fit can have a nonzero residual.
+
+All three interfaces accept extra positional arguments in `args`.
+The evaluation budget includes numerical Jacobian probes. Diagnostics
+may lack QR data when the budget expires during differentiation.
+These methods do not support iteration callbacks. Check the residuals
+and termination status before using an estimate.
+
+```python
+from piko.science import optimize
+
+def equations(x):
+    return [x[0] + x[1] - 3, x[0] * x[1] - 2]
+
+solution = optimize.root(equations, [0.5, 2.5])
+assert solution.success
+assert max(map(abs, solution.fun)) < 1e-8
+```
+
+### Scalar optimization
+
+Import `from piko.science import optimize`. Solvers operate on real scalar
+functions. Supply additional positional arguments in `args`.
+
+- `bisect`, `brentq` and `ridder` require a sign-changing bracket or an endpoint root.
+- `newton` uses secant iteration without derivatives, Newton iteration with a
+  first derivative, and Halley iteration with both derivatives. Pass callable
+  derivatives. Set `full_output=True` to return the root and a `RootResults`
+  object from these four functions.
+- `root_scalar` returns `RootResults` directly. Select `bisect`, `brentq`,
+  `ridder`, `secant`, `newton` or `halley`. A single starting point defaults to
+  Newton iteration with a numerical derivative. A callback can return
+  derivatives alongside the value with `fprime=True` or `fprime2=True`.
+  Solver-specific options are unsupported.
+- `minimize_scalar` defaults to bounded search with finite `bounds` and
+  Brent’s method otherwise. It also supports `method="golden"`. Options
+  include `maxiter` and `xatol` for bounded search or `xtol` otherwise.
+  Inspect `success`, `x` and `fun` on the returned `OptimizeResult`.
+- `bracket` expands two initial points to find a downhill bracket.
+  `brent`, `golden` and `fminbound` return the minimizer by default or
+  include function values and solver diagnostics with `full_output=True`.
+
+```python
+from piko.science import optimize
+
+result = optimize.root_scalar(lambda x: x * x - 2, bracket=(1, 2))
+assert result.converged
+assert abs(result.root**2 - 2) < 1e-10
+```
+
 ## DataFrame
 
 ### `DataFrame(data=None, schema=None, *, schema_overrides=None, orient=None)`
@@ -1702,3 +3087,8 @@ you supply a name.
 
 Grouped `sum()` requires numeric, Boolean, or Null non-key columns. Grouped `head()`
 and `tail()` keep up to `n` rows from each group in group order, with the grouping keys first.
+
+---
+
+NumPy is a trademark of NumFOCUS. SciPy is a trademark of Enthought, Inc.
+Piko is an independent project.

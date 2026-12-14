@@ -12,7 +12,7 @@ DIST = Path(sys.argv[1]).resolve()
 VERSION = tomllib.loads(Path("piko/pyproject.toml").read_text())["project"][
     "version"
 ]
-PACKAGES = ("piko-piko", "piko-np", "piko-parquet")
+PACKAGES = ("piko-piko", "piko-np", "piko-parquet", "piko-science")
 
 
 def release_notes():
@@ -60,6 +60,8 @@ def check_install(*packages):
                 "--python",
                 python,
                 "--no-index",
+                # Local rebuilds can reuse a version and filename.
+                "--no-cache",
                 "--find-links",
                 DIST,
                 "--only-binary",
@@ -86,7 +88,26 @@ expected, *packages = sys.argv[1:]
 assert version("piko-piko") == expected
 frame = pk.DataFrame({"n": [2, 3]})
 assert frame.rows() == [(2,), (3,)]
-for module in ("np", "parquet"):
+if "piko-science" in packages:
+    import piko.science as science
+    from piko.science import signal
+    assert "stats" in dir(science)
+    assert "piko.science.stats" not in sys.modules
+    for name in science.__all__:
+        module = getattr(science, name)
+        for key in module.__all__:
+            getattr(module, key)
+    from piko.science import linalg, ndimage, sparse, stats
+    x, info = sparse.linalg.cg(sparse.eye_array(2), [2., 3.])
+    assert info == 0 and x.tolist() == [2., 3.]
+    assert ndimage.label([[1, 0], [0, 1]])[1] == 2
+    assert find_spec("scipy") is None
+    assert find_spec("numpy") is None
+    assert linalg.solve([[2, 0], [0, 3]], [4, 9]).tolist() == [2.0, 3.0]
+    assert stats.rankdata(frame["n"]).tolist() == [1, 2]
+    assert signal.find_peaks([0, 1, 0])[0].tolist() == [1]
+    packages.append("piko-np")
+for module in ("np", "parquet", "science"):
     present = f"piko-{module}" in packages
     assert (find_spec(f"piko.{module}") is not None) == present
     if present:
@@ -104,5 +125,5 @@ if __name__ == "__main__":
     check_files()
     for package in PACKAGES:
         check_install(package)
-    check_install("piko-np", "piko-parquet")
+    check_install("piko-np", "piko-parquet", "piko-science")
     (DIST / "notes.md").write_text(notes + "\n")

@@ -7,6 +7,7 @@ dev = [
     "pytest",
     "rich>=15.0.0",
     "ruff",
+    "scipy>=1.18.1",
 ]
 
 [tool.ruff]
@@ -18,4 +19,4 @@ quote-style = "double"
 docstring-code-format = true
 
 [tool.uv.workspace]
-members = ["piko", "piko-np", "piko-parquet"]
+members = ["piko", "piko-np", "piko-parquet", "piko-science"]

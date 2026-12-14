@@ -91,6 +91,8 @@ def test_workspace_package_versions():
         assert package["version"] == version, member
         assert core_pin in package["dependencies"], member
 
+    assert f"piko-np=={version}" in packages["piko-science"]["dependencies"]
+
 
 @pytest.mark.parametrize("name", EXAMPLE_RESULTS)
 def test_agent_workflow(name, piko):

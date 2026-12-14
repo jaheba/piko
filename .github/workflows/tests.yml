@@ -33,9 +33,9 @@ jobs:
           uv pip install --python "$python" mypy==2.4.1 ty==1.4.0 "$RUNNER_TEMP"/wheels/*.whl
           "$python" -m mypy.stubtest --mypy-config-file tests/stubtest.ini piko
           "$RUNNER_TEMP/types/bin/ty" check --python "$python" \
-            piko/src/piko/*.pyi piko-*/src/piko/*/*.pyi tests/test_typing.py examples/*.py
+            piko/src/piko/*.pyi piko-*/src/piko/*/*.pyi piko-science/src/piko/science/*/*.pyi tests/test_typing.py examples/*.py
 
-      - name: Check join and window scaling and NDJSON memory
+      - name: Check join, window and peak scaling and NDJSON memory
         run: uv run --locked python benchmarks/check_regressions.py
 
       - name: Run shared dataframe tests under Monty
