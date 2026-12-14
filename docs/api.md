@@ -263,6 +263,9 @@ For tightly clustered samples, Piko subtracts any residual mean from the
 centered values. This retains precision when the mean falls between
 representable numbers. Results such as z-scores and regression slopes may
 differ from SciPy when the offset is much larger than the spread.
+For one-sample and independent t-tests on tightly clustered observations,
+Piko subtracts a nearby common offset before averaging to retain differences
+smaller than the spacing between representable means.
 For extreme magnitudes, Piko rescales samples by powers of two before
 computing correlations, regression coefficients, t-tests and moments.
 For example, the variance below fits in a float even though the sum

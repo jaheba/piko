@@ -71,12 +71,12 @@ def _statistic(difference, error):
     return math.copysign(math.inf, difference)
 
 
-def _results(vectors, estimates, alternative, keepdims, popmean=0):
+def _results(vectors, estimates, alternative, keepdims):
     # Form the ratio and interval endpoints in scaled units. The mean
     # difference and standard error may each exceed the float range.
     columns = [[] for _ in range(6)]
-    for mean, error, df, exponent in estimates:
-        statistic = _statistic(mean - restore_scale(popmean, -exponent), error)
+    for difference, mean, error, df, exponent in estimates:
+        statistic = _statistic(difference, error)
         probability = student_pvalue(statistic, df, alternative)
         for column, value in zip(
             columns,
@@ -95,14 +95,29 @@ def _results(vectors, estimates, alternative, keepdims, popmean=0):
     return result
 
 
-def _one_sample(sample, exponent=0):
+def _near(row, origin):
+    # Subtracting a nearby common origin preserves small differences.
+    # Avoid translating distant samples, which could erase their spread.
+    radius = abs(origin) / 2
+    return all(abs(v - origin) <= radius for v in row)
+
+
+def _one_sample(sample, exponent=0, popmean=0):
     if not sample or any(map(math.isnan, sample)):
-        return math.nan, math.nan, math.nan, 0
+        return math.nan, math.nan, math.nan, math.nan, 0
     if len(sample) == 1:
-        return float(sample[0]), math.nan, 0, exponent
+        return sample[0] - popmean, float(sample[0]), math.nan, 0, exponent
+    shifted = popmean and math.isfinite(popmean) and _near(sample, popmean)
+    if shifted:
+        sample = [v - popmean for v in sample]
     mean, std, _, shift = _deviations(sample, 1)
+    # The test uses the contrast, but the interval estimates the sample
+    # mean. Keep them separate even when adding the offset rounds it away.
+    target = restore_scale(popmean, -shift)
+    difference = mean if shifted else mean - target
     return (
-        mean,
+        difference,
+        mean + target if shifted else mean,
         std / math.sqrt(len(sample)),
         len(sample) - 1,
         exponent + shift,
@@ -134,8 +149,11 @@ def ttest_1samp(
     if not isinstance(popmean, (int, float)):
         raise NotImplementedError("Expected a scalar population mean")
     vectors = Vectors(real_array(a), axis)
-    estimates = (_one_sample(_sample(row, nan_policy)) for row in vectors)
-    return _results(vectors, estimates, alternative, keepdims, popmean)
+    estimates = (
+        _one_sample(_sample(row, nan_policy), popmean=popmean)
+        for row in vectors
+    )
+    return _results(vectors, estimates, alternative, keepdims)
 
 
 def ttest_rel(
@@ -187,22 +205,22 @@ def _two_samples(mean1, std1, n1, mean2, std2, n2, equal_var):
     return difference, error, df
 
 
-def _summary(row, trim):
-    n = len(row)
-    cut = int(trim * n)
-    if cut == 0:
-        mean, std = _mean_std(row, 1)
-        return mean, std, n
-    # Yuen's test combines a trimmed mean and a winsorized variance.
+def _winsorize(row, cut):
+    if not cut:
+        return row
     values = sorted(row)
-    middle = values[cut : n - cut]
-    values[:cut] = [middle[0]] * cut
-    values[-cut:] = [middle[-1]] * cut
-    return (
-        sum(middle) / len(middle),
-        _mean_std(values, 2 * cut + 1)[1],
-        len(middle),
-    )
+    values[:cut] = [values[cut]] * cut
+    values[-cut:] = [values[-cut - 1]] * cut
+    return values
+
+
+def _summary(row, cut):
+    # Yuen's test combines a trimmed mean and a winsorized variance.
+    mean, std = _mean_std(row, 2 * cut + 1)
+    n = len(row) - 2 * cut
+    if cut:
+        mean = sum(row[cut:-cut]) / n
+    return mean, std, n
 
 
 def ttest_ind(
@@ -228,15 +246,25 @@ def ttest_ind(
 
     def estimates():
         for x, y in zip(xs, ys, strict=True):
+            x, y = _sample(x, nan_policy), _sample(y, nan_policy)
+            left, right = int(trim * len(x)), int(trim * len(y))
+            # Excluded outliers must not determine the scale or origin.
             x, y, exponent = _scaled_pair(
-                _sample(x, nan_policy), _sample(y, nan_policy)
+                _winsorize(x, left), _winsorize(y, right)
             )
-            yield (
-                *_two_samples(
-                    *_summary(x, trim), *_summary(y, trim), equal_var
-                ),
-                exponent,
+            origin = x[0] if x else 0
+            if (
+                origin
+                and math.isfinite(origin)
+                and _near(x, origin)
+                and _near(y, origin)
+            ):
+                x = [v - origin for v in x]
+                y = [v - origin for v in y]
+            difference, error, df = _two_samples(
+                *_summary(x, left), *_summary(y, right), equal_var
             )
+            yield difference, difference, error, df, exponent
 
     return _results(xs, estimates(), alternative, keepdims)
 

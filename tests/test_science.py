@@ -249,6 +249,48 @@ def test_extreme_ttests(factor, equal_var):
     )
 
 
+@pytest.mark.parametrize("offset", [2**53, -(2**54), 2.0**500])
+def test_ttest_translation(offset):
+    unit = math.ulp(float(offset))
+    x = [0, 0, 1] * 20
+    y = [0, -1, 0, 0] * 15
+    a = [offset + v * unit for v in x]
+    b = [offset + v * unit for v in y]
+    expected = stats.ttest_1samp(x, 0)
+    actual = stats.ttest_1samp(a, offset)
+    assert actual == pytest.approx(expected)
+    assert actual == pytest.approx(stats.ttest_rel(a, [offset] * len(a)))
+    for equal_var in (True, False):
+        for trim in (0, 0.1):
+            opts = {"equal_var": equal_var, "trim": trim}
+            result = stats.ttest_ind(a, b, **opts)
+            ref = stats.ttest_ind(x, y, **opts)
+            assert result == pytest.approx(ref)
+            assert result.df == pytest.approx(ref.df)
+            assert [
+                v / unit for v in result.confidence_interval()
+            ] == pytest.approx(ref.confidence_interval())
+
+
+def test_trimmed_ttest_ignores_outliers_when_choosing_origin():
+    base = 2**53
+    x = [0, 0, 2] * 20
+    y = [0] * 60
+    result = stats.ttest_ind(
+        [0] + [v + base for v in x], [0] + [base] * 60, trim=0.05
+    )
+    expected = stats.ttest_ind([-base] + x, [-base] + y, trim=0.05)
+    assert result == pytest.approx(expected)
+
+
+def test_ttest_translation_preserves_mean_interval_and_distant_spread():
+    a = [1000, 1002, 1004]
+    centered = stats.ttest_1samp([0, 2, 4], 0).confidence_interval()
+    interval = stats.ttest_1samp(a, 1000).confidence_interval()
+    assert interval == pytest.approx([1000 + v for v in centered])
+    assert math.isfinite(stats.ttest_1samp([1, 2, 3], 1e30).statistic)
+
+
 def test_ttest_intervals_restore_units_per_axis():
     factors = [1.7e308, 1.0, 1e-305]
     data = [[-s, s, s, s] for s in factors]
