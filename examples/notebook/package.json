@@ -16,7 +16,7 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
     "@lezer/highlight": "1.2.5",
-    "@pydantic/monty": "1.7.0",
+    "@pydantic/monty": "file:vendor/pydantic-monty-1.7.0-lite.c0204f913.tgz",
     "chart.js": "4.6.3",
     "codemirror": "6.0.2"
   },
