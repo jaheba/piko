@@ -308,7 +308,7 @@ assert stats.pearsonr(values, values).statistic == 1.0
 | `contingency.margins`, `contingency.expected_freq`, `contingency.association` | Marginal totals and expected frequencies for multidimensional tables. Nominal association for integer matrices supports Cramér, Tschuprow and Pearson coefficients. |
 | `fisher_exact` | Exact conditional test on a two-by-two table of nonnegative integer counts, returning the sample odds ratio and a one- or two-sided p-value. |
 | `bootstrap` | Percentile, basic and bias-corrected and accelerated (BCa) confidence intervals. Degenerate BCa estimates return NaN with a `DegenerateDataWarning`. |
-| `permutation_test` | Independent partitions, within-sample pairings, swaps between paired observations and one-sample sign changes. |
+| `permutation_test` | Independent partitions, within-sample pairings, swaps between paired observations and one-sample sign changes. A NaN observed statistic gives a NaN p-value for that slice. |
 | `false_discovery_control` | Benjamini–Hochberg and Benjamini–Yekutieli adjustments along an axis or across all p-values. |
 | `ks_1samp`, `ks_2samp`, `kstest` | Kolmogorov–Smirnov tests with location and sign. Supply observed data and a callable CDF, a continuous distribution name supported here (`kstest`), or a second sample. No sampling from generators. |
 | `ecdf` | Empirical distribution and survival functions for uncensored samples. Supports `evaluate` and linear or log-log Greenwood confidence intervals. No plotting. |

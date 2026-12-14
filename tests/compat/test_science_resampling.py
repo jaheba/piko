@@ -40,6 +40,26 @@ def test_exact(kind, alternative, batch):
     check(result.null_distribution, expected.null_distribution)
 
 
+@pytest.mark.parametrize("number", [5, math.inf])
+@pytest.mark.parametrize("alternative", ["less", "greater", "two-sided"])
+def test_undefined_observed_statistic(number, alternative):
+    data = ([[1.0, math.nan, 2.0], [1.0, 2.0, 3.0]], [4.0, 5.0, 6.0])
+    options = {
+        "axis": -1,
+        "n_resamples": number,
+        "alternative": alternative,
+        "rng": 42,
+    }
+    result = stats.permutation_test(data, difference, **options)
+    expected = ref.permutation_test(data, difference, **options)
+    check(result.statistic, expected.statistic)
+    assert math.isnan(result.pvalue[0]) and math.isnan(expected.pvalue[0])
+    assert math.isfinite(result.pvalue[1])
+    assert result.null_distribution.shape == expected.null_distribution.shape
+    if number == math.inf:
+        check(result.pvalue, expected.pvalue)
+
+
 @pytest.mark.parametrize("kind", ["samples", "pairings"])
 def test_single_permutation(kind):
     data = ([2, 4, 3],)

@@ -118,6 +118,8 @@ def _samples(n, k, number, rng):
 
 
 def _probability(value, row, alternative, correction):
+    if math.isnan(value):
+        return math.nan
     # Roundoff in an equivalent reordering should not break a tie.
     eps = 100 * math.ulp(1.0) * abs(value) if math.isfinite(value) else 0
     size = len(row) + correction
