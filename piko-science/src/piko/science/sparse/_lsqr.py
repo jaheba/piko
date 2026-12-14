@@ -18,20 +18,20 @@ def _unit(values, norm):
     return [v / length for v in values], length
 
 
-def _stop(rnorm, arnorm, bnorm, anorm, acond, xnorm, atol, btol, conlim):
+def _stop(rnorm, optimality, bnorm, anorm, acond, xnorm, atol, btol, conlim):
     # Test the original residual and the normal-equation residual separately.
-    # Absolute comparisons avoid dividing by zero for a zero right-hand side.
+    # The normal-equation test is already relative to anorm * rnorm.
     scale = anorm * xnorm
     if rnorm <= btol * bnorm + atol * scale:
         return 1
-    if arnorm <= atol * anorm * rnorm:
+    if optimality <= atol:
         return 2
     if conlim > 0 and acond >= conlim:
         return 3
     eps = sys.float_info.epsilon / 2
     if rnorm <= eps * (bnorm + scale):
         return 4
-    if arnorm <= eps * anorm * rnorm:
+    if optimality <= eps:
         return 5
     return 6 if acond * eps >= 1.0 else 0
 
@@ -85,7 +85,8 @@ def lsqr(
     anorm = acond = xnorm = inv_norm = penalty = 0.0
     status = iterations = 0
 
-    if arnorm:
+    # The product can underflow even when both factors are nonzero.
+    if alpha and beta:
         for iterations in range(1, limit + 1):
             # Extend the bidiagonalization using one product in each direction.
             u, beta = _unit(
@@ -123,8 +124,14 @@ def lsqr(
                     variance[i] += x * x
             xnorm = norm(delta)
             acond = anorm * inv_norm
-            arnorm = alpha * abs(s * phi)
+            projection = abs(s * phi)
+            arnorm = alpha * projection
             rnorm = math.hypot(phibar, penalty)
+            # Normalize each factor separately. Forming either product
+            # first can turn a relative test into 0 <= 0 or inf <= inf.
+            optimality = (
+                (alpha / anorm) * (projection / rnorm) if rnorm else 0.0
+            )
             r1norm = rnorm
             if damp and rnorm:
                 ratio = damp * xnorm / rnorm
@@ -132,7 +139,15 @@ def lsqr(
                     max(0.0, (1.0 - ratio) * (1.0 + ratio))
                 )
             status = _stop(
-                rnorm, arnorm, bnorm, anorm, acond, xnorm, atol, btol, conlim
+                rnorm,
+                optimality,
+                bnorm,
+                anorm,
+                acond,
+                xnorm,
+                atol,
+                btol,
+                conlim,
             )
             if status:
                 break

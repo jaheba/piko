@@ -285,6 +285,16 @@ def test_lsqr(shape, damp, complex_data, fmt):
         np.testing.assert_allclose([anorm, acond], expected[5:7], rtol=1.0e-7)
 
 
+@pytest.mark.parametrize("scale", [1e-200, 1.0, 1e200])
+@pytest.mark.parametrize("damp", [0.0, 0.5])
+def test_lsqr_common_scale(scale, damp):
+    a = sparse.diags_array([scale, 2 * scale])
+    x, status, steps, *_ = la.lsqr(a, [scale, 2 * scale], damp=damp * scale)
+    expected = ref.lsqr(np.diag([1.0, 2.0]), [1.0, 2.0], damp=damp)
+    assert (status, steps) == expected[1:3]
+    np.testing.assert_allclose(x.tolist(), expected[0], rtol=1e-13)
+
+
 def test_lsqr_stopping():
     a = sparse.diags_array([1.0, 2.0, 3.0, 5.0])
     assert la.lsqr(a, [0, 0, 0, 0])[1:3] == (0, 0)
