@@ -123,6 +123,29 @@ def test_linear_loss_overflow():
     assert not unrepresentable.success
 
 
+@pytest.mark.parametrize("width", [2, 3, 4, 6, 8])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_three_point_spacing_near_bounds(width, sign):
+    unit = math.ulp(1.0)
+    lo, hi = sorted((sign * 1.0, sign * (1.0 + width * unit)))
+    start = sign * (1.0 + unit)
+    seen = []
+
+    def residual(x):
+        assert lo <= x[0] <= hi
+        seen.append(x[0])
+        delta = x[0] - start
+        return [delta, delta + delta**2 / unit]
+
+    result = optimize.least_squares(
+        residual, [start], bounds=(lo, hi), jac="3-point", max_nfev=1
+    )
+    assert len(set(seen)) == 3
+    numpy.testing.assert_allclose(
+        result.jac.tolist(), [[1.0], [1.0]], atol=1e-14
+    )
+
+
 def test_under_and_overdetermined():
     for shape in ((3, 7), (7, 3), (4, 4)):
         rng = numpy.random.default_rng(42)

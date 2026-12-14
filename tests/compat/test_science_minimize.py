@@ -10,6 +10,16 @@ from scipy import optimize as reference
 from piko import np
 
 
+@pytest.mark.parametrize("start", [0.0, 1.0, -1.0])
+def test_three_point_single_neighbor(start):
+    end = math.nextafter(start, math.inf)
+    result = optimize.minimize(
+        lambda x: x[0] - start, [start], bounds=[(start, end)], jac="3-point"
+    )
+    assert result.jac.tolist() == [1.0]
+    assert result.nfev == 2
+
+
 @pytest.mark.parametrize("method", ["BFGS", "CG"])
 @pytest.mark.parametrize("jac", [None, True, "2-point", "3-point", "analytic"])
 def test_rosenbrock(method, jac):

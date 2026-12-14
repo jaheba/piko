@@ -61,32 +61,42 @@ def differences(fun, x, values, method, relative, low, high, *, absolute=None):
             columns.append([0.0] * len(values))
             continue
         if central and min(left, right) >= step:
-            plus, minus = base + step, base - step
-            slope = [
-                (a - b) / (plus - minus) for a, b in zip(at(plus), at(minus))
-            ]
+            near, far = base + step, base - step
         else:
             if central or step > (left if sign < 0 else right):
                 sign = 1 if right >= left else -1
             count = 2 if central else 1
             step = sign * min(step, (right if sign > 0 else left) / count)
             near = min(high[i], max(low[i], base + step))
-            if near == base:
-                raise ValueError(
-                    "Bounds too narrow for numerical differentiation"
-                )
-            first = at(near)
-            if central:
-                # One-sided quadratic interpolation next to a bound.
-                far = min(high[i], max(low[i], base + 2 * step))
-                second = at(far)
-                slope = [
-                    (4 * (a - v) - (b - v)) / (far - base)
-                    for v, a, b in zip(values, first, second)
-                ]
+            far = (
+                min(high[i], max(low[i], base + 2 * step)) if central else base
+            )
+            if central and (near == base or near == far):
+                # Only one representable neighbor on this side. Try the
+                # opposite side, falling back to a secant at an endpoint.
+                if step == 0:  # Halving a subnormal interval underflowed.
+                    far = high[i] if sign > 0 else low[i]
+                near, far = far, min(high[i], max(low[i], base - (far - base)))
+
+        if near == base:
+            raise ValueError("Bounds too narrow for numerical differentiation")
+        first = at(near)
+        h = near - base
+        if far == base or far == near:
+            slope = [(a - v) / h for v, a in zip(values, first)]
+        else:
+            second = at(far)
+            k = far - base
+            if k == -h:
+                slope = [(a - b) / (near - far) for a, b in zip(first, second)]
             else:
-                slope = [
-                    (a - v) / (near - base) for v, a in zip(values, first)
-                ]
+                # Differentiate the quadratic through the actual points.
+                # Rounding near a bound can make k substantially different
+                # from 2*h, even when the requested spacing is uniform.
+                weight = h / (k - h)
+                slope = []
+                for v, a, b in zip(values, first, second):
+                    secant = (a - v) / h
+                    slope.append(secant + weight * (secant - (b - v) / k))
         columns.append(slope)
     return columns
