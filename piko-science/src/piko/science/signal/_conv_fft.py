@@ -3,7 +3,13 @@
 import math
 
 from piko.np._array import _view
-from piko.science._fft import forward, inverse, real_forward, real_inverse
+from piko.science._fft import (
+    forward,
+    input_scale,
+    inverse,
+    real_forward,
+    real_inverse,
+)
 
 
 def fft_dtype(a, b, dtype):
@@ -31,28 +37,39 @@ def _length(n, m, overlap):
     return best
 
 
+def _spectrum(values, n, transform):
+    scale = input_scale(values)
+    if scale != 1.0:
+        values = [v * scale for v in values]
+    if len(values) < n:
+        values = values + [0.0] * (n - len(values))
+    return transform(values), scale
+
+
 def vector(x, y, start, stop, is_complex, overlap):
     if len(x) < len(y):
         x, y = y, x
     n = _length(len(x), len(y), overlap)
     step = n - len(y) + 1
     transform = forward if is_complex else real_forward
-    kernel = transform(y + [0.0] * (n - len(y)))
+    kernel, kernel_scale = _spectrum(y, n, transform)
     result = [0.0] * (stop - start) if step < len(x) else []
     for base in range(0, len(x), step):
-        block = x[base : base + step]
+        block = x if step >= len(x) else x[base : base + step]
         begin = max(start - base, 0)
         end = min(stop - base, len(block) + len(y) - 1)
         if begin >= end:
             continue
-        spectrum = transform(block + [0.0] * (n - len(block)))
-        product = [a * b for a, b in zip(spectrum, kernel)]
+        product, scale = _spectrum(block, n, transform)
+        for k, factor in enumerate(kernel):
+            product[k] *= factor
         values = inverse(product) if is_complex else real_inverse(product, n)
+        normalization = 1.0 / (n * scale * kernel_scale)
         if step >= len(x):
-            return [v / n for v in values[start:stop]]
+            return [v * normalization for v in values[start:stop]]
         offset = base - start
         for j in range(begin, end):
-            result[j + offset] += values[j] / n
+            result[j + offset] += values[j] * normalization
     return result
 
 
@@ -87,11 +104,42 @@ def _add_slab(result, shape, axis, offset, values):
         out += stride
 
 
-def array(a, b, axes, window, dtype, overlap):
-    from piko.science import fft
+def _scaled(a, axes, crop):
+    from piko import np
 
+    scale = input_scale(a._flat())
+    if scale == 1.0:
+        return a, None
+    if len(axes) == a.ndim:
+        return a * scale, 1.0 / scale
+    # Independent batches may have opposite extremes. Scale only along
+    # the transform axes and match any cropping of broadcast dimensions.
+    peaks = np.max(abs(a), axis=axes, keepdims=True)
+    factors = _view(
+        [input_scale((v,)) for v in peaks._flat()], peaks.shape, "float64"
+    )
+    selection = tuple(
+        s if n > 1 else slice(None) for s, n in zip(crop, peaks.shape)
+    )
+    return a * factors, 1.0 / factors[selection]
+
+
+def array(a, b, axes, window, dtype, overlap):
     if not axes:
         return (a * b)[window.crop].copy()
+    a, left = _scaled(a, axes, window.crop)
+    b, right = _scaled(b, axes, window.crop)
+    out = _convolve(a, b, axes, window, dtype, overlap)
+    if left is not None and right is not None:
+        return out * (left * right)
+    if left is not None:
+        return out * left
+    return out if right is None else out * right
+
+
+def _convolve(a, b, axes, window, dtype, overlap):
+    from piko.science import fft
+
     a, b, sizes, axis, step = _plan(a, b, axes, overlap)
     if dtype.kind == "c":
         transform, back = fft.fftn, fft.ifftn

@@ -15,6 +15,19 @@ def check(a, b):
     np.testing.assert_allclose(a.tolist(), b, atol=tol, rtol=tol)
 
 
+@pytest.mark.parametrize("convolve", [signal.fftconvolve, signal.oaconvolve])
+@pytest.mark.parametrize("mode", ["full", "same", "valid"])
+@pytest.mark.parametrize("phase", [1.0, 1j])
+def test_extreme_convolution(convolve, mode, phase):
+    x = np.linspace(0.5, 1.0, 1024) * phase
+    y = np.linspace(1.0, 0.5, 9)
+    expected = ref.convolve(x, y, mode=mode, method="direct")
+    check(convolve(x * 1e308, y * 1e-308, mode=mode), expected)
+    a = np.stack([x * 1e308, x * 1e-308])
+    b = np.stack([y * 1e-308, y * 1e308])
+    check(convolve(a, b, mode=mode, axes=(1,)), np.stack([expected, expected]))
+
+
 def make(shape, dtype, seed):
     rng = np.random.default_rng(seed)
     x = rng.integers(-15, 15, shape).astype(dtype)
