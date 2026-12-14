@@ -116,6 +116,27 @@ def test_f_survival_quantile(p):
     )
 
 
+def test_f_extreme_scaled_tails():
+    # F(2, 1) has survival function 1 / sqrt(1 + 2*x).
+    expected = 1e-154 / numpy.sqrt(2)
+    assert stats.f.sf(1e308, 2, 1) == pytest.approx(expected, rel=1e-12, abs=0)
+    assert stats.f.logsf(1e308, 2, 1) == pytest.approx(numpy.log(expected))
+    assert stats.f.logcdf(1e308, 2, 1) == pytest.approx(
+        -expected, rel=1e-12, abs=0
+    )
+    p = 1e-200
+    x = stats.f.isf(p, 2, 1, scale=1e-200)
+    assert x == pytest.approx(5e199, rel=1e-12)
+    assert stats.f.sf(x, 2, 1, scale=1e-200) == pytest.approx(
+        p, rel=1e-12, abs=0
+    )
+    y = stats.f.ppf(p, 1, 2, scale=1e200)
+    assert y == pytest.approx(2e-200, rel=1e-12, abs=0)
+    assert stats.f.cdf(y, 1, 2, scale=1e200) == pytest.approx(
+        p, rel=1e-12, abs=0
+    )
+
+
 def test_tails():
     assert stats.norm.sf(12) == pytest.approx(
         reference.norm.sf(12), rel=1e-12, abs=0
