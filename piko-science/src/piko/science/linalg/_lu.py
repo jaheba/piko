@@ -168,9 +168,9 @@ def _solve_factor(data, pivots, cols, trans):
         substitute(data, cols, True, unit=True)
         substitute(data, cols, False)
     elif trans in (1, 2):
-        data = transpose(data, trans == 2)
-        substitute(data, cols, True)
-        substitute(data, cols, False, unit=True)
+        data = transpose(data) if isinstance(data, list) else data.T
+        substitute(data, cols, True, conjugate=trans == 2)
+        substitute(data, cols, False, unit=True, conjugate=trans == 2)
         _permute(cols, pivots, reverse=True)
     else:
         raise ValueError("trans must be 0, 1 or 2")
@@ -188,7 +188,7 @@ def lu_solve(lu_and_piv, b, trans=0, overwrite_b=False, check_finite=True):
     indices = list(pivots._flat())
     if any(not i <= j < n for i, j in enumerate(indices)):
         raise ValueError("Invalid pivot indices")
-    _solve_factor(rows(a), indices, cols, trans)
+    _solve_factor(a, indices, cols, trans)
     return solution(cols, b, dtype(a, b))
 
 

@@ -69,5 +69,11 @@ def cho_solve(c_and_lower, b, overwrite_b=False, check_finite=True):
     c, lower = c_and_lower
     c = matrix(c, check_finite)
     b, cols = columns(b, c.shape[0], check_finite)
-    solve_factor(rows(c), cols, lower, c.dtype.kind == "c")
+    complex_input = c.dtype.kind == "c"
+    substitute(
+        c if lower else c.T, cols, True, conjugate=complex_input and not lower
+    )
+    substitute(
+        c.T if lower else c, cols, False, conjugate=complex_input and lower
+    )
     return solution(cols, b, dtype(c, b))

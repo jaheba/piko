@@ -292,6 +292,24 @@ def check_selected_eigenvectors():
     assert peak < 1024 * n, "Eigensolver allocated a full basis"
 
 
+def check_factor_workspace():
+    n = 512
+    a, b = np.eye(n), np.ones(n)
+    for solve, factor in (
+        (linalg.lu_solve, (a, np.arange(n))),
+        (linalg.cho_solve, (a, False)),
+    ):
+        tracemalloc.start()
+        try:
+            x = solve(factor, b)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert x.tolist() == b.tolist()
+        print(f"{solve.__name__} used {peak / n:.1f} bytes per row at peak")
+        assert peak < 512 * n, "Solve copied the full factor"
+
+
 def check_banded_workspace():
     # A packed three-diagonal solve should only need a handful of vectors.
     n = 4096
@@ -374,6 +392,7 @@ if __name__ == "__main__":
     check_spline_workspace()
     check_spatial_search()
     check_linkage_workspace()
+    check_factor_workspace()
     check_banded_workspace()
     check_selected_eigenvectors()
     check_sparse_workspace()

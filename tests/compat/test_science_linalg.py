@@ -21,6 +21,28 @@ def check(actual, expected):
         )
 
 
+@pytest.mark.parametrize("trans", [0, 1, 2])
+def test_strided_factor_views(trans):
+    storage = samples((9, 10), "complex128")
+    a = storage[1::2, 8:0:-2]
+    view = np.asarray(storage.tolist())[1::2, 8:0:-2]
+    b = samples((4, 2), "complex128")
+    pivots = np.arange(4)
+    check(
+        linalg.lu_solve((view, pivots), b, trans=trans),
+        reference.lu_solve((a, numpy.arange(4)), b, trans=trans),
+    )
+    for lower in (True, False):
+        check(
+            linalg.cho_solve((view, lower), b),
+            reference.cho_solve((a, lower), b),
+        )
+        check(
+            linalg.solve_triangular(view, b, lower=lower, trans=trans),
+            reference.solve_triangular(a, b, lower=lower, trans=trans),
+        )
+
+
 def samples(shape, dtype, seed=42):
     rng = numpy.random.default_rng(seed)
     x = rng.normal(size=shape)

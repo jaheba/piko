@@ -110,17 +110,39 @@ def multiply(left, right):
     return [[math.sumprod(row, col) for col in columns] for row in left]
 
 
-def substitute(a, cols, lower, unit=False):
+def _triangle_row(a, i, start, stop):
+    # Read just the active triangle, including for transposed factor views.
+    row_stride, stride = a._strides
+    offset = a._offset + i * row_stride
+    pivot = a._data[offset + i * stride]
+    if stride > 0:
+        values = a._data[
+            offset + start * stride : offset + stop * stride : stride
+        ]
+    else:
+        values = [a._data[offset + j * stride] for j in range(start, stop)]
+    if a.dtype.kind not in "fc":
+        return float(pivot), list(map(float, values))
+    return pivot, values
+
+
+def substitute(a, cols, lower, unit=False, *, conjugate=False):
     """Solve with a triangular matrix in place on RHS columns."""
     n = len(a)
     order = range(n) if lower else range(n - 1, -1, -1)
+    packed = not isinstance(a, list)
     for i in order:
-        row = a[i]
-        pivot = row[i]
+        start, stop = (0, i) if lower else (i + 1, n)
+        window = slice(start, stop)
+        if packed:
+            pivot, weights = _triangle_row(a, i, start, stop)
+        else:
+            pivot, weights = a[i][i], a[i][window]
+        if conjugate:
+            pivot = pivot.conjugate()
+            weights = [v.conjugate() for v in weights]
         if not unit and not pivot:
             raise LinAlgError(f"Singular matrix at diagonal {i}")
-        window = slice(None, i) if lower else slice(i + 1, None)
-        weights = row[window]
         for col in cols:
             value = col[i] - math.sumprod(weights, col[window])
             col[i] = value if unit else value / pivot
@@ -138,11 +160,16 @@ def solve_triangular(
     """Solve a lower or upper triangular system for one or more right sides."""
     a = matrix(a, check_finite)
     b, cols = columns(b, a.shape[0], check_finite)
-    data = rows(a)
     if trans in (1, 2, "T", "C"):
-        data = transpose(data, trans in (2, "C"))
+        a = a.T
         lower = not lower
     elif trans not in (0, "N"):
         raise ValueError("Invalid transpose option")
-    substitute(data, cols, lower, unit_diagonal)
+    substitute(
+        a,
+        cols,
+        lower,
+        unit_diagonal,
+        conjugate=trans in (2, "C") and a.dtype.kind == "c",
+    )
     return solution(cols, b, dtype(a, b))
