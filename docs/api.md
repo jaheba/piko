@@ -680,7 +680,8 @@ Use `bicgstab` or restarted `gmres` for general square systems. Each
 returns a solution and a status. Zero indicates convergence, a positive
 value indicates an iteration limit or failure to converge, and a negative
 value signals a breakdown. Pass an approximate inverse as `M` for
-preconditioning. `lsqr` handles rectangular least squares, optional
+preconditioning. Before reporting convergence, `cg` and `bicgstab` check
+the residual of the returned vector and restart if needed. `lsqr` handles rectangular least squares, optional
 damping and a starting point. Its ten results include the solution,
 stopping code, iteration count and residual estimates. Iteration logging
 is unsupported. Iteration counts and convergence diagnostics can differ

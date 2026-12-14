@@ -96,6 +96,13 @@ class _System:
             return self.b.copy()
         return [v - w for v, w in zip(self.b, self.mv(self.x))]
 
+    def verified_residual(self):
+        # Recurrence errors accumulate, and the output dtype can round x.
+        # Restart from the same point whose residual we measured.
+        if self.dtype.name in ("float32", "complex64") or self.scale != 1.0:
+            self.x = [v / self.scale for v in self.array()._flat()]
+        return self.residual()
+
     def array(self):
         if self.scale == 1.0:
             return _result(self.x, (len(self.x),), self.dtype)
@@ -121,7 +128,10 @@ def cg(
     rho = None
     for _ in range(s.limit):
         if s.norm(r) <= s.tol:
-            return s.array(), 0
+            r = s.verified_residual()
+            if s.norm(r) <= s.tol:
+                return s.array(), 0
+            rho = None
         z = s.pre(r)
         prev, rho = rho, s.dot(r, z)
         if not rho:
@@ -160,7 +170,10 @@ def bicgstab(
     state = None
     for _ in range(s.limit):
         if s.norm(r) <= s.tol:
-            return s.array(), 0
+            r = shadow = s.verified_residual()
+            if s.norm(r) <= s.tol:
+                return s.array(), 0
+            state = None
         rho = s.dot(shadow, r)
         if not rho:
             return s.array(), -10
@@ -181,7 +194,13 @@ def bicgstab(
         mid = [a - alpha * w for a, w in zip(r, v)]
         if s.norm(mid) <= s.tol:
             s.x = [x + alpha * u for x, u in zip(s.x, phat)]
-            return s.array(), 0
+            r = shadow = s.verified_residual()
+            if s.norm(r) <= s.tol:
+                return s.array(), 0
+            state = None
+            if callback is not None:
+                callback(s.array())
+            continue
         shat = s.pre(mid)
         t = s.mv(shat)
         square = s.dot(t, t)

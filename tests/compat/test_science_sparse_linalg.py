@@ -134,6 +134,23 @@ def test_preconditioned(method):
         )
 
 
+@pytest.mark.parametrize("solve", [la.cg, la.bicgstab])
+def test_unattainable_residual(solve):
+    # The second component of A @ x cannot resolve 0.3 to this tolerance.
+    a = sparse.csr_array([[1.0, 1.0], [1.0, 1.0 + 1e-12]])
+    b = pnp.array([1.0, 0.3])
+    x, info = solve(a, b, rtol=1e-12, maxiter=20)
+    assert np.linalg.norm((a @ x - b).tolist()) > 1e-10
+    assert info != 0
+
+    # An exact internal solution can also round on return.
+    a = pnp.array([[3.0]], dtype="float32")
+    b = pnp.ones(1, dtype="float32")
+    x, info = solve(a, b, rtol=1e-12, maxiter=5)
+    assert abs(3 * x.item() - 1) > 1e-12
+    assert info != 0
+
+
 def test_matrix_free():
     n = 10000
     calls = []
