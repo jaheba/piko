@@ -118,9 +118,9 @@ def _compress(cols, m):
     return triangle, scales
 
 
-def _decompose(a, full=False, vectors=True):
+def _decompose(a, full=False, vectors="both"):
     # Work on the adjoint of a wide matrix so column rotations always
-    # involve the smaller dimension. Return both bases as column lists.
+    # involve the smaller dimension. Return requested bases as column lists.
     m, n = a.shape
     wide = m < n
     if wide:
@@ -132,14 +132,20 @@ def _decompose(a, full=False, vectors=True):
         cols = rows(a.T)
     if n >= 3 and m >= 3 * n and not full:
         triangle, scales = _compress(cols, m)
-        left, values, right = _jacobi(triangle, n, n, False, vectors)
-        if vectors:
+        left, values, right = _jacobi(
+            triangle, n, n, False, vectors is not None
+        )
+        # Only the long basis needs the QR reflectors. For a wide
+        # input this is the right basis of the original matrix.
+        if vectors in ("both", "right" if wide else "left"):
             for column in left:
                 column.extend([0.0] * (m - n))
             for i in reversed(range(n)):
                 _apply(left, cols[i], i, scales[i])
+        else:
+            left = None
     else:
-        left, values, right = _jacobi(cols, m, n, full, vectors)
+        left, values, right = _jacobi(cols, m, n, full, vectors is not None)
     return (right, values, left) if wide else (left, values, right)
 
 
@@ -194,7 +200,11 @@ def svd(
     a = matrix(a, check_finite, square=False)
     m, n = a.shape
     target = dtype(a)
-    left, values, right = _decompose(a, full_matrices, compute_uv)
+    left, values, right = _decompose(
+        a,
+        full=full_matrices and compute_uv,
+        vectors="both" if compute_uv else None,
+    )
     s = _result(values, (len(values),), _real_dtype(target))
     if not compute_uv:
         return s
@@ -235,7 +245,7 @@ def _rank(s, shape, target, rtol, atol=0.0):
 def orth(A, rcond=None):
     """Construct an orthonormal basis for the column space."""
     a = matrix(A, True, square=False)
-    left, s, _ = _decompose(a)
+    left, s, _ = _decompose(a, vectors="left")
     target = dtype(a)
     rank = _rank(s, a.shape, target, rcond)
     return array(zip(*left[:rank]), (a.shape[0], rank), target)
@@ -253,7 +263,7 @@ def null_space(
     _driver(lapack_driver)
     a = matrix(A, check_finite, square=False)
     m, n = a.shape
-    _, s, right = _decompose(a, full=n > m)
+    _, s, right = _decompose(a, full=n > m, vectors="right")
     target = dtype(a)
     rank = _rank(s, a.shape, target, rcond)
     return array(zip(*right[rank:]), (n, n - rank), target)

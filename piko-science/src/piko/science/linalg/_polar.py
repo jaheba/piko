@@ -60,7 +60,7 @@ def orthogonal_procrustes(A, B, check_finite=True):
 
 
 def _basis(a):
-    cols, s, _ = _decompose(a)
+    cols, s, _ = _decompose(a, vectors="left")
     rank = _rank(s, a.shape, dtype(a), None)
     return cols[:rank]
 

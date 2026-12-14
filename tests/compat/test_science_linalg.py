@@ -309,7 +309,7 @@ def test_least_squares(shape, dtype, cond):
 
 
 @pytest.mark.parametrize("dtype", ["float64", "complex128"])
-@pytest.mark.parametrize("shape", [(4, 9), (10, 6), (4, 4)])
+@pytest.mark.parametrize("shape", [(4, 9), (10, 6), (4, 4), (5, 40), (40, 5)])
 def test_subspaces(shape, dtype):
     a = samples(shape, dtype)
     a[:, 0] = a[:, 1] * 3
@@ -341,6 +341,7 @@ def test_compressed_svd(dtype, shape):
     u, s, vh = linalg.svd(a, full_matrices=False)
     check(u @ linalg.diagsvd(s, len(s), len(s)) @ vh, a)
     check(linalg.svdvals(a), reference.svdvals(a))
+    check(linalg.svd(a, compute_uv=False), reference.svdvals(a))
     check(linalg.pinv(a), reference.pinv(a))
     x, r, k, s = linalg.lstsq(a, b)
     ex, er, ek, es = reference.lstsq(a, b)

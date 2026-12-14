@@ -63,6 +63,8 @@ def cases(n):
     right = y[:rows]
     factors = linalg.lu_factor(matrix)
     design = x.reshape(n // 8, 8)
+    yield "singular values", partial(linalg.svd, design, compute_uv=False)
+    yield "null space", partial(linalg.null_space, design)
     yield "least squares", partial(linalg.lstsq, design, y[: n // 8])
     yield "nonnegative fit", partial(optimize.nnls, design, y[: n // 8])
     yield "assignment", partial(optimize.linear_sum_assignment, matrix)
