@@ -63,6 +63,23 @@ def test_boundaries(boundary, n):
     check(spline.integrate(-2, 2), expected.integrate(-2, 2))
 
 
+@pytest.mark.parametrize("degree", [0, 1, 3, 5])
+def test_local_polynomial_queries(degree):
+    knots = numpy.arange(65, dtype=float)
+    c = numpy.arange(2 * (degree + 1) * 64 * 3).reshape(2, degree + 1, 64, 3)
+    poly = interpolate.PPoly(c, knots, axis=1, extrapolate=False)
+    oracle = reference.PPoly(c, knots, axis=1, extrapolate=False)
+    # Retain a strided coefficient view and edit it after construction.
+    poly.c = poly.c[:, ::-1, :, ::-1]
+    oracle.c = oracle.c[:, ::-1, :, ::-1].copy()
+    poly.c[-1, 63, 1, 0] = oracle.c[-1, 63, 1, 0] = -12
+    queries = [0, 1.5, 32, 63.75, 64, 65, numpy.nan]
+    for nu in range(degree + 2):
+        check(poly(queries, nu), oracle(queries, nu))
+        for point in queries:
+            check(poly(point, nu), oracle(point, nu))
+
+
 def test_ppoly():
     c = numpy.arange(36).reshape(2, 3, 3, 2)
     x = [-3, -1, 0, 1]

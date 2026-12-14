@@ -5,7 +5,7 @@ import operator
 from bisect import bisect_right
 from itertools import batched
 
-from piko.np._array import _view
+from piko.np._array import _offsets, _view
 from piko.science._axis import floats, numeric_array, real_array
 
 
@@ -59,6 +59,66 @@ def _integral(c, x):
         value += delta
     result.append(constants)
     return result
+
+
+def _locations(points, knots, stride, extrapolate):
+    # Reuse the current or next interval for ordered queries.
+    last = len(knots) - 2
+    i = 0
+    for v in points:
+        if extrapolate == "periodic":
+            v = knots[0] + (v - knots[0]) % (knots[-1] - knots[0])
+        if math.isnan(v) or (
+            not extrapolate and not knots[0] <= v <= knots[-1]
+        ):
+            yield 0, math.nan
+            continue
+        if not knots[i] <= v < knots[i + 1]:
+            if i < last and knots[i + 1] <= v < knots[i + 2]:
+                i += 1
+            else:
+                i = bisect_right(knots, v, 1, last + 1) - 1
+        yield i * stride, v - knots[i]
+
+
+def _evaluate(c, locations, nu):
+    # Index the selected intervals in the original coefficient buffer.
+    # A query should never need to unpack or differentiate every interval.
+    data = c._data
+    degree = c.shape[0] - 1
+    step = c._strides[0]
+    offsets = _offsets(c.shape[2:], c._strides[2:], c._offset)
+    values = []
+    if degree == 3 and not nu:
+        for c3 in offsets:
+            c2, c1, c0 = c3 + step, c3 + 2 * step, c3 + 3 * step
+            values.extend(
+                ((data[c3 + i] * t + data[c2 + i]) * t + data[c1 + i]) * t
+                + data[c0 + i]
+                for i, t in locations
+            )
+        return values
+
+    if nu > degree:
+        return [
+            math.nan if math.isnan(t) else 0.0
+            for _ in offsets
+            for _, t in locations
+        ]
+    leading = math.perm(degree, nu)
+    factors = [math.perm(k, nu) for k in range(degree - 1, nu - 1, -1)]
+    for base in offsets:
+        for i, t in locations:
+            if math.isnan(t):
+                values.append(math.nan)
+                continue
+            pos = base + i
+            value = data[pos] * leading
+            for factor in factors:
+                pos += step
+                value = value * t + data[pos] * factor
+            values.append(value)
+    return values
 
 
 def _differentiate(c, n):
@@ -121,37 +181,13 @@ class PPoly:
         knots = self.x._data
         if extrapolate is None:
             extrapolate = self.extrapolate
-        locations = []
-        last = len(knots) - 2
-        for v in points._flat():
-            if extrapolate == "periodic":
-                v = knots[0] + (v - knots[0]) % (knots[-1] - knots[0])
-            if math.isnan(v) or (
-                not extrapolate and not knots[0] <= v <= knots[-1]
-            ):
-                locations.append((-1, math.nan))
-            else:
-                i = bisect_right(knots, v, 1, last + 1) - 1
-                locations.append((i, v - knots[i]))
-        values = []
-        for column in self._columns():
-            if nu:
-                column = _differentiate(column, nu)
-            if len(column) == 4:
-                a, b, c, d = column
-                values.extend(
-                    ((a[i] * t + b[i]) * t + c[i]) * t + d[i]
-                    for i, t in locations
-                )
-            else:
-                for i, t in locations:
-                    if i < 0:
-                        values.append(math.nan)
-                        continue
-                    value = column[0][i]
-                    for row in column[1:]:
-                        value = value * t + row[i]
-                    values.append(value)
+        locations = _locations(
+            points._flat(), knots, self.c._strides[1], extrapolate
+        )
+        if self.c.ndim > 2:
+            # Only multi-channel outputs need to revisit the same queries.
+            locations = list(locations)
+        values = _evaluate(self.c, locations, nu)
         return _restore(
             values, self.c.shape[2:], self.axis, points.shape, self.c.dtype
         )

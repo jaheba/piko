@@ -48,6 +48,8 @@ def cases(n):
         partial(interpolate.make_lsq_spline, knots, y, fit_knots),
     )
     yield "spline construction", partial(interpolate.CubicSpline, knots, y)
+    yield "scalar spline", partial(spline, n / 2 + 0.25)
+    yield "scalar spline derivative", partial(spline, n / 2 + 0.25, nu=1)
     yield "spline queries", partial(spline, x * n)
     rows = math.isqrt(n)
     matrix = x[: rows * rows].reshape(rows, rows) + np.eye(rows) * rows

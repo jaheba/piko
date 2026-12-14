@@ -5,7 +5,7 @@ from functools import partial
 from statistics import median
 from timeit import repeat
 
-from piko.science import linalg, optimize, signal, sparse
+from piko.science import interpolate, linalg, optimize, signal, sparse
 from piko.science.cluster import hierarchy
 from piko.science.spatial import KDTree
 
@@ -323,6 +323,21 @@ def check_linkage_workspace():
     assert peak < 1536 * n, "Single linkage allocated pairwise workspace"
 
 
+def check_spline_workspace():
+    x = np.arange(32768, dtype="float64")
+    spline = interpolate.CubicSpline(x, x)
+    tracemalloc.start()
+    try:
+        value = spline(123.25)
+        slope = spline(123.25, nu=1)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert value.item() == 123.25 and slope.item() == 1
+    print(f"Scalar spline queries used {peak:,} bytes at peak")
+    assert peak < 65536, "Scalar queries copied spline coefficients"
+
+
 def check_spatial_search():
     # Keep the query batch fixed. A full distance scan grows in direct
     # proportion to the indexed data even for this one-dimensional grid.
@@ -356,6 +371,7 @@ def check_prominence_scaling():
 
 
 if __name__ == "__main__":
+    check_spline_workspace()
     check_spatial_search()
     check_linkage_workspace()
     check_banded_workspace()
