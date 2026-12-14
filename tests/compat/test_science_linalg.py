@@ -220,6 +220,27 @@ def test_qr(shape, dtype, pivoting):
             )
 
 
+@pytest.mark.parametrize("phase", [1.0, 1j, 0.8 + 0.6j])
+def test_reflection_with_unrepresentable_update(phase):
+    # The first reflection changes a coefficient from +1 to about -0.97.
+    # Both endpoints fit at this scale, but their difference overflows.
+    a = numpy.zeros((9, 3), dtype=numpy.result_type(phase))
+    a[:3] = [[1, phase, 0], [0.25, 0, 0], [0, 0, 1]]
+    scale = 1e308
+    q, r = linalg.qr(a * scale, mode="economic")
+    numpy.testing.assert_allclose(
+        numpy.asarray(q.tolist()) @ (numpy.asarray(r.tolist()) / scale),
+        a,
+        atol=1e-14,
+    )
+    x, residual, rank, singular = linalg.lstsq(a * scale, a[:, 1] * scale)
+    assert rank == 3 and residual == 0
+    numpy.testing.assert_allclose(x.tolist(), [0, 1, 0], atol=1e-14)
+    numpy.testing.assert_allclose(
+        numpy.asarray(singular.tolist()) / scale, reference.svdvals(a)
+    )
+
+
 def test_qr_rank_deficient_and_scaled():
     for scale in (1e-250, 1.0, 1e250):
         data = (

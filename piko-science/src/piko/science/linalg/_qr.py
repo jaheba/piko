@@ -1,5 +1,6 @@
 """Householder QR decomposition with optional column pivoting."""
 
+import cmath
 import math
 
 from piko.np._array import _result
@@ -38,6 +39,16 @@ def _apply(cols, column, i, tau):
     indices = range(i + 1, len(column))
     for col in cols:
         factor = tau * (col[i] + math.sumprod(adjoint, col[i + 1 :]))
+        if not cmath.isfinite(factor):
+            # A reflection preserves the norm, but the update can be
+            # twice as large as the input. Retry in binary-scaled units.
+            tail = [v * 0.25 for v in col[i + 1 :]]
+            head = col[i] * 0.25
+            factor = tau * (head + math.sumprod(adjoint, tail))
+            col[i] = (head - factor) * 4
+            for j, v in zip(indices, tail):
+                col[j] = (v - column[j] * factor) * 4
+            continue
         col[i] -= factor
         for j in indices:
             col[j] -= column[j] * factor
